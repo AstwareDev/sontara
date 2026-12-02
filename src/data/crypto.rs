@@ -16,7 +16,7 @@ use tokio::time::{sleep, timeout};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{FeedState, Source, Update, binance, coinbase, send};
+use super::{Feed, FeedState, Source, Update, binance, coinbase, send};
 
 /// Common coins recognised by plain name. Anything written as `XYZ-USD` in
 /// the watchlist counts as crypto too.
@@ -54,7 +54,7 @@ pub async fn run(mut symbols: watch::Receiver<Vec<String>>, tx: Sender<Update>) 
         let mut errors: Vec<String> = Vec::new();
         let mut resubscribe = false;
         for source in SOURCES {
-            if send(&tx, Update::Crypto(FeedState::Connecting(source))).is_err() {
+            if send(&tx, Update::Feed(Feed::Crypto, FeedState::Connecting(source))).is_err() {
                 return;
             }
             let ended = tokio::select! {
@@ -67,7 +67,7 @@ pub async fn run(mut symbols: watch::Receiver<Vec<String>>, tx: Sender<Update>) 
             };
             match ended.why {
                 None => return, // the app is closing
-                Some(why) => errors.push(format!("{}: {}", source.name(), friendly(&why))),
+                Some(why) => errors.push(format!("{}: {}", source.name(), friendly(&why).trim_end_matches('.'))),
             }
             if ended.got_data {
                 // It worked for a while, so this is a dropped connection, not
@@ -82,7 +82,7 @@ pub async fn run(mut symbols: watch::Receiver<Vec<String>>, tx: Sender<Update>) 
         }
 
         let msg = format!("Crypto prices are offline ({}). Retrying in {}s.", errors.join("; "), backoff.as_secs());
-        if send(&tx, Update::Crypto(FeedState::Down(msg))).is_err() {
+        if send(&tx, Update::Feed(Feed::Crypto, FeedState::Down(msg))).is_err() {
             return;
         }
         tokio::select! {
@@ -94,7 +94,7 @@ pub async fn run(mut symbols: watch::Receiver<Vec<String>>, tx: Sender<Update>) 
 }
 
 /// Rewords common network errors into something a person can act on.
-fn friendly(err: &str) -> String {
+pub(crate) fn friendly(err: &str) -> String {
     let e = err.to_ascii_lowercase();
     if e.contains("lookup address") || e.contains("no such host") || e.contains("name or service") {
         "can't reach the site, check the internet connection".into()
@@ -123,7 +123,7 @@ impl Ended {
 async fn stream(source: Source, syms: &[String], tx: &Sender<Update>) -> Ended {
     let url = match source {
         Source::Binance => binance::url(syms),
-        Source::Coinbase => coinbase::URL.to_string(),
+        _ => coinbase::URL.to_string(),
     };
     let mut ws = match timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
         Err(_) => return Ended::failed(false, "connection timed out"),
@@ -156,12 +156,12 @@ async fn stream(source: Source, syms: &[String], tx: &Sender<Update>) -> Ended {
         };
         let parsed = match source {
             Source::Binance => binance::parse(text.as_str()),
-            Source::Coinbase => coinbase::parse(text.as_str()),
+            _ => coinbase::parse(text.as_str()),
         };
         let Some((symbol, price, change_pct)) = parsed else { continue };
         if !live {
             live = true;
-            if send(tx, Update::Crypto(FeedState::Live(source))).is_err() {
+            if send(tx, Update::Feed(Feed::Crypto, FeedState::Live(source))).is_err() {
                 return Ended { got_data: true, why: None };
             }
         }

@@ -10,7 +10,7 @@ use ratatui::widgets::{Axis, Block, BorderType, Chart, Clear, Dataset, GraphType
 
 use crate::app::{App, Badge, Panel};
 use crate::command::{self, Range};
-use crate::data::FeedState;
+use crate::data::{Feed, FeedState};
 use crate::keys_form::{FieldStatus, KeysForm};
 use crate::sample;
 use crate::secrets::{self, KeyName, Origin};
@@ -425,17 +425,26 @@ fn draw_suggestions(f: &mut Frame, app: &App, t: &Theme, cmd: Rect) {
 }
 
 fn draw_status(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let (feed, feed_style) = match &app.crypto_feed {
-        None => ("crypto: waiting".to_string(), Style::new().fg(t.dim)),
-        Some(FeedState::Connecting(s)) => (format!("crypto: connecting to {}…", s.name()), Style::new().fg(t.accent)),
-        Some(FeedState::Live(s)) => (format!("● crypto live · {}", s.name()), Style::new().fg(t.up)),
-        Some(FeedState::Down(_)) => ("● crypto offline".to_string(), Style::new().fg(t.down)),
-    };
-    let feed_w = feed.chars().count() as u16 + 1;
+    let mut spans = Vec::new();
+    for feed in [Feed::Stocks, Feed::Crypto] {
+        let name = feed.name();
+        let (text, style) = match app.feeds.get(&feed) {
+            None => (format!("{name}: waiting"), Style::new().fg(t.dim)),
+            Some(FeedState::Connecting(s)) => {
+                (format!("{name}: connecting to {}…", s.name()), Style::new().fg(t.accent))
+            }
+            Some(FeedState::Live(s)) => (format!("● {name} live · {}", s.name()), Style::new().fg(t.up)),
+            Some(FeedState::Down(_)) => (format!("● {name} offline"), Style::new().fg(t.down)),
+        };
+        spans.push(Span::styled(text, style));
+        spans.push(Span::raw("  "));
+    }
+    let feed = Line::from(spans);
+    let feed_w = feed.width() as u16;
     let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(feed_w)]).areas(area);
     let style = if app.status.is_error { Style::new().fg(t.down).bold() } else { Style::new().fg(t.dim) };
     f.render_widget(Line::styled(format!(" {}", app.status.text), style), left);
-    f.render_widget(Line::styled(feed, feed_style), right);
+    f.render_widget(feed, right);
 }
 
 /// One-character marker in front of watchlist rows: ● live, ◌ stale, · sample.
@@ -450,7 +459,7 @@ fn badge_mark(b: Badge, t: &Theme) -> (&'static str, Style) {
 fn badge_text(b: Badge) -> String {
     match b {
         Badge::Live(s) => format!("live · {}", s.name()),
-        Badge::Stale(s) => format!("stale · {} (no update for 1 min)", s.name()),
+        Badge::Stale(s) => format!("last known · {} (feed reconnecting)", s.name()),
         Badge::Sample => "sample data".into(),
     }
 }
@@ -504,7 +513,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         ("↑ ↓  Enter", "Pick a watchlist row and open it"),
         ("← →", "Change chart range"),
         ("Mouse", "Click a panel or a watchlist row; scroll the watchlist"),
-        ("● ◌ ·", "Price is live, stale (no update for 1 min), or sample data"),
+        ("● ◌ ·", "Price is live, last known (feed reconnecting), or sample data"),
         ("q", "Quit (asks first)"),
     ] {
         lines.push(Line::from(vec![Span::styled(format!("  {k:<14}"), t.accent), Span::styled(v, t.text)]));
