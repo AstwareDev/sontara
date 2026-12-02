@@ -6,9 +6,18 @@ Sontara aims to have the power and the keyboard-driven feel of a professional
 market terminal without the learning curve. Commands are plain words, the keys
 that work right now are always shown at the bottom, and the mouse works too.
 
-> **Status:** early. Crypto prices are **live** (Binance, with Coinbase as the
-> backup). Stock prices, charts and news are still **sample data**, marked
-> with `·`, until the Alpaca and Finnhub feeds land.
+> **Status:** early. Stock and crypto prices are **live**. Charts, key stats
+> and news are still **sample data**, marked as such, until the next updates.
+
+Where prices come from, in the order they are tried:
+
+| Prices | 1st | 2nd | 3rd |
+| --- | --- | --- | --- |
+| US stocks | Alpaca stream (needs free keys) | Finnhub stream (needs a free key) | Yahoo, every 15 seconds (no key) |
+| Crypto | Binance stream | Coinbase stream | |
+
+If a source fails, the next one takes over by itself and the bottom right
+corner shows which one is active.
 
 ## Try it
 
@@ -55,8 +64,8 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 Typos get a suggestion: `nws aapl` answers *Did you mean "news"?*
 
 The dot in front of each watchlist row says where its price comes from:
-`●` live, `◌` stale (no update for a minute), `·` sample data. The bottom
-right corner shows the state of the crypto feed.
+`●` live, `◌` last known price while the feed reconnects, `·` sample data.
+The bottom right corner shows the state of the stock and crypto feeds.
 
 ## Prices not showing?
 
@@ -105,6 +114,10 @@ src/
 ├── data/       Live feeds, run in the background
 │   ├── mod.rs      The Hub: starts the feeds, passes updates to the UI
 │   ├── crypto.rs   Fallback loop: Binance, then Coinbase, then retry
+│   ├── stocks.rs   Fallback loop: Alpaca, then Finnhub, then Yahoo
+│   ├── alpaca.rs   Alpaca snapshots and stream messages
+│   ├── finnhub.rs  Finnhub quotes and stream messages
+│   ├── yahoo.rs    Yahoo quotes (polled)
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
@@ -137,7 +150,9 @@ differences between Linux terminals and Windows Terminal.
 
 - [x] Layout, command bar, help, mouse, themes, Linux and Windows builds
 - [x] Live crypto prices with automatic fallback (Binance, Coinbase)
-- [ ] Live stocks, history and news (Alpaca, Finnhub, Yahoo), API keys in the keyring
+- [x] API keys in the system keyring, checked as you enter them
+- [x] Live stock prices with automatic fallback (Alpaca, Finnhub, Yahoo)
+- [ ] Price history charts, key stats and news
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 
