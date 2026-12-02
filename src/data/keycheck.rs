@@ -51,7 +51,7 @@ pub async fn finnhub(client: &reqwest::Client, key: &str) -> Result<(), String> 
     }
 }
 
-fn network(e: reqwest::Error) -> String {
+pub(crate) fn network(e: reqwest::Error) -> String {
     if e.is_timeout() {
         "No answer within 10 seconds. Check the internet connection.".into()
     } else if e.is_connect() {

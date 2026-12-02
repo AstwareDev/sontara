@@ -1,14 +1,13 @@
 //! App state and input handling. Drawing lives in `ui.rs`.
 
 use std::collections::HashMap;
-use std::time::Instant;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
 use crate::command::{self, Command, Range};
 use crate::config::Config;
-use crate::data::{FeedState, LiveQuote, Request, Source, Update, crypto};
+use crate::data::{Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
 use crate::sample;
 
@@ -50,8 +49,8 @@ pub struct App {
     pub panel_rects: Vec<(Panel, Rect)>,
     /// Latest live price per symbol (`BTC`, `AAPL`), from the data feeds.
     pub quotes: HashMap<String, LiveQuote>,
-    /// State of the crypto feed, shown at the bottom right.
-    pub crypto_feed: Option<FeedState>,
+    /// State of each live feed, shown at the bottom right.
+    pub feeds: HashMap<Feed, FeedState>,
     /// The API key screen, when open.
     pub keys_form: Option<KeysForm>,
     /// Requests for the background side, sent by the main loop.
@@ -92,7 +91,7 @@ impl App {
             },
             panel_rects: Vec::new(),
             quotes: HashMap::new(),
-            crypto_feed: None,
+            feeds: HashMap::new(),
             keys_form: None,
             outbox: Vec::new(),
         }
@@ -102,7 +101,7 @@ impl App {
     pub fn on_update(&mut self, u: Update) {
         match u {
             Update::Quote { symbol, price, change_pct, source } => {
-                self.quotes.insert(symbol, LiveQuote { price, change_pct, source, at: Instant::now() });
+                self.quotes.insert(symbol, LiveQuote { price, change_pct, source });
             }
             Update::KeyCheck { key, result } => {
                 if let Some(form) = &mut self.keys_form {
@@ -111,37 +110,51 @@ impl App {
                     self.error(e);
                 }
             }
-            Update::Crypto(state) => {
+            Update::Feed(feed, state) => {
+                let was_down = matches!(self.feeds.get(&feed), Some(FeedState::Down(_)));
                 if let FeedState::Down(msg) = &state {
                     self.error(msg.clone());
-                } else if matches!(state, FeedState::Live(_)) && matches!(self.crypto_feed, Some(FeedState::Down(_))) {
-                    self.info("Crypto prices are back.");
+                } else if was_down && matches!(state, FeedState::Live(_)) {
+                    self.info(format!("{} prices are back.", capitalise(feed.name())));
                 }
-                self.crypto_feed = Some(state);
+                self.feeds.insert(feed, state);
             }
         }
     }
 
-    /// The best price we have for a symbol: live if a feed has sent one,
-    /// otherwise sample data until that symbol's feed exists.
+    /// The best price we have for a symbol. Live while its feed is up and
+    /// streaming from the same source; stale if the feed has since dropped
+    /// or moved to another source; sample data if no feed has priced it yet.
     pub fn price(&self, symbol: &str) -> Price {
         let key = symbol.trim_end_matches("-USD");
         if let Some(q) = self.quotes.get(key) {
-            let badge = if q.is_stale() { Badge::Stale(q.source) } else { Badge::Live(q.source) };
+            let feed = if crypto::is_crypto(symbol) { Feed::Crypto } else { Feed::Stocks };
+            let live = self.feeds.get(&feed) == Some(&FeedState::Live(q.source));
+            let badge = if live { Badge::Live(q.source) } else { Badge::Stale(q.source) };
             return Price { price: q.price, change_pct: q.change_pct, badge };
         }
         let q = sample::quote(symbol);
         Price { price: q.price, change_pct: q.change_pct, badge: Badge::Sample }
     }
 
-    /// Crypto symbols the feed should follow, from the watchlist and the
-    /// ticker that is open.
-    pub fn crypto_symbols(&self) -> Vec<String> {
+    /// Watchlist plus the open ticker: everything that needs a price.
+    fn followed(&self) -> Vec<String> {
         let mut list = self.config.watchlist.clone();
         if !list.contains(&self.ticker) {
             list.push(self.ticker.clone());
         }
-        crypto::symbols_in(&list)
+        list
+    }
+
+    /// Stock symbols the stock feed should follow.
+    pub fn stock_symbols(&self) -> Vec<String> {
+        self.followed().into_iter().filter(|s| !crypto::is_crypto(s)).collect()
+    }
+
+    /// Crypto symbols the feed should follow, from the watchlist and the
+    /// ticker that is open.
+    pub fn crypto_symbols(&self) -> Vec<String> {
+        crypto::symbols_in(&self.followed())
     }
 
     /// Opens the key screen. On first run it only opens if no keys exist.
@@ -175,6 +188,10 @@ impl App {
     pub fn on_key(&mut self, key: KeyEvent) {
         if let Some(form) = &mut self.keys_form {
             let (action, requests) = form.on_key(key);
+            if !requests.is_empty() {
+                // Keys were saved: the stock feed reconnects with them.
+                self.outbox.push(Request::ReloadKeys);
+            }
             self.outbox.extend(requests);
             if let FormAction::Close = action {
                 self.keys_form = None;
@@ -379,4 +396,9 @@ impl App {
     fn error(&mut self, text: impl Into<String>) {
         self.status = Status { text: text.into(), is_error: true };
     }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }

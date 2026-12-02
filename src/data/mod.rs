@@ -8,13 +8,16 @@
 //! Each kind of data has an ordered list of sources. If one fails or goes
 //! quiet, the next one takes over, and the screen shows which one is active.
 
+pub mod alpaca;
 pub mod binance;
 pub mod coinbase;
 pub mod crypto;
+pub mod finnhub;
 pub mod keycheck;
+pub mod stocks;
+pub mod yahoo;
 
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc as tmpsc, watch};
 
@@ -25,6 +28,9 @@ use crate::secrets::KeyName;
 pub enum Source {
     Binance,
     Coinbase,
+    Alpaca,
+    Finnhub,
+    Yahoo,
 }
 
 impl Source {
@@ -32,6 +38,25 @@ impl Source {
         match self {
             Source::Binance => "Binance",
             Source::Coinbase => "Coinbase",
+            Source::Alpaca => "Alpaca",
+            Source::Finnhub => "Finnhub",
+            Source::Yahoo => "Yahoo",
+        }
+    }
+}
+
+/// The two live price feeds. Each has its own sources and fallback order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Feed {
+    Crypto,
+    Stocks,
+}
+
+impl Feed {
+    pub fn name(self) -> &'static str {
+        match self {
+            Feed::Crypto => "crypto",
+            Feed::Stocks => "stocks",
         }
     }
 }
@@ -53,7 +78,7 @@ pub enum Update {
         change_pct: f64,
         source: Source,
     },
-    Crypto(FeedState),
+    Feed(Feed, FeedState),
     /// Result of testing a key. Alpaca's two keys are tested as a pair and
     /// reported under `AlpacaId`.
     KeyCheck {
@@ -65,8 +90,15 @@ pub enum Update {
 /// Work the UI asks the background side to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    CheckAlpaca { key_id: String, secret: String },
-    CheckFinnhub { key: String },
+    CheckAlpaca {
+        key_id: String,
+        secret: String,
+    },
+    CheckFinnhub {
+        key: String,
+    },
+    /// Keys were saved: reconnect the stock feed with them.
+    ReloadKeys,
 }
 
 /// A price as the UI keeps it.
@@ -75,54 +107,62 @@ pub struct LiveQuote {
     pub price: f64,
     pub change_pct: f64,
     pub source: Source,
-    pub at: Instant,
-}
-
-impl LiveQuote {
-    /// No tick for this long and the price is shown as stale.
-    pub const STALE_AFTER: Duration = Duration::from_secs(60);
-
-    pub fn is_stale(&self) -> bool {
-        self.at.elapsed() > Self::STALE_AFTER
-    }
 }
 
 /// Owns the background runtime. Dropping it stops every feed.
 pub struct Hub {
     pub updates: mpsc::Receiver<Update>,
     crypto_symbols: watch::Sender<Vec<String>>,
+    stock_symbols: watch::Sender<Vec<String>>,
+    /// Bumped when API keys change, so the stock feed reconnects with them.
+    keys_changed: watch::Sender<u64>,
     requests: tmpsc::UnboundedSender<Request>,
     _runtime: tokio::runtime::Runtime,
 }
 
 impl Hub {
-    pub fn start(crypto_symbols: Vec<String>) -> anyhow::Result<Self> {
+    pub fn start(crypto_symbols: Vec<String>, stock_symbols: Vec<String>) -> anyhow::Result<Self> {
         // rustls needs a crypto backend chosen once per process. "ring" builds
         // on Linux and Windows without extra tools.
         let _ = rustls::crypto::ring::default_provider().install_default();
 
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let (tx, rx) = mpsc::channel();
-        let (sym_tx, sym_rx) = watch::channel(crypto_symbols);
+        let (crypto_tx, crypto_rx) = watch::channel(crypto_symbols);
+        let (stock_tx, stock_rx) = watch::channel(stock_symbols);
+        let (keys_tx, keys_rx) = watch::channel(0);
         let (req_tx, req_rx) = tmpsc::unbounded_channel();
-        runtime.spawn(crypto::run(sym_rx, tx.clone()));
+        runtime.spawn(crypto::run(crypto_rx, tx.clone()));
+        runtime.spawn(stocks::run(stock_rx, keys_rx, tx.clone()));
         runtime.spawn(serve_requests(req_rx, tx));
-        Ok(Self { updates: rx, crypto_symbols: sym_tx, requests: req_tx, _runtime: runtime })
+        Ok(Self {
+            updates: rx,
+            crypto_symbols: crypto_tx,
+            stock_symbols: stock_tx,
+            keys_changed: keys_tx,
+            requests: req_tx,
+            _runtime: runtime,
+        })
     }
 
-    /// Called when the watchlist changes; the crypto feed resubscribes.
-    pub fn set_crypto_symbols(&self, symbols: Vec<String>) {
-        self.crypto_symbols.send_if_modified(|cur| {
-            let changed = *cur != symbols;
-            *cur = symbols;
-            changed
-        });
+    /// Called when the watchlist or open ticker changes; feeds resubscribe
+    /// only if their own list actually changed.
+    pub fn set_symbols(&self, crypto: Vec<String>, stocks: Vec<String>) {
+        for (sender, list) in [(&self.crypto_symbols, crypto), (&self.stock_symbols, stocks)] {
+            sender.send_if_modified(|cur| {
+                let changed = *cur != list;
+                *cur = list;
+                changed
+            });
+        }
     }
-}
 
-impl Hub {
     pub fn request(&self, r: Request) {
-        let _ = self.requests.send(r);
+        if r == Request::ReloadKeys {
+            self.keys_changed.send_modify(|n| *n += 1);
+        } else {
+            let _ = self.requests.send(r);
+        }
     }
 }
 
@@ -134,6 +174,7 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                 (KeyName::AlpacaId, keycheck::alpaca(&client, &key_id, &secret).await)
             }
             Request::CheckFinnhub { key } => (KeyName::Finnhub, keycheck::finnhub(&client, &key).await),
+            Request::ReloadKeys => continue,
         };
         if send(&tx, Update::KeyCheck { key, result }).is_err() {
             return;
