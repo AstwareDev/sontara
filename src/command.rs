@@ -76,6 +76,8 @@ pub enum Command {
     /// to show it as a tree.
     Supply(Option<String>, Option<bool>),
     Hold(Hold),
+    /// The email sent to the SEC when reading filings.
+    SecContact(String),
     Keys,
     Help,
     Quit,
@@ -117,6 +119,12 @@ pub const SPECS: &[Spec] = &[
         about: "Who a company depends on and who depends on it (add tree for the full chain)",
     },
     Spec { name: "tab", alias: "pop", usage: "tab news", about: "Open a panel in a new terminal tab or window" },
+    Spec {
+        name: "sec",
+        alias: "",
+        usage: "sec you@example.com",
+        about: "Your email for SEC filing requests (the SEC asks)",
+    },
     Spec { name: "theme", alias: "", usage: "theme dark", about: "Switch colour theme (dark, light)" },
     Spec { name: "keys", alias: "", usage: "keys", about: "Add or update API keys" },
     Spec { name: "help", alias: "?", usage: "help", about: "Show every command and key" },
@@ -194,6 +202,10 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Ok(Command::Supply(query, tree))
         }
         Some("tab") => Ok(Command::Tab(args.first().map(|s| s.to_ascii_lowercase()))),
+        Some("sec") => match args.first() {
+            Some(e) => Ok(Command::SecContact(e.to_string())),
+            None => Err(ParseError("Try: sec you@example.com (the SEC asks programs to say who is asking)".into())),
+        },
         Some("keys") => Ok(Command::Keys),
         Some("help") => Ok(Command::Help),
         Some("quit") => Ok(Command::Quit),
@@ -327,6 +339,8 @@ mod tests {
         assert_eq!(parse("supply"), Ok(Command::Supply(None, None)));
         assert_eq!(parse("sc nvda tree"), Ok(Command::Supply(Some("nvda".into()), Some(true))));
         assert_eq!(parse("supply sk hynix"), Ok(Command::Supply(Some("sk hynix".into()), None)));
+        assert_eq!(parse("sec me@example.com"), Ok(Command::SecContact("me@example.com".into())));
+        assert!(parse("sec").is_err());
     }
 
     #[test]
