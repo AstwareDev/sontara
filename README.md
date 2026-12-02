@@ -19,7 +19,8 @@ Where prices come from, in the order they are tried:
 | Charts, crypto | Binance | Yahoo | |
 | News, stocks | Finnhub (needs key) | Alpaca (needs keys) | Yahoo |
 | News, crypto | Finnhub (needs key) | Yahoo | |
-| Top movers | Alpaca screener (needs keys) | Your watchlist, ranked by today's move | |
+| Company numbers (P/E, market cap, dividend yield, next earnings, 52-week range) | Finnhub (needs key) | 52-week range from daily prices | |
+| Top movers | Alpaca screener and most-active list (needs keys), without warrants, units, rights, stocks under $5 or barely traded ones | Your watchlist, ranked by today's move | |
 
 If a source fails, the next one takes over by itself and the bottom right
 corner shows which one is active.
@@ -51,6 +52,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `chart AAPL 1y` | `gp` | Price chart: 1d 5d 1m 6m 1y 5y |
 | `news TSLA` | `n` | Headlines for a ticker, or the market |
 | `watch add NVDA` | `w` | Add to the watchlist (`watch rm NVDA` removes) |
+| `hold add AAPL 10 @ 180` | `pf` | Record a holding (`hold sell AAPL 5 @ 200`, `hold sell AAPL all`, `hold rm AAPL`) |
 | `crypto BTC` | `c` | Open a crypto pair |
 | `movers` | `mov` | Top gainers and losers |
 | `view line` | `v` | Chart as candles (default) or a line |
@@ -64,7 +66,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | --- | --- |
 | `/`, `:` or `Ctrl+K` | Open the command bar (with every command listed) |
 | `Tab` / `Shift+Tab` | Next / previous panel |
-| `↑` `↓` `Enter` | Pick a watchlist row and open it |
+| `↑` `↓` `Enter` | Pick a watchlist row and open it; in News, pick a story and open it in the browser |
 | `←` `→` | Change the chart range |
 | `?` | Help |
 | `q` | Quit (asks first) |
@@ -88,20 +90,34 @@ chart you're looking at:
 
 | Framework | What it says |
 | --- | --- |
-| Darvas box | After a new high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box". A close above it is a breakout, below it a breakdown. Boxes are shaded on the chart. |
+| Darvas box | After a new high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box". A close above it is a breakout, below it a breakdown. A break on 1.5× normal volume or more is confirmed; on light volume it isn't. Boxes are shaded on the chart. |
 | Trend (50/200 averages) | Golden cross (the 50 rises above the 200) or death cross, and where the price sits. |
 | RSI 14 | Momentum from 0 to 100: above 70 overbought, below 30 oversold. |
 | Bollinger bands | The normal range. Outside it is stretched; very narrow bands (a squeeze) often come before a big move. |
 
-Periods are in bars: on a 1-year chart of days, "50" means 50 days. These
-are reading aids, not advice.
+The readings always use daily bars, whatever chart is open. Boxes and the
+50/200 averages are drawn on the 6m, 1y and 5y charts, which load about 200
+extra bars in front so the 200-day average covers the whole chart. Volume
+bars sit under the candles when the source reports volume. These are
+reading aids, not advice.
+
+## Portfolio
+
+The Portfolio panel (under the watchlist) values what you own at live
+prices: total value, today's change, profit or loss in money and percent,
+and each holding's shares, average cost and P/L. Leave out the price
+(`hold add AAPL 10`) to use the current one. Buying more averages the cost;
+selling records the realized profit or loss.
+
+Holdings are kept in `portfolio.toml` next to `config.toml`, on your
+computer only. Sontara keeps the record; it never places trades.
 
 ## One panel per window
 
 Any panel can run on its own, full size, in its own terminal:
 
 ```sh
-sontara chart TSLA      # or: watchlist, stats, news, movers
+sontara chart TSLA      # or: watchlist, portfolio, stats, news, movers
 ```
 
 Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
@@ -155,6 +171,7 @@ src/
 ├── candles.rs  The chart: candles, Braille lines, Darvas boxes, axes
 ├── studies.rs  Investing frameworks: Darvas, moving averages, RSI, Bollinger
 ├── launch.rs   Opens a panel in a new terminal tab or window
+├── portfolio.rs Holdings, average cost and P/L, saved in portfolio.toml
 ├── command.rs  The command language: parsing, aliases, autocomplete, typo hints
 ├── config.rs   Loads and saves config.toml
 ├── secrets.rs  Reads and writes API keys in the system keyring
@@ -169,6 +186,7 @@ src/
 │   ├── history.rs  Chart history from Alpaca, Binance and Yahoo
 │   ├── news.rs     Headlines from Finnhub, Alpaca and Yahoo
 │   ├── movers.rs   Market-wide gainers and losers from Alpaca
+│   ├── fundamentals.rs  P/E, market cap, earnings date and more from Finnhub
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
@@ -207,6 +225,7 @@ differences between Linux terminals and Windows Terminal.
 - [x] News and top movers
 - [x] Candlestick charts, Darvas boxes, 50/200 averages, RSI, Bollinger bands
 - [x] Any panel in its own terminal tab or window
+- [x] Cleaner movers, focused news, volume, daily signals, company numbers, portfolio
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 

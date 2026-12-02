@@ -47,6 +47,9 @@ pub struct Colors {
     pub ma_fast: Color,
     pub ma_slow: Color,
     pub band: Color,
+    /// Volume bars, muted so they don't compete with the candles.
+    pub vol_up: Color,
+    pub vol_down: Color,
 }
 
 /// Everything to draw, all indexed like `candles`.
@@ -85,7 +88,12 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
     if area.width < AXIS_W + 4 || area.height < 3 || data.candles.is_empty() {
         return;
     }
-    let plot = Rect { width: area.width - AXIS_W, height: area.height - 1, ..area };
+    let full = Rect { width: area.width - AXIS_W, height: area.height - 1, ..area };
+    // Volume gets the bottom fifth when the source reports it and there's room.
+    let has_volume = data.candles.iter().any(|k| k.v > 0.0);
+    let vol_h = if has_volume && full.height >= 12 { (full.height / 5).max(2) } else { 0 };
+    let plot = Rect { height: full.height - vol_h, ..full };
+    let vol_area = Rect { y: plot.bottom(), height: vol_h, ..full };
     let n = data.candles.len();
     let groups = buckets(n, plot.width as usize);
     // With few candles, leave a gap column between them so they read as bars.
@@ -103,6 +111,7 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
             c: ch[ch.len() - 1].c,
             h: ch.iter().map(|k| k.h).fold(f64::MIN, f64::max),
             l: ch.iter().map(|k| k.l).fold(f64::MAX, f64::min),
+            v: ch.iter().map(|k| k.v).sum(),
         })
         .collect();
 
@@ -257,8 +266,27 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
         buf.set_string(plot.right(), y, text, Style::new().fg(Color::Black).bg(color));
     }
 
+    // --- volume: thin bars, two levels per row, like the candles
+    if vol_h > 0 {
+        let max_v = buckets.iter().map(|k| k.v).fold(0.0, f64::max);
+        for (b, k) in buckets.iter().enumerate() {
+            let x = bucket_x(b);
+            if x >= vol_area.right() || max_v <= 0.0 {
+                break;
+            }
+            let halves = ((k.v / max_v) * vol_h as f64 * 2.0).round() as u16;
+            let color = if k.c >= k.o { c.vol_up } else { c.vol_down };
+            for h in 0..halves.div_ceil(2) {
+                let y = vol_area.bottom() - 1 - h;
+                let sym = if h * 2 + 1 == halves { "╻" } else { "┃" };
+                buf[(x, y)].set_symbol(sym).set_fg(color);
+            }
+        }
+        buf.set_string(plot.right() + 1, vol_area.y, format!("Vol {}", short_number(max_v)), Style::new().fg(c.axis));
+    }
+
     // --- time labels
-    let y = plot.bottom();
+    let y = full.bottom();
     let mut next_free = plot.x;
     for (i, text) in &data.x_labels {
         let x = x_of(*i).min(plot.right().saturating_sub(text.chars().count() as u16));
@@ -266,6 +294,22 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
             buf.set_string(x, y, text, Style::new().fg(c.axis));
             next_free = x + text.chars().count() as u16 + 2;
         }
+    }
+}
+
+/// 12_300_000 → "12.3M".
+pub fn short_number(v: f64) -> String {
+    let a = v.abs();
+    if a >= 1e12 {
+        format!("{:.2}T", v / 1e12)
+    } else if a >= 1e9 {
+        format!("{:.1}B", v / 1e9)
+    } else if a >= 1e6 {
+        format!("{:.1}M", v / 1e6)
+    } else if a >= 1e3 {
+        format!("{:.1}K", v / 1e3)
+    } else {
+        format!("{v:.0}")
     }
 }
 
@@ -338,7 +382,19 @@ mod tests {
 
     fn colors() -> Colors {
         let c = Color::Reset;
-        Colors { up: c, down: c, axis: c, grid: c, boxes: c, box_fill: c, ma_fast: c, ma_slow: c, band: c }
+        Colors {
+            up: c,
+            down: c,
+            axis: c,
+            grid: c,
+            boxes: c,
+            box_fill: c,
+            ma_fast: c,
+            ma_slow: c,
+            band: c,
+            vol_up: c,
+            vol_down: c,
+        }
     }
 
     fn screen(data: &ChartData, w: u16, h: u16) -> String {
@@ -353,7 +409,8 @@ mod tests {
         let candles: Vec<Candle> = (0..30)
             .map(|i| {
                 let base = 100.0 + (i as f64 * 0.7).sin() * 10.0;
-                Candle { t: i, o: base, c: base + if i % 2 == 0 { 2.0 } else { -2.0 }, h: base + 4.0, l: base - 4.0 }
+                let c = base + if i % 2 == 0 { 2.0 } else { -2.0 };
+                Candle { t: i, o: base, c, h: base + 4.0, l: base - 4.0, v: 1000.0 + i as f64 * 100.0 }
             })
             .collect();
         let data = ChartData {
@@ -371,6 +428,8 @@ mod tests {
         assert!(s.contains('┃') && s.contains('│'));
         assert!(!s.contains('█'), "no solid blocks");
         assert!(s.contains("Jan 01") && s.contains("Jan 30"));
+        assert!(s.contains("Vol 3.9K"), "volume pane with its scale");
+        assert_eq!(short_number(12_300_000.0), "12.3M");
     }
 
     #[test]

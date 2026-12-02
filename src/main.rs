@@ -10,6 +10,7 @@ mod config;
 mod data;
 mod keys_form;
 mod launch;
+mod portfolio;
 mod sample;
 mod secrets;
 mod studies;
@@ -56,6 +57,7 @@ fn main() -> Result<()> {
     // Read the config before taking over the screen, so a mistake in it
     // prints as a normal readable error.
     let config = Config::load()?;
+    let holdings = portfolio::Portfolio::load()?;
 
     // ratatui::init enters the full-screen mode and installs a panic hook
     // that restores the terminal if anything goes wrong.
@@ -63,6 +65,7 @@ fn main() -> Result<()> {
     execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
     let first_run = !config.setup_done;
     let mut app = App::new(config);
+    app.portfolio = holdings;
     if let Some(t) = ticker {
         app.ticker = t;
     }
@@ -85,7 +88,7 @@ const USAGE: &str = "\
 Usage: sontara [PANEL] [TICKER]
 
   sontara               the full terminal
-  sontara chart TSLA    one panel, full size: watchlist, chart, stats, news or movers
+  sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, stats, news or movers
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --version
 
@@ -129,7 +132,8 @@ fn check_feeds() -> Result<()> {
         pending += 1;
     }
     hub.request(data::Request::Movers);
-    pending += 1;
+    hub.request(data::Request::Fundamentals { symbol: "AAPL".into() });
+    pending += 2;
 
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut quotes = 0;
@@ -173,6 +177,18 @@ fn check_feeds() -> Result<()> {
                         n.items[0].title
                     ),
                     Err(e) => println!("  {symbol} news: {e}"),
+                }
+            }
+            Ok(data::Update::Fundamentals { symbol, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(f) => println!(
+                        "  {symbol} fundamentals: P/E {:?}, market cap {:?}, next earnings {:?}",
+                        f.pe,
+                        f.market_cap,
+                        f.earnings.map(|e| e.date)
+                    ),
+                    Err(e) => println!("  {symbol} fundamentals: {e}"),
                 }
             }
             Ok(data::Update::Movers(result)) => {
@@ -307,14 +323,15 @@ mod tests {
             (seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5
         };
         let mut price = 180.0;
-        let candles: Vec<Candle> = (0..250)
+        let candles: Vec<Candle> = (0..450)
             .map(|i| {
                 let o = price;
                 price *= 1.0 + rand() * 0.04 + 0.0012;
                 let c = price;
                 let h = o.max(c) * (1.0 + rand().abs() * 0.015);
                 let l = o.min(c) * (1.0 - rand().abs() * 0.015);
-                Candle { t: 1_764_000_000 + i * 86_400, o, h, l, c }
+                let v = 40e6 * (1.0 + rand().abs() * 2.0);
+                Candle { t: 1_764_000_000 + i * 86_400, o, h, l, c, v }
             })
             .collect();
         for range in [Range::Year1, Range::Day1] {
@@ -323,9 +340,33 @@ mod tests {
         }
         let screen = render(170, 45, &mut app);
         println!("{screen}");
-        assert!(screen.contains("chart: Yahoo") && screen.contains("Day data Yahoo"));
-        assert!(screen.contains("Open     180.00"), "stats should use the first 1-day candle");
-        assert!(screen.contains("Signals · 1y chart") && screen.contains("Darvas"));
+        assert!(screen.contains("chart: Yahoo"));
+        assert!(screen.contains("Open      180.00"), "stats should use the first 1-day candle");
+        assert!(screen.contains("Signals · daily bars") && screen.contains("Darvas"));
+        assert!(screen.contains("52 weeks"), "52-week range from daily bars without a key");
+
+        // With Finnhub numbers, Key stats shows them and the company name.
+        use crate::data::fundamentals::{Earnings, Fundamentals};
+        let f = Fundamentals {
+            name: Some("Apple Inc".into()),
+            industry: Some("Technology".into()),
+            market_cap: Some(3.5e12),
+            pe: Some(35.42),
+            dividend_yield: Some(0.42),
+            beta: Some(1.2),
+            week52: Some((169.21, 260.1)),
+            earnings: Some(Earnings {
+                date: chrono::NaiveDate::from_ymd_opt(2027, 1, 28).unwrap(),
+                hour: "amc".into(),
+            }),
+        };
+        app.on_update(crate::data::Update::Fundamentals { symbol: "AAPL".into(), result: Ok(f) });
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        for want in ["Apple Inc · Technology", "$3.50T", "35.4", "Jan 28 after the close", "169.21 – 260.10"] {
+            assert!(screen.contains(want), "missing {want}");
+        }
+        assert!(screen.contains("━ 200") && screen.contains("Vol "));
     }
 
     #[test]
@@ -339,7 +380,8 @@ mod tests {
             time: now,
             title: "Apple unveils a new chip".into(),
             publisher: "Reuters".into(),
-            url: String::new(),
+            url: "https://example.com/apple-chip".into(),
+            related: vec!["AAPL".into()],
         }];
         app.on_update(Update::News { symbol: "AAPL".into(), result: Ok(News { items, source: Source::Finnhub }) });
 
@@ -352,7 +394,11 @@ mod tests {
         assert_eq!(app.watchlist_movers()[0].0, "NVDA");
         let screen = render(170, 45, &mut app);
         println!("{screen}");
-        assert!(screen.contains("News · AAPL · Finnhub") && screen.contains("Apple unveils a new chip · Reuters"));
+        assert!(screen.contains("News · AAPL · Finnhub") && screen.contains("Apple unveils a new chip"));
+        // Focused news shows the selected story's publisher and how to open it.
+        app.focus = app::Panel::News;
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Reuters · Enter opens it in your browser"), "{screen}");
         assert!(screen.contains("Movers · your watchlist") && screen.contains("-6.50%"));
 
         let gainer = Mover { symbol: "ZZUP".into(), price: 4.2, change_pct: 31.0 };
@@ -369,6 +415,27 @@ mod tests {
         println!("{screen}");
         assert!(screen.contains("News · AAPL") && !screen.contains("Watchlist") && !screen.contains("Next panel"));
         assert_eq!(app::Panel::parse("Movers"), Some(app::Panel::Movers));
+    }
+
+    #[test]
+    fn portfolio_values_holdings_at_live_prices() {
+        use crate::data::{Feed, FeedState, Source, Update};
+        let mut app = App::new(Config::default());
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        app.on_update(Update::Quote { symbol: "AAPL".into(), price: 200.0, change_pct: 1.0, source: Source::Alpaca });
+        app.portfolio.add("AAPL", 10.0, 180.0);
+        app.portfolio.add("MSFT", 2.0, 400.0);
+        assert!(app.stock_symbols().contains(&"MSFT".to_string()), "holdings get live prices");
+        app.focus = app::Panel::Portfolio;
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Portfolio") && screen.contains("2,000.00") && screen.contains("10 @ 180.00"));
+        assert!(screen.contains("P/L    +200.00 (+7.7%)"), "MSFT has no real price yet, so it counts at cost");
+        assert!(screen.contains("+200.00"), "AAPL is up 200 on its cost");
+        app.set_solo(app::Panel::Portfolio);
+        let screen = render(120, 30, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Avg cost") && screen.contains("+11.1%"));
     }
 
     #[test]

@@ -57,6 +57,8 @@ const BAND_LEN: usize = 20;
 const BAND_K: f64 = 2.0;
 /// Bars a peak or low must hold to count, as in Darvas's own rule.
 const HOLD: usize = 3;
+/// A breakout on at least this multiple of normal volume counts as confirmed.
+const CONFIRM: f64 = 1.5;
 /// A box top must be the highest high of this many earlier bars.
 const LOOKBACK: usize = 50;
 
@@ -230,16 +232,20 @@ pub fn signals(candles: &[Candle], when: impl Fn(usize) -> String) -> Vec<Signal
                 text: format!("inside box {}–{}", fmt(b.bottom), fmt(b.top)),
                 tone: Tone::Neutral,
             },
-            Some(Break::Up) => Signal {
-                name: "Darvas",
-                text: format!("broke out above {} on {}", fmt(b.top), when(b.end)),
-                tone: Tone::Good,
-            },
-            Some(Break::Down) => Signal {
-                name: "Darvas",
-                text: format!("fell below {} on {}", fmt(b.bottom), when(b.end)),
-                tone: Tone::Bad,
-            },
+            Some(dir) => {
+                let (verb, level, tone) = match dir {
+                    Break::Up => ("broke out above", b.top, Tone::Good),
+                    Break::Down => ("fell below", b.bottom, Tone::Bad),
+                };
+                let base = format!("{verb} {} on {}", fmt(level), when(b.end));
+                // Darvas only trusted breakouts on heavy volume.
+                let (text, tone) = match volume_ratio(candles, b.end) {
+                    Some(r) if r >= CONFIRM => (format!("{base}, on {r:.1}× normal volume (confirmed)"), tone),
+                    Some(r) => (format!("{base}, on light volume ({r:.1}×), unconfirmed"), Tone::Neutral),
+                    None => (base, tone),
+                };
+                Signal { name: "Darvas", text, tone }
+            }
         },
     });
 
@@ -303,6 +309,14 @@ pub fn signals(candles: &[Candle], when: impl Fn(usize) -> String) -> Vec<Signal
     out
 }
 
+/// Volume on bar `i` compared with the average of up to 50 bars before it.
+/// `None` when the source gives no volume or there's too little history.
+pub fn volume_ratio(candles: &[Candle], i: usize) -> Option<f64> {
+    let before = &candles[i.saturating_sub(50)..i];
+    let avg = before.iter().map(|c| c.v).sum::<f64>() / before.len().max(1) as f64;
+    (before.len() >= 10 && avg > 0.0 && candles[i].v > 0.0).then(|| candles[i].v / avg)
+}
+
 fn above(price: f64, level: f64) -> &'static str {
     if price >= level { "above" } else { "below" }
 }
@@ -320,7 +334,7 @@ mod tests {
     }
 
     fn bars(v: &[(f64, f64, f64)]) -> Vec<Candle> {
-        v.iter().enumerate().map(|(i, &(h, l, c))| Candle { t: i as i64, o: c, h, l, c }).collect()
+        v.iter().enumerate().map(|(i, &(h, l, c))| Candle { t: i as i64, o: c, h, l, c, v: 0.0 }).collect()
     }
 
     #[test]
@@ -366,6 +380,28 @@ mod tests {
         let s = signals(&c, |i| format!("bar {i}"));
         assert_eq!(s[0].text, "broke out above 10.00 on bar 7");
         assert_eq!(s[0].tone, Tone::Good);
+    }
+
+    #[test]
+    fn breakouts_need_volume_to_be_confirmed() {
+        // 20 quiet bars at 100 shares, a box, then a breakout.
+        let mut c: Vec<Candle> = (0..20).map(|i| Candle { v: 100.0, ..Candle::flat(i, 5.0) }).collect();
+        let shape =
+            [(10.0, 8.5, 9.5), (9.8, 9.0, 9.2), (9.5, 8.0, 8.4), (9.0, 8.2, 8.8), (9.4, 8.6, 9.0), (9.6, 8.7, 9.3)];
+        for (h, l, close) in shape {
+            c.push(Candle { t: c.len() as i64, o: close, h, l, c: close, v: 100.0 });
+        }
+        let breakout = |v: f64| {
+            let mut c = c.clone();
+            c.push(Candle { t: c.len() as i64, o: 9.5, h: 11.5, l: 9.5, c: 11.0, v });
+            signals(&c, |i| format!("bar {i}")).remove(0)
+        };
+        let heavy = breakout(300.0);
+        assert!(heavy.text.ends_with("on 3.0× normal volume (confirmed)"), "{}", heavy.text);
+        assert_eq!(heavy.tone, Tone::Good);
+        let light = breakout(110.0);
+        assert!(light.text.ends_with("on light volume (1.1×), unconfirmed"), "{}", light.text);
+        assert_eq!(light.tone, Tone::Neutral);
     }
 
     #[test]

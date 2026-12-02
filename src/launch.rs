@@ -93,6 +93,40 @@ fn new_console(_exe: &str, _args: &[String]) -> Command {
     Command::new(NEW_CONSOLE)
 }
 
+/// Opens a web link in the default browser.
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only web links can be opened.".into());
+    }
+    let mut cmd = browser_command(url);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.spawn().map(|_| ()).map_err(|e| format!("Couldn't open the browser ({e}). The link is {url}"))
+}
+
+#[cfg(windows)]
+fn browser_command(url: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    // `start "" "url"`: the empty title keeps start from eating the link,
+    // and the quotes keep cmd from splitting it at & signs.
+    let mut c = Command::new("cmd.exe");
+    c.raw_arg(format!("/C start \"\" \"{}\"", url.replace('"', "%22")));
+    c
+}
+
+#[cfg(target_os = "macos")]
+fn browser_command(url: &str) -> Command {
+    let mut c = Command::new("open");
+    c.arg(url);
+    c
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn browser_command(url: &str) -> Command {
+    let mut c = Command::new("xdg-open");
+    c.arg(url);
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
