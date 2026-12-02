@@ -9,6 +9,7 @@ mod command;
 mod config;
 mod data;
 mod keys_form;
+mod launch;
 mod sample;
 mod secrets;
 mod studies;
@@ -34,6 +35,23 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--check-feeds") {
         return check_feeds();
     }
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        print!("{USAGE}");
+        return Ok(());
+    }
+    // `sontara news`, `sontara chart TSLA`: one panel in this window.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let solo = match args.first() {
+        None => None,
+        Some(a) => match app::Panel::parse(a) {
+            Some(p) => Some(p),
+            None => {
+                eprint!("Unknown panel \"{a}\".\n\n{USAGE}");
+                std::process::exit(2);
+            }
+        },
+    };
+    let ticker = args.get(1).map(|t| t.to_ascii_uppercase());
 
     // Read the config before taking over the screen, so a mistake in it
     // prints as a normal readable error.
@@ -45,7 +63,12 @@ fn main() -> Result<()> {
     execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
     let first_run = !config.setup_done;
     let mut app = App::new(config);
-    if first_run {
+    if let Some(t) = ticker {
+        app.ticker = t;
+    }
+    if let Some(p) = solo {
+        app.set_solo(p);
+    } else if first_run {
         app.open_keys(true);
     }
     let hub = data::Hub::start(app.crypto_symbols(), app.stock_symbols());
@@ -57,6 +80,17 @@ fn main() -> Result<()> {
     ratatui::restore();
     result
 }
+
+const USAGE: &str = "\
+Usage: sontara [PANEL] [TICKER]
+
+  sontara               the full terminal
+  sontara chart TSLA    one panel, full size: watchlist, chart, stats, news or movers
+  sontara --check-feeds test the data sources and API keys, then exit
+  sontara --version
+
+Inside Sontara, `tab news` opens a panel in a new terminal tab or window.
+";
 
 /// `sontara --check-feeds`: connects to the data feeds without the full
 /// screen, tests any stored API keys, and prints what happens in plain
@@ -325,6 +359,16 @@ mod tests {
         app.on_update(Update::Movers(Ok(Movers { gainers: vec![gainer], losers: vec![] })));
         let screen = render(170, 45, &mut app);
         assert!(screen.contains("Movers · US market") && screen.contains("ZZUP"));
+    }
+
+    #[test]
+    fn one_panel_window_draws_only_that_panel() {
+        let mut app = App::new(Config::default());
+        app.set_solo(app::Panel::News);
+        let screen = render(80, 24, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("News · AAPL") && !screen.contains("Watchlist") && !screen.contains("Next panel"));
+        assert_eq!(app::Panel::parse("Movers"), Some(app::Panel::Movers));
     }
 
     #[test]

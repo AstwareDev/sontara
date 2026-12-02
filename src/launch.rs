@@ -1,0 +1,119 @@
+//! Opening a panel in its own terminal window or tab (`pop news`).
+//!
+//! Sontara starts itself again with the panel's name (`sontara news AAPL`)
+//! inside a new terminal. Which terminal depends on the system:
+//!
+//! - Windows: a new tab in Windows Terminal, or a new console window.
+//! - Linux inside tmux: a new tmux window.
+//! - Linux desktop: $TERMINAL if set, then the usual terminals in turn.
+
+use std::process::{Command, Stdio};
+
+/// Windows only: `cmd /C start` opens a console window of its own.
+const NEW_CONSOLE: &str = "cmd.exe";
+
+/// One way to start a program in a new terminal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launcher {
+    pub name: &'static str,
+    pub program: String,
+    /// Arguments that come before Sontara's own command line.
+    pub prefix: Vec<String>,
+}
+
+fn l(name: &'static str, program: &str, prefix: &[&str]) -> Launcher {
+    Launcher { name, program: program.into(), prefix: prefix.iter().map(|s| s.to_string()).collect() }
+}
+
+/// The launchers to try, best first. `env` reads an environment variable,
+/// so tests can pretend to be any system.
+pub fn launchers(windows: bool, env: impl Fn(&str) -> Option<String>) -> Vec<Launcher> {
+    if windows {
+        return vec![
+            l("a new Windows Terminal tab", "wt.exe", &["-w", "0", "new-tab"]),
+            l("a new window", NEW_CONSOLE, &[]),
+        ];
+    }
+    let mut list = Vec::new();
+    if env("TMUX").is_some() {
+        list.push(l("a new tmux window", "tmux", &["new-window"]));
+    }
+    if let Some(t) = env("TERMINAL").filter(|t| !t.trim().is_empty()) {
+        list.push(Launcher { name: "a new terminal window", program: t, prefix: vec!["-e".into()] });
+    }
+    list.extend([
+        l("a new terminal window", "x-terminal-emulator", &["-e"]),
+        l("a new GNOME Terminal window", "gnome-terminal", &["--"]),
+        l("a new Ptyxis window", "ptyxis", &["--new-window", "--"]),
+        l("a new Konsole window", "konsole", &["-e"]),
+        l("a new kitty window", "kitty", &[]),
+        l("a new WezTerm window", "wezterm", &["start", "--"]),
+        l("a new Alacritty window", "alacritty", &["-e"]),
+        l("a new foot window", "foot", &[]),
+        l("a new Xfce Terminal window", "xfce4-terminal", &["-x"]),
+        l("a new xterm window", "xterm", &["-e"]),
+    ]);
+    list
+}
+
+/// Starts `sontara <args>` in a new terminal. Returns where it opened, or
+/// a message saying how to do it by hand.
+pub fn open(args: &[String]) -> Result<&'static str, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Couldn't find Sontara's own program: {e}"))?;
+    let exe = exe.to_string_lossy().to_string();
+    for launcher in launchers(cfg!(windows), |k| std::env::var(k).ok()) {
+        let mut cmd = if cfg!(windows) && launcher.program == NEW_CONSOLE {
+            new_console(&exe, args)
+        } else {
+            let mut c = Command::new(&launcher.program);
+            c.args(&launcher.prefix).arg(&exe).args(args);
+            c
+        };
+        let started = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        if started.is_ok() {
+            return Ok(launcher.name);
+        }
+    }
+    Err(format!("Couldn't open a new terminal. Open one yourself and run: sontara {}", args.join(" ")))
+}
+
+/// `cmd /C start "Sontara" "C:\...\sontara.exe" news AAPL`. `start` takes the
+/// first quoted word as the window title, and cmd has its own quoting rules,
+/// so this line is written out by hand.
+#[cfg(windows)]
+fn new_console(exe: &str, args: &[String]) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut c = Command::new(NEW_CONSOLE);
+    c.raw_arg(format!("/C start \"Sontara\" \"{exe}\" {}", args.join(" ")));
+    c
+}
+
+#[cfg(not(windows))]
+fn new_console(_exe: &str, _args: &[String]) -> Command {
+    Command::new(NEW_CONSOLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_prefers_windows_terminal_tabs() {
+        let list = launchers(true, |_| None);
+        assert_eq!(list[0].program, "wt.exe");
+        assert_eq!(list[1].program, NEW_CONSOLE);
+    }
+
+    #[test]
+    fn linux_prefers_tmux_then_the_chosen_terminal() {
+        let env = |k: &str| match k {
+            "TMUX" => Some("/tmp/tmux-1000/default,1,0".to_string()),
+            "TERMINAL" => Some("kitty".to_string()),
+            _ => None,
+        };
+        let list = launchers(false, env);
+        assert_eq!((list[0].program.as_str(), list[1].program.as_str()), ("tmux", "kitty"));
+        assert!(list.iter().any(|l| l.program == "gnome-terminal"));
+        assert_eq!(launchers(false, |_| None)[0].program, "x-terminal-emulator");
+    }
+}

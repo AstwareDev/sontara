@@ -53,6 +53,9 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `watch add NVDA` | `w` | Add to the watchlist (`watch rm NVDA` removes) |
 | `crypto BTC` | `c` | Open a crypto pair |
 | `movers` | `mov` | Top gainers and losers |
+| `view line` | `v` | Chart as candles (default) or a line |
+| `study bb` | `st` | Toggle a chart overlay: `box` (Darvas), `ma` (50/200), `bb` (Bollinger), or `off` |
+| `tab news` | `pop` | Open a panel in a new terminal tab or window |
 | `theme light` | | Switch between dark and light |
 | `help` | `?` | Every command and key |
 | `quit` | `q` | Leave |
@@ -71,6 +74,43 @@ Typos get a suggestion: `nws aapl` answers *Did you mean "news"?*
 The dot in front of each watchlist row says where its price comes from:
 `●` live, `◌` last known price while the feed reconnects, `·` sample data.
 The bottom right corner shows the state of the stock and crypto feeds.
+
+## Charts and investing frameworks
+
+Charts are candlesticks by default. They are drawn with thin strokes and
+half-height characters, so each terminal row holds two price levels and
+nothing looks blocky. Lines (averages, bands) use Braille dots for a finer
+grid. When a range has more bars than the chart has columns, neighbouring
+bars are merged and the header says so ("≈3 bars per candle").
+
+Under **Key stats**, every framework gives a plain-language reading of the
+chart you're looking at:
+
+| Framework | What it says |
+| --- | --- |
+| Darvas box | After a new high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box". A close above it is a breakout, below it a breakdown. Boxes are shaded on the chart. |
+| Trend (50/200 averages) | Golden cross (the 50 rises above the 200) or death cross, and where the price sits. |
+| RSI 14 | Momentum from 0 to 100: above 70 overbought, below 30 oversold. |
+| Bollinger bands | The normal range. Outside it is stretched; very narrow bands (a squeeze) often come before a big move. |
+
+Periods are in bars: on a 1-year chart of days, "50" means 50 days. These
+are reading aids, not advice.
+
+## One panel per window
+
+Any panel can run on its own, full size, in its own terminal:
+
+```sh
+sontara chart TSLA      # or: watchlist, stats, news, movers
+```
+
+Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
+tab on Windows, a new tmux window inside tmux, or a new window of your
+terminal on Linux (`$TERMINAL` first, then GNOME Terminal, Ptyxis, Konsole,
+kitty, WezTerm, Alacritty, foot, Xfce Terminal or xterm).
+
+The free Alpaca plan allows one live stock connection at a time, so extra
+windows quietly use the next source (Finnhub, then Yahoo) for stock prices.
 
 ## Prices not showing?
 
@@ -112,6 +152,9 @@ src/
 ├── main.rs     Starts the full-screen mode, runs the event loop, restores the terminal
 ├── app.rs      All app state (focus, watchlist, command bar) and what each key does
 ├── ui.rs       Draws the screen; picks the layout from the window width
+├── candles.rs  The chart: candles, Braille lines, Darvas boxes, axes
+├── studies.rs  Investing frameworks: Darvas, moving averages, RSI, Bollinger
+├── launch.rs   Opens a panel in a new terminal tab or window
 ├── command.rs  The command language: parsing, aliases, autocomplete, typo hints
 ├── config.rs   Loads and saves config.toml
 ├── secrets.rs  Reads and writes API keys in the system keyring
@@ -162,6 +205,8 @@ differences between Linux terminals and Windows Terminal.
 - [x] Live stock prices with automatic fallback (Alpaca, Finnhub, Yahoo)
 - [x] Price history charts and key stats
 - [x] News and top movers
+- [x] Candlestick charts, Darvas boxes, 50/200 averages, RSI, Bollinger bands
+- [x] Any panel in its own terminal tab or window
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 

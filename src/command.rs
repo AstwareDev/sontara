@@ -51,6 +51,8 @@ pub enum Command {
     View(String),
     /// Toggle an overlay ("box", "ma", "bb"), or "off" to clear them all.
     Study(String),
+    /// Open a panel (or the focused one) in a new terminal window or tab.
+    Tab(Option<String>),
     Keys,
     Help,
     Quit,
@@ -79,6 +81,7 @@ pub const SPECS: &[Spec] = &[
         usage: "study bb",
         about: "Toggle box (Darvas), ma (50/200), bb (Bollinger), or off",
     },
+    Spec { name: "tab", alias: "pop", usage: "tab news", about: "Open a panel in a new terminal tab or window" },
     Spec { name: "theme", alias: "", usage: "theme dark", about: "Switch colour theme (dark, light)" },
     Spec { name: "keys", alias: "", usage: "keys", about: "Add or update API keys" },
     Spec { name: "help", alias: "?", usage: "help", about: "Show every command and key" },
@@ -140,6 +143,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Some(v) => Ok(Command::Study(v.to_ascii_lowercase())),
             None => Err(ParseError("Try: study box, study ma, study bb, or study off".into())),
         },
+        Some("tab") => Ok(Command::Tab(args.first().map(|s| s.to_ascii_lowercase()))),
         Some("keys") => Ok(Command::Keys),
         Some("help") => Ok(Command::Help),
         Some("quit") => Ok(Command::Quit),

@@ -176,7 +176,10 @@ fn draw_keys_form(f: &mut Frame, form: &KeysForm, t: &Theme) {
 }
 
 fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
-    if area.width >= 160 {
+    if let Some(p) = app.solo {
+        // A window opened with `tab`: one panel, full size.
+        panel(f, app, t, p, area);
+    } else if area.width >= 160 {
         // Trader: watchlist | chart over stats | news over movers.
         let [left, mid, right] =
             Layout::horizontal([Constraint::Percentage(22), Constraint::Percentage(52), Constraint::Percentage(26)])
@@ -666,6 +669,8 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     };
     let spans: Vec<Span> = hints
         .iter()
+        // One-panel windows have no other panel to move to.
+        .filter(|(k, _)| !(app.solo.is_some() && !app.typing && *k == "Tab"))
         .flat_map(|(k, v)| {
             [
                 Span::styled(format!(" {k} "), Style::new().fg(Color::Black).bg(t.dim)),
@@ -677,7 +682,7 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
 }
 
 fn draw_help(f: &mut Frame, t: &Theme) {
-    let area = centered(f.area(), 80, 26);
+    let area = centered(f.area(), 84, 32);
     let mut lines = vec![Line::styled("Commands (type them in the bar at the top)", Style::new().fg(t.title).bold())];
     for s in command::SPECS {
         let alias = if s.alias.is_empty() { String::new() } else { format!("[{}]", s.alias) };

@@ -248,9 +248,9 @@ pub fn signals(candles: &[Candle], when: impl Fn(usize) -> String) -> Vec<Signal
     let slow = sma(candles, SLOW);
     out.push(match (fast.last().copied().flatten(), slow.last().copied().flatten()) {
         (Some(f), Some(s)) => {
-            let cross = (1..candles.len()).rev().find_map(|i| match (fast[i - 1], slow[i - 1], fast[i], slow[i]) {
-                (Some(f0), Some(s0), Some(f1), Some(s1)) if (f0 - s0).signum() != (f1 - s1).signum() => Some(i),
-                _ => None,
+            let cross = (1..candles.len()).rev().find(|&i| match (fast[i - 1], slow[i - 1], fast[i], slow[i]) {
+                (Some(f0), Some(s0), Some(f1), Some(s1)) => (f0 - s0).signum() != (f1 - s1).signum(),
+                _ => false,
             });
             let kind = if f > s { "golden cross" } else { "death cross" };
             let text = match cross {
