@@ -15,12 +15,14 @@ use crate::data::movers::Movers;
 use crate::data::news::News;
 use crate::data::{Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
+use crate::portfolio::{self, Portfolio};
 use crate::sample;
 use crate::studies::Study;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Watchlist,
+    Portfolio,
     Chart,
     Stats,
     News,
@@ -29,12 +31,14 @@ pub enum Panel {
 
 impl Panel {
     /// Order used by Tab / Shift+Tab: left to right, top to bottom.
-    pub const ORDER: [Panel; 5] = [Panel::Watchlist, Panel::Chart, Panel::Stats, Panel::News, Panel::Movers];
+    pub const ORDER: [Panel; 6] =
+        [Panel::Watchlist, Panel::Portfolio, Panel::Chart, Panel::Stats, Panel::News, Panel::Movers];
 
     /// The word for this panel on the command line (`sontara news`).
     pub fn key(self) -> &'static str {
         match self {
             Panel::Watchlist => "watchlist",
+            Panel::Portfolio => "portfolio",
             Panel::Chart => "chart",
             Panel::Stats => "stats",
             Panel::News => "news",
@@ -45,6 +49,7 @@ impl Panel {
     pub fn parse(s: &str) -> Option<Panel> {
         match s.to_ascii_lowercase().as_str() {
             "watchlist" | "watch" | "w" => Some(Panel::Watchlist),
+            "portfolio" | "pf" | "hold" | "holdings" => Some(Panel::Portfolio),
             "chart" | "gp" => Some(Panel::Chart),
             "stats" | "keystats" | "signals" => Some(Panel::Stats),
             "news" | "n" => Some(Panel::News),
@@ -96,6 +101,10 @@ pub struct App {
     pub news_selected: usize,
     /// Company numbers per stock ticker.
     pub fundamentals: HashMap<String, Cached<Fundamentals>>,
+    /// What you hold, from portfolio.toml.
+    pub portfolio: Portfolio,
+    /// Highlighted row in the portfolio panel.
+    pub pf_selected: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -209,6 +218,8 @@ impl App {
             solo: None,
             news_selected: 0,
             fundamentals: HashMap::new(),
+            portfolio: Portfolio::default(),
+            pf_selected: 0,
         }
     }
 
@@ -332,8 +343,10 @@ impl App {
     /// Watchlist plus the open ticker: everything that needs a price.
     fn followed(&self) -> Vec<String> {
         let mut list = self.config.watchlist.clone();
-        if !list.contains(&self.ticker) {
-            list.push(self.ticker.clone());
+        for s in self.portfolio.symbols().into_iter().chain([self.ticker.clone()]) {
+            if !list.contains(&s) {
+                list.push(s);
+            }
         }
         list
     }
@@ -426,6 +439,9 @@ impl App {
             KeyCode::Up if self.focus == Panel::News => self.move_news(-1),
             KeyCode::Down if self.focus == Panel::News => self.move_news(1),
             KeyCode::Enter if self.focus == Panel::News => self.open_story(),
+            KeyCode::Up if self.focus == Panel::Portfolio => self.move_pf(-1),
+            KeyCode::Down if self.focus == Panel::Portfolio => self.move_pf(1),
+            KeyCode::Enter if self.focus == Panel::Portfolio => self.open_holding(),
             KeyCode::Up => self.move_selection(-1),
             KeyCode::Down => self.move_selection(1),
             KeyCode::Left if self.focus == Panel::Chart => self.shift_range(-1),
@@ -559,6 +575,7 @@ impl App {
                 None => self.error(format!("Unknown study \"{s}\". Use box, ma, bb, or off.")),
             },
             Command::Tab(which) => self.open_tab(which),
+            Command::Hold(h) => self.hold(h),
             Command::Keys => self.open_keys(false),
             Command::Help => self.show_help = true,
             Command::Quit => self.should_quit = true,
@@ -575,6 +592,70 @@ impl App {
         }
         self.ticker = ticker;
         self.focus = Panel::Chart;
+    }
+
+    fn move_pf(&mut self, step: isize) {
+        self.focus = Panel::Portfolio;
+        let last = self.portfolio.holdings.len().saturating_sub(1) as isize;
+        self.pf_selected = (self.pf_selected as isize + step).clamp(0, last) as usize;
+    }
+
+    fn open_holding(&mut self) {
+        if let Some(h) = self.portfolio.holdings.get(self.pf_selected) {
+            let t = h.symbol.clone();
+            self.open(t);
+        }
+    }
+
+    /// The live (or last known) price, for recording a trade without one.
+    fn known_price(&self, symbol: &str) -> Result<f64, String> {
+        let p = self.price(symbol);
+        if p.badge == Badge::Sample {
+            Err(format!("No real price for {symbol} yet. Add one: hold add {symbol} 10 @ 180"))
+        } else {
+            Ok(p.price)
+        }
+    }
+
+    fn hold(&mut self, cmd: command::Hold) {
+        use command::Hold;
+        let result: Result<String, String> = match cmd {
+            Hold::Show => {
+                self.focus = Panel::Portfolio;
+                return;
+            }
+            Hold::Add { symbol, shares, price } => {
+                price.map(Ok).unwrap_or_else(|| self.known_price(&symbol)).map(|p| {
+                    self.portfolio.add(&symbol, shares, p);
+                    format!("Recorded {} {symbol} at {}.", portfolio::trim(shares), format_money(p))
+                })
+            }
+            Hold::Sell { symbol, shares, price } => price
+                .map(Ok)
+                .unwrap_or_else(|| self.known_price(&symbol))
+                .and_then(|p| self.portfolio.sell(&symbol, shares, p).map(|pnl| (p, pnl)))
+                .map(|(p, pnl)| {
+                    format!("Recorded the sale of {symbol} at {}: {} realized.", format_money(p), signed_money(pnl))
+                }),
+            Hold::Remove(symbol) => {
+                if self.portfolio.remove(&symbol) {
+                    Ok(format!("Removed {symbol} from the portfolio."))
+                } else {
+                    Err(format!("{symbol} isn't in the portfolio."))
+                }
+            }
+        };
+        match result {
+            Ok(msg) => {
+                self.focus = Panel::Portfolio;
+                self.pf_selected = self.pf_selected.min(self.portfolio.holdings.len().saturating_sub(1));
+                match self.portfolio.save() {
+                    Ok(()) => self.info(format!("{msg} (Sontara only keeps the record; it doesn't trade.)")),
+                    Err(e) => self.error(format!("{msg} But saving failed: {e:#}")),
+                }
+            }
+            Err(e) => self.error(e),
+        }
     }
 
     fn move_news(&mut self, step: isize) {
@@ -623,7 +704,7 @@ impl App {
             None => self.focus,
             Some(Some(p)) => p,
             Some(None) => {
-                return self.error("Which panel? Use watchlist, chart, stats, news or movers.");
+                return self.error("Which panel? Use watchlist, portfolio, chart, stats, news or movers.");
             }
         };
         match crate::launch::open(&[panel.key().to_string(), self.ticker.clone()]) {
@@ -670,9 +751,28 @@ impl App {
     }
 }
 
+pub fn format_money(v: f64) -> String {
+    let neg = v < 0.0;
+    let cents = format!("{:.2}", v.abs());
+    let (whole, frac) = cents.split_once('.').unwrap_or((&cents, "00"));
+    let mut grouped = String::new();
+    for (i, ch) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    format!("{}{grouped}.{frac}", if neg { "-" } else { "" })
+}
+
+pub fn signed_money(v: f64) -> String {
+    if v >= 0.0 { format!("+{}", format_money(v)) } else { format_money(v) }
+}
+
 fn panel_title(p: Panel) -> &'static str {
     match p {
         Panel::Watchlist => "Watchlist",
+        Panel::Portfolio => "Portfolio",
         Panel::Chart => "Chart",
         Panel::Stats => "Key stats",
         Panel::News => "News",

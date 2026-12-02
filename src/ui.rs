@@ -7,12 +7,13 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
-use crate::app::{App, Badge, ChartState, Load, Panel};
+use crate::app::{App, Badge, ChartState, Load, Panel, format_money, signed_money};
 use crate::candles::{self, ChartStyle};
 use crate::command::{self, Range};
 use crate::data::history::{self, Candle};
 use crate::data::{Feed, FeedState};
 use crate::keys_form::{FieldStatus, KeysForm};
+use crate::portfolio;
 use crate::secrets::{self, KeyName, Origin};
 use crate::studies::{self, Study, Tone};
 
@@ -192,7 +193,9 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
                 .areas(area);
         let [chart, stats] = Layout::vertical([Constraint::Percentage(68), Constraint::Percentage(32)]).areas(mid);
         let [news, movers] = Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)]).areas(right);
-        panel(f, app, t, Panel::Watchlist, left);
+        let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
+        panel(f, app, t, Panel::Watchlist, watch);
+        panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Chart, chart);
         panel(f, app, t, Panel::Stats, stats);
         panel(f, app, t, Panel::News, news);
@@ -203,7 +206,9 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
             Layout::horizontal([Constraint::Percentage(26), Constraint::Percentage(46), Constraint::Percentage(28)])
                 .areas(area);
         let [chart, stats] = Layout::vertical([Constraint::Percentage(68), Constraint::Percentage(32)]).areas(mid);
-        panel(f, app, t, Panel::Watchlist, left);
+        let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
+        panel(f, app, t, Panel::Watchlist, watch);
+        panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Chart, chart);
         panel(f, app, t, Panel::Stats, stats);
         let side = if app.focus == Panel::Movers { Panel::Movers } else { Panel::News };
@@ -232,6 +237,7 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
 fn panel_name(p: Panel) -> &'static str {
     match p {
         Panel::Watchlist => "Watchlist",
+        Panel::Portfolio => "Portfolio",
         Panel::Chart => "Chart",
         Panel::Stats => "Key stats",
         Panel::News => "News",
@@ -272,6 +278,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
 
     match p {
         Panel::Watchlist => draw_watchlist(f, app, t, inner),
+        Panel::Portfolio => draw_portfolio(f, app, t, inner),
         Panel::Chart => draw_chart(f, app, t, inner),
         Panel::Stats => draw_stats(f, app, t, inner),
         Panel::News => draw_news(f, app, t, inner),
@@ -425,6 +432,100 @@ fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let mut lines = lines;
     if lines.is_empty() {
         lines.push(Line::styled("Empty. Type: watch add AAPL", t.dim));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// Holdings valued at live prices: a summary, then one entry per holding
+/// (two lines when narrow, a table when wide).
+fn draw_portfolio(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    let p = &app.portfolio;
+    if p.holdings.is_empty() {
+        let lines = vec![
+            Line::styled("No holdings yet. Record one:", t.dim),
+            Line::styled("hold add AAPL 10 @ 180", Style::new().fg(t.accent)),
+            Line::styled("Sontara keeps the record; it doesn't trade.", t.dim),
+        ];
+        return f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    }
+    let money = |v: f64| Style::new().fg(if v >= 0.0 { t.up } else { t.down });
+    let rows: Vec<_> = p
+        .holdings
+        .iter()
+        .map(|h| {
+            let q = app.price(&h.symbol);
+            // Until a real price arrives, value the holding at cost rather
+            // than at a placeholder price.
+            let (price, change) = if q.badge == Badge::Sample { (h.avg_cost, 0.0) } else { (q.price, q.change_pct) };
+            (h, q.badge, portfolio::value(h, price, change), price)
+        })
+        .collect();
+    let value: f64 = rows.iter().map(|r| r.2.value).sum();
+    let cost: f64 = rows.iter().map(|r| r.2.cost).sum();
+    let today: f64 = rows.iter().map(|r| r.2.today).sum();
+    let pnl = value - cost;
+    let pnl_pct = if cost > 0.0 { pnl / cost * 100.0 } else { 0.0 };
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Value  ", t.dim),
+            Span::styled(format_money(value), Style::new().fg(t.text).bold()),
+            Span::styled("   Today ", t.dim),
+            Span::styled(signed_money(today), money(today)),
+        ]),
+        Line::from(vec![
+            Span::styled("P/L    ", t.dim),
+            Span::styled(format!("{} ({pnl_pct:+.1}%)", signed_money(pnl)), money(pnl)),
+        ]),
+    ];
+    if p.realized != 0.0 {
+        lines.push(Line::from(vec![
+            Span::styled("Realized ", t.dim),
+            Span::styled(signed_money(p.realized), money(p.realized)),
+        ]));
+    }
+    lines.push(Line::raw(""));
+    let focused = app.focus == Panel::Portfolio;
+    let wide = area.width >= 70;
+    if wide {
+        lines.push(Line::styled(
+            format!(
+                "{:<8}{:>10}{:>12}{:>12}{:>14}{:>14}{:>9}",
+                "", "Shares", "Avg cost", "Price", "Value", "P/L", "P/L %"
+            ),
+            t.dim,
+        ));
+    }
+    for (i, (h, badge, v, price)) in rows.iter().enumerate() {
+        let (mark, mark_style) = badge_mark(*badge, t);
+        let mut entry: Vec<Line> = if wide {
+            vec![Line::from(vec![
+                Span::styled(format!("{mark} "), mark_style),
+                Span::styled(format!("{:<6}", h.symbol), t.text),
+                Span::styled(
+                    format!(
+                        "{:>10}{:>12}{:>12}{:>14}",
+                        portfolio::trim(h.shares),
+                        format_money(h.avg_cost),
+                        format_price(*price),
+                        format_money(v.value)
+                    ),
+                    t.text,
+                ),
+                Span::styled(format!("{:>14}{:>+8.1}%", signed_money(v.pnl), v.pnl_pct), money(v.pnl)),
+            ])]
+        } else {
+            let mut top = row(area.width.saturating_sub(2), &h.symbol, &format_money(v.value), v.pnl_pct, t);
+            top.spans.insert(0, Span::styled(format!("{mark} "), mark_style));
+            let detail = Line::from(vec![
+                Span::styled(format!("  {} @ {}  ", portfolio::trim(h.shares), format_money(h.avg_cost)), t.dim),
+                Span::styled(signed_money(v.pnl), money(v.pnl)),
+            ]);
+            vec![top, detail]
+        };
+        if focused && i == app.pf_selected {
+            entry = entry.into_iter().map(|l| l.patch_style(Style::new().add_modifier(Modifier::REVERSED))).collect();
+        }
+        lines.extend(entry);
     }
     f.render_widget(Paragraph::new(lines), area);
 }
@@ -759,6 +860,14 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                 ("q", "Quit"),
             ],
             Panel::Chart => &[("?", "Help"), ("/", "Command"), ("←→", "Range"), ("Tab", "Next panel"), ("q", "Quit")],
+            Panel::Portfolio => &[
+                ("?", "Help"),
+                ("/", "Command"),
+                ("↑↓", "Select"),
+                ("Enter", "Open"),
+                ("Tab", "Next panel"),
+                ("q", "Quit"),
+            ],
             Panel::News => &[
                 ("?", "Help"),
                 ("/", "Command"),

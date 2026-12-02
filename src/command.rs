@@ -35,8 +35,27 @@ impl Range {
     }
 }
 
+/// Portfolio record-keeping (Sontara never places trades).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Hold {
+    Show,
+    /// Shares bought, at a price (or the current price if none is given).
+    Add {
+        symbol: String,
+        shares: f64,
+        price: Option<f64>,
+    },
+    /// Shares sold (all if none given), at a price (or the current one).
+    Sell {
+        symbol: String,
+        shares: Option<f64>,
+        price: Option<f64>,
+    },
+    Remove(String),
+}
+
 /// A parsed command, ready for the app to act on.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Open(String),
     Chart(String, Range),
@@ -53,6 +72,7 @@ pub enum Command {
     Study(String),
     /// Open a panel (or the focused one) in a new terminal window or tab.
     Tab(Option<String>),
+    Hold(Hold),
     Keys,
     Help,
     Quit,
@@ -71,6 +91,12 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "chart", alias: "gp", usage: "chart AAPL 1y", about: "Price chart (1d 5d 1m 6m 1y 5y)" },
     Spec { name: "news", alias: "n", usage: "news TSLA", about: "Headlines for a ticker, or the market" },
     Spec { name: "watch", alias: "w", usage: "watch add NVDA", about: "Add or remove (watch rm) a ticker" },
+    Spec {
+        name: "hold",
+        alias: "pf",
+        usage: "hold add AAPL 10 @ 180",
+        about: "Record holdings: hold add, hold sell AAPL 5 @ 200, hold rm AAPL",
+    },
     Spec { name: "compare", alias: "cmp", usage: "compare AAPL MSFT", about: "Overlay two or more charts" },
     Spec { name: "crypto", alias: "c", usage: "crypto BTC", about: "Open a crypto pair" },
     Spec { name: "movers", alias: "mov", usage: "movers", about: "Top gainers and losers" },
@@ -116,6 +142,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             };
             Ok(Command::Chart(t, range))
         }
+        Some("hold") => parse_hold(args).map(Command::Hold),
         Some("news") => Ok(Command::News(args.first().map(|t| t.to_ascii_uppercase()))),
         Some("watch") => match args {
             [verb, t, ..] if matches!(verb.to_ascii_lowercase().as_str(), "add" | "+") => {
@@ -152,6 +179,40 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Some(s) => ParseError(format!("Unknown command \"{first}\". Did you mean \"{}\"?", s.name)),
             None => ParseError(format!("Unknown command \"{first}\". Press ? to see every command.")),
         }),
+    }
+}
+
+/// `add AAPL 10 @ 180`, `add AAPL 10 180`, `add AAPL 10`, `sell AAPL 5 @ 200`,
+/// `sell AAPL all`, `rm AAPL`, or nothing (show the panel).
+fn parse_hold(args: &[&str]) -> Result<Hold, ParseError> {
+    let help = || ParseError("Try: hold add AAPL 10 @ 180, hold sell AAPL 5 @ 200, or hold rm AAPL".into());
+    let Some((verb, rest)) = args.split_first() else { return Ok(Hold::Show) };
+    let rest: Vec<&str> = rest.iter().copied().filter(|w| *w != "@" && *w != "at").collect();
+    let num = |s: &str| -> Result<f64, ParseError> {
+        s.trim_start_matches(['$', '@'])
+            .replace(',', "")
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .ok_or_else(|| ParseError(format!("\"{s}\" isn't a number above zero.")))
+    };
+    let symbol = rest.first().map(|t| t.to_ascii_uppercase()).ok_or_else(help)?;
+    let price = rest.get(2).map(|p| num(p)).transpose()?;
+    match verb.to_ascii_lowercase().as_str() {
+        "add" | "buy" | "+" => {
+            let shares = num(rest.get(1).ok_or_else(help)?)?;
+            Ok(Hold::Add { symbol, shares, price })
+        }
+        "sell" | "sold" | "-" => {
+            let shares = match rest.get(1) {
+                None => None,
+                Some(w) if w.eq_ignore_ascii_case("all") => None,
+                Some(w) => Some(num(w)?),
+            };
+            Ok(Hold::Sell { symbol, shares, price })
+        }
+        "rm" | "remove" | "del" => Ok(Hold::Remove(symbol)),
+        _ => Err(help()),
     }
 }
 
@@ -193,6 +254,30 @@ fn distance(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_holdings() {
+        let add = |s: &str| parse(s).unwrap();
+        let want = Command::Hold(Hold::Add { symbol: "AAPL".into(), shares: 10.0, price: Some(180.0) });
+        assert_eq!(add("hold add aapl 10 @ 180"), want);
+        assert_eq!(add("pf add AAPL 10 $180"), want);
+        assert_eq!(
+            add("hold add AAPL 10"),
+            Command::Hold(Hold::Add { symbol: "AAPL".into(), shares: 10.0, price: None })
+        );
+        assert_eq!(
+            add("hold sell AAPL all"),
+            Command::Hold(Hold::Sell { symbol: "AAPL".into(), shares: None, price: None })
+        );
+        assert_eq!(
+            add("hold sell AAPL 2.5 at 200"),
+            Command::Hold(Hold::Sell { symbol: "AAPL".into(), shares: Some(2.5), price: Some(200.0) })
+        );
+        assert_eq!(add("hold rm AAPL"), Command::Hold(Hold::Remove("AAPL".into())));
+        assert_eq!(add("hold"), Command::Hold(Hold::Show));
+        assert!(parse("hold add AAPL -3").is_err());
+        assert!(parse("hold add AAPL").is_err());
+    }
 
     #[test]
     fn bare_ticker_opens_it() {
