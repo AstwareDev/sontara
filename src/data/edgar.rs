@@ -80,7 +80,8 @@ async fn get(client: &reqwest::Client, url: &str, contact: &str) -> Result<Strin
     match resp.status().as_u16() {
         200 => {}
         403 => {
-            return Err("The SEC refused the request. Try your own email: sec you@example.com".into());
+            let body = resp.text().await.unwrap_or_default();
+            return Err(refusal(&body, url));
         }
         404 => return Err("The SEC has no such filing.".into()),
         429 => return Err("The SEC asked Sontara to slow down; trying again later.".into()),
@@ -91,6 +92,18 @@ async fn get(client: &reqwest::Client, url: &str, contact: &str) -> Result<Strin
         return Err("The filing is too large to read here.".into());
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Why the SEC said no, in plain words. Its refusal page names the reason.
+fn refusal(body: &str, url: &str) -> String {
+    let host = url.split('/').nth(2).unwrap_or("sec.gov");
+    if body.contains("Undeclared Automated Tool") {
+        format!("{host} wants a contact for programs. Try your own email: sec you@example.com")
+    } else if body.contains("Request Rate Threshold") {
+        format!("{host} says too many requests from this network; trying again later.")
+    } else {
+        format!("{host} refused this network (403). Home connections usually work; some cloud servers are blocked.")
+    }
 }
 
 #[derive(Deserialize)]
@@ -369,6 +382,13 @@ mod tests {
         let (form, date, url) = latest_annual(1045810, list).unwrap();
         assert_eq!((form.as_str(), date.as_str()), ("10-K", "2025-02-26"));
         assert_eq!(url, "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm");
+    }
+
+    #[test]
+    fn explains_refusals() {
+        let url = "https://data.sec.gov/submissions/CIK0001045810.json";
+        assert!(refusal("Your Request Originates from an Undeclared Automated Tool", url).contains("sec you@"));
+        assert!(refusal("<h1>Access Denied</h1>", url).starts_with("data.sec.gov refused this network"));
     }
 
     #[test]
