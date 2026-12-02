@@ -9,6 +9,8 @@ use ratatui::layout::{Position, Rect};
 use crate::command::{self, Command, Range};
 use crate::config::Config;
 use crate::data::history::History;
+use crate::data::movers::Movers;
+use crate::data::news::News;
 use crate::data::{Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
 use crate::sample;
@@ -59,33 +61,78 @@ pub struct App {
     pub outbox: Vec<Request>,
     /// Price history per (ticker, range), loaded on demand.
     pub charts: HashMap<(String, Range), Chart>,
+    /// Headlines per ticker.
+    pub news: HashMap<String, Cached<News>>,
+    /// Market-wide gainers and losers (needs Alpaca keys).
+    pub movers: Option<Cached<Movers>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ChartState {
+pub enum Load<T> {
     Loading,
-    Ready(History),
+    Ready(T),
     Failed(String),
 }
 
-pub struct Chart {
-    pub state: ChartState,
+/// Something loaded from the network, and when it was last asked for.
+pub struct Cached<T> {
+    pub state: Load<T>,
     pub at: Instant,
 }
 
-impl Chart {
-    /// Intraday charts refresh every minute, longer ones every 15 minutes,
-    /// and a failed load is retried after 30 seconds.
-    fn expired(&self, range: Range) -> bool {
-        let max = match (&self.state, range) {
-            (ChartState::Loading, _) => Duration::from_secs(30),
-            (ChartState::Failed(_), _) => Duration::from_secs(30),
-            (ChartState::Ready(_), Range::Day1 | Range::Day5) => Duration::from_secs(60),
-            (ChartState::Ready(_), _) => Duration::from_secs(15 * 60),
-        };
+pub type ChartState = Load<History>;
+pub type Chart = Cached<History>;
+
+impl<T> Cached<T> {
+    pub fn new(state: Load<T>) -> Self {
+        Self { state, at: Instant::now() }
+    }
+
+    /// Ready data stays fresh for `fresh_for`; a load in progress or a
+    /// failed one is retried after 30 seconds.
+    fn expired(&self, fresh_for: Duration) -> bool {
+        let max = if matches!(self.state, Load::Ready(_)) { fresh_for } else { Duration::from_secs(30) };
         self.at.elapsed() > max
     }
 }
+
+/// Decides whether to (re)load what sits in `slot`, and marks the load as
+/// started. Old data stays on screen while the new copy loads.
+fn due<T>(slot: &mut Option<Cached<T>>, fresh_for: Duration) -> bool {
+    match slot {
+        Some(c) if !c.expired(fresh_for) => false,
+        Some(c) => {
+            c.at = Instant::now();
+            if matches!(c.state, Load::Failed(_)) {
+                c.state = Load::Loading;
+            }
+            true
+        }
+        None => {
+            *slot = Some(Cached::new(Load::Loading));
+            true
+        }
+    }
+}
+
+/// Same as `due`, for one entry of a map.
+fn due_in<K: std::hash::Hash + Eq + Clone, T>(map: &mut HashMap<K, Cached<T>>, key: &K, fresh_for: Duration) -> bool {
+    let mut slot = map.remove(key);
+    let go = due(&mut slot, fresh_for);
+    map.extend(slot.map(|c| (key.clone(), c)));
+    go
+}
+
+/// Intraday charts refresh every minute, longer ones every 15 minutes.
+fn chart_fresh_for(range: Range) -> Duration {
+    match range {
+        Range::Day1 | Range::Day5 => Duration::from_secs(60),
+        _ => Duration::from_secs(15 * 60),
+    }
+}
+
+const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
+const MOVERS_FRESH_FOR: Duration = Duration::from_secs(2 * 60);
 
 /// Where a displayed price comes from, so the screen can label it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +163,7 @@ impl App {
             confirm_quit: false,
             should_quit: false,
             status: Status {
-                text: "Crypto prices are live. Stocks show sample data (marked ·) until the next update.".into(),
+                text: "Connecting to live prices. Type a ticker to open it, or press ? for help.".into(),
                 is_error: false,
             },
             panel_rects: Vec::new(),
@@ -125,6 +172,8 @@ impl App {
             keys_form: None,
             outbox: Vec::new(),
             charts: HashMap::new(),
+            news: HashMap::new(),
+            movers: None,
         }
     }
 
@@ -142,12 +191,12 @@ impl App {
                 }
             }
             Update::History { symbol, range, result } => {
-                let state = match result {
-                    Ok(h) => ChartState::Ready(h),
-                    Err(e) => ChartState::Failed(e),
-                };
-                self.charts.insert((symbol, range), Chart { state, at: Instant::now() });
+                self.charts.insert((symbol, range), Cached::new(loaded(result)));
             }
+            Update::News { symbol, result } => {
+                self.news.insert(symbol, Cached::new(loaded(result)));
+            }
+            Update::Movers(result) => self.movers = Some(Cached::new(loaded(result))),
             Update::Feed(feed, state) => {
                 let was_down = matches!(self.feeds.get(&feed), Some(FeedState::Down(_)));
                 if let FeedState::Down(msg) = &state {
@@ -179,22 +228,45 @@ impl App {
     /// chart behind the key stats. Called once per frame; cheap when cached.
     pub fn request_history(&mut self) {
         for range in [self.range, Range::Day1] {
-            let key = (self.ticker.clone(), range);
-            if self.charts.get(&key).is_some_and(|c| !c.expired(range)) {
-                continue;
+            if due_in(&mut self.charts, &(self.ticker.clone(), range), chart_fresh_for(range)) {
+                self.outbox.push(Request::History { symbol: self.ticker.clone(), range });
             }
-            // Keep showing the old chart while the new one loads.
-            let entry = self.charts.entry(key).or_insert(Chart { state: ChartState::Loading, at: Instant::now() });
-            entry.at = Instant::now();
-            if matches!(entry.state, ChartState::Failed(_)) {
-                entry.state = ChartState::Loading;
-            }
-            self.outbox.push(Request::History { symbol: self.ticker.clone(), range });
+        }
+    }
+
+    /// Asks for the open ticker's news and the market movers when they are
+    /// missing or old. Called once per frame, like `request_history`.
+    pub fn request_news_and_movers(&mut self) {
+        if due_in(&mut self.news, &self.ticker.clone(), NEWS_FRESH_FOR) {
+            self.outbox.push(Request::News { symbol: self.ticker.clone() });
+        }
+        if due(&mut self.movers, MOVERS_FRESH_FOR) {
+            self.outbox.push(Request::Movers);
         }
     }
 
     pub fn chart(&self, range: Range) -> Option<&ChartState> {
         self.charts.get(&(self.ticker.clone(), range)).map(|c| &c.state)
+    }
+
+    pub fn ticker_news(&self) -> Option<&Load<News>> {
+        self.news.get(&self.ticker).map(|c| &c.state)
+    }
+
+    /// The watchlist's own biggest moves, from real prices only. Shown when
+    /// market-wide movers aren't available.
+    pub fn watchlist_movers(&self) -> Vec<(String, f64)> {
+        let mut list: Vec<(String, f64)> = self
+            .config
+            .watchlist
+            .iter()
+            .filter_map(|s| {
+                let p = self.price(s);
+                (p.badge != Badge::Sample).then(|| (s.clone(), p.change_pct))
+            })
+            .collect();
+        list.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+        list
     }
 
     /// Watchlist plus the open ticker: everything that needs a price.
@@ -455,6 +527,13 @@ impl App {
 
     fn error(&mut self, text: impl Into<String>) {
         self.status = Status { text: text.into(), is_error: true };
+    }
+}
+
+fn loaded<T>(result: Result<T, String>) -> Load<T> {
+    match result {
+        Ok(v) => Load::Ready(v),
+        Err(e) => Load::Failed(e),
     }
 }
 

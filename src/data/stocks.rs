@@ -29,12 +29,12 @@ const IDLE: Duration = Duration::from_secs(45);
 const YAHOO_EVERY: Duration = Duration::from_secs(15);
 
 #[derive(Default, Clone)]
-struct Keys {
-    alpaca: Option<(String, String)>,
-    finnhub: Option<String>,
+pub(crate) struct Keys {
+    pub alpaca: Option<(String, String)>,
+    pub finnhub: Option<String>,
 }
 
-fn load_keys() -> Keys {
+pub(crate) fn load_keys() -> Keys {
     let get = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
     Keys { alpaca: get(KeyName::AlpacaId).zip(get(KeyName::AlpacaSecret)), finnhub: get(KeyName::Finnhub) }
 }

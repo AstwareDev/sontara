@@ -8,11 +8,10 @@ use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Axis, Block, BorderType, Chart, Clear, Dataset, GraphType, Paragraph, Wrap};
 
-use crate::app::{App, Badge, ChartState, Panel};
+use crate::app::{App, Badge, ChartState, Load, Panel};
 use crate::command::{self, Range};
 use crate::data::{Feed, FeedState};
 use crate::keys_form::{FieldStatus, KeysForm};
-use crate::sample;
 use crate::secrets::{self, KeyName, Origin};
 
 /// Colours for one theme. Everything reads its colours from here.
@@ -214,6 +213,14 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
     let title = match p {
         Panel::Chart => chart_title(app, t),
         Panel::Stats => Line::from(format!(" Key stats · {} ", app.ticker)),
+        Panel::News => match app.ticker_news() {
+            Some(Load::Ready(n)) => Line::from(format!(" News · {} · {} ", app.ticker, n.source.name())),
+            _ => Line::from(format!(" News · {} ", app.ticker)),
+        },
+        Panel::Movers => match &app.movers {
+            Some(c) if matches!(c.state, Load::Ready(_)) => Line::from(" Movers · US market "),
+            _ => Line::from(" Movers · your watchlist "),
+        },
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
     let block = Block::bordered()
@@ -227,20 +234,70 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Watchlist => draw_watchlist(f, app, t, inner),
         Panel::Chart => draw_chart(f, app, t, inner),
         Panel::Stats => draw_stats(f, app, t, inner),
-        Panel::News => {
-            let lines: Vec<Line> = sample::NEWS
-                .iter()
-                .map(|(time, head)| {
-                    Line::from(vec![Span::styled(format!("{time} "), t.dim), Span::styled(*head, t.text)])
-                })
-                .collect();
-            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
-        }
-        Panel::Movers => {
-            let lines: Vec<Line> = sample::MOVERS.iter().map(|(sym, pct)| row(inner.width, sym, "", *pct, t)).collect();
-            f.render_widget(Paragraph::new(lines), inner);
-        }
+        Panel::News => draw_news(f, app, t, inner),
+        Panel::Movers => draw_movers(f, app, t, inner),
     }
+}
+
+/// Headlines, newest first: "14:05 Title · Publisher". Older than today shows the date.
+fn draw_news(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    let lines: Vec<Line> = match app.ticker_news() {
+        Some(Load::Ready(n)) => {
+            let today = chrono::Local::now().date_naive();
+            n.items
+                .iter()
+                .map(|h| {
+                    let when = chrono::DateTime::from_timestamp(h.time, 0).map(|d| d.with_timezone(&chrono::Local));
+                    let stamp = match when {
+                        Some(d) if d.date_naive() == today => d.format("%H:%M").to_string(),
+                        Some(d) => d.format("%b %d").to_string(),
+                        None => "     ".into(),
+                    };
+                    let mut spans =
+                        vec![Span::styled(format!("{stamp:<6} "), t.dim), Span::styled(h.title.clone(), t.text)];
+                    if !h.publisher.is_empty() {
+                        spans.push(Span::styled(format!(" · {}", h.publisher), t.dim));
+                    }
+                    Line::from(spans)
+                })
+                .collect()
+        }
+        Some(Load::Failed(e)) => vec![Line::styled(e.clone(), Style::new().fg(t.down))],
+        Some(Load::Loading) | None => vec![Line::styled(format!("Loading news for {}…", app.ticker), t.dim)],
+    };
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+}
+
+/// Market-wide gainers and losers when Alpaca keys are set; otherwise the
+/// watchlist ranked by the size of today's move.
+fn draw_movers(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    let w = area.width;
+    let lines: Vec<Line> = match app.movers.as_ref().map(|c| &c.state) {
+        Some(Load::Ready(m)) => {
+            let each = (area.height as usize / 2).max(1);
+            m.gainers
+                .iter()
+                .take(each)
+                .chain(m.losers.iter().take(each))
+                .map(|x| row(w, &x.symbol, &format_price(x.price), x.change_pct, t))
+                .collect()
+        }
+        _ => {
+            let list = app.watchlist_movers();
+            if list.is_empty() {
+                vec![Line::styled("Waiting for prices…", t.dim)]
+            } else {
+                let mut lines: Vec<Line> = list
+                    .iter()
+                    .take(area.height.saturating_sub(1).max(1) as usize)
+                    .map(|(sym, pct)| row(w, sym, &format_price(app.price(sym).price), *pct, t))
+                    .collect();
+                lines.push(Line::styled("Add Alpaca keys for whole-market movers.", t.dim));
+                lines
+            }
+        }
+    };
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 fn chart_title(app: &App, t: &Theme) -> Line<'static> {
