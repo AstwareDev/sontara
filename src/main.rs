@@ -307,14 +307,15 @@ mod tests {
             (seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5
         };
         let mut price = 180.0;
-        let candles: Vec<Candle> = (0..250)
+        let candles: Vec<Candle> = (0..450)
             .map(|i| {
                 let o = price;
                 price *= 1.0 + rand() * 0.04 + 0.0012;
                 let c = price;
                 let h = o.max(c) * (1.0 + rand().abs() * 0.015);
                 let l = o.min(c) * (1.0 - rand().abs() * 0.015);
-                Candle { t: 1_764_000_000 + i * 86_400, o, h, l, c }
+                let v = 40e6 * (1.0 + rand().abs() * 2.0);
+                Candle { t: 1_764_000_000 + i * 86_400, o, h, l, c, v }
             })
             .collect();
         for range in [Range::Year1, Range::Day1] {
@@ -325,7 +326,8 @@ mod tests {
         println!("{screen}");
         assert!(screen.contains("chart: Yahoo") && screen.contains("Day data Yahoo"));
         assert!(screen.contains("Open     180.00"), "stats should use the first 1-day candle");
-        assert!(screen.contains("Signals · 1y chart") && screen.contains("Darvas"));
+        assert!(screen.contains("Signals · daily bars") && screen.contains("Darvas"));
+        assert!(screen.contains("━ 200") && screen.contains("Vol "));
     }
 
     #[test]

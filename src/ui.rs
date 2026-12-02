@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use crate::app::{App, Badge, ChartState, Load, Panel};
 use crate::candles::{self, ChartStyle};
 use crate::command::{self, Range};
-use crate::data::history::Candle;
+use crate::data::history::{self, Candle};
 use crate::data::{Feed, FeedState};
 use crate::keys_form::{FieldStatus, KeysForm};
 use crate::secrets::{self, KeyName, Origin};
@@ -34,6 +34,8 @@ struct Theme {
     /// Faint chart grid lines and the inside of Darvas boxes.
     grid: Color,
     box_fill: Color,
+    vol_up: Color,
+    vol_down: Color,
 }
 
 fn theme(name: &str) -> Theme {
@@ -53,6 +55,8 @@ fn theme(name: &str) -> Theme {
             band: Color::Rgb(150, 150, 170),
             grid: Color::Rgb(225, 225, 225),
             box_fill: Color::Rgb(255, 241, 220),
+            vol_up: Color::Rgb(160, 210, 180),
+            vol_down: Color::Rgb(230, 170, 170),
         },
         // Amber on charcoal: warm, easy on the eyes, and the colour people
         // expect from a market terminal.
@@ -71,6 +75,8 @@ fn theme(name: &str) -> Theme {
             band: Color::Rgb(96, 96, 120),
             grid: Color::Rgb(44, 44, 44),
             box_fill: Color::Rgb(38, 30, 12),
+            vol_up: Color::Rgb(34, 96, 66),
+            vol_down: Color::Rgb(118, 46, 46),
         },
     }
 }
@@ -426,7 +432,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         Span::styled(format!("   {}", badge_text(q.badge)), t.dim),
     ];
 
-    let Some(candles) = shown_candles(app, app.range) else {
+    let Some(all) = shown_candles(app, app.range) else {
         let msg = match app.chart(app.range) {
             Some(ChartState::Failed(e)) => Line::styled(e.clone(), Style::new().fg(t.down)),
             _ => Line::styled(format!("Loading {} chart…", app.range.label()), t.dim),
@@ -435,6 +441,10 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), plot);
         return;
     };
+    // Daily and weekly charts come with ~200 warm-up bars in front, so the
+    // averages and boxes are right from the first bar drawn.
+    let from = history::display_start(&all, app.range);
+    let candles = &all[from..];
     if let Some(ChartState::Ready(h)) = app.chart(app.range) {
         spans.push(Span::styled(format!("  · chart: {}", h.source.name()), t.dim));
     }
@@ -443,28 +453,44 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     if per > 1 && style == ChartStyle::Candles {
         spans.push(Span::styled(format!(" · ≈{per} bars per candle"), t.dim));
     }
+    // Darvas boxes and the 50/200 averages are daily (or weekly) tools.
+    let daily = matches!(app.range, Range::Month6 | Range::Year1 | Range::Year5);
+    let ma = app.study_on(Study::Averages) && daily;
+    let boxes_on = app.study_on(Study::Boxes) && daily;
     let legend = |on: bool, text: &'static str, color: Color| on.then(|| Span::styled(text, Style::new().fg(color)));
     spans.extend(
         [
-            legend(app.study_on(Study::Averages), "  ━ 50", t.ma_fast),
-            legend(app.study_on(Study::Averages), " ━ 200", t.ma_slow),
+            legend(ma, "  ━ 50", t.ma_fast),
+            legend(ma, " ━ 200", t.ma_slow),
             legend(app.study_on(Study::Bands), "  ━ bands", t.band),
-            legend(app.study_on(Study::Boxes), "  ▢ box", t.boxes),
+            legend(boxes_on, "  ▢ box", t.boxes),
+            legend(
+                !daily && (app.study_on(Study::Averages) || app.study_on(Study::Boxes)),
+                "  boxes and averages: 6m, 1y, 5y",
+                t.dim,
+            ),
         ]
         .into_iter()
         .flatten(),
     );
     f.render_widget(Line::from(spans), head);
 
-    let ma = app.study_on(Study::Averages);
-    let fast = ma.then(|| studies::sma(&candles, studies::FAST));
-    let slow = ma.then(|| studies::sma(&candles, studies::SLOW));
-    let bands = app.study_on(Study::Bands).then(|| studies::bollinger(&candles));
-    let boxes = if app.study_on(Study::Boxes) { studies::darvas(&candles) } else { Vec::new() };
+    let fast = ma.then(|| studies::sma(&all, studies::FAST)[from..].to_vec());
+    let slow = ma.then(|| studies::sma(&all, studies::SLOW)[from..].to_vec());
+    let bands = app.study_on(Study::Bands).then(|| studies::bollinger(&all)[from..].to_vec());
+    let boxes: Vec<studies::DarvasBox> = if boxes_on {
+        studies::darvas(&all)
+            .into_iter()
+            .filter(|b| b.end >= from)
+            .map(|b| studies::DarvasBox { start: b.start.max(from) - from, end: b.end - from, ..b })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let n = candles.len();
     let x_labels = [0, n / 2, n - 1].into_iter().map(|i| (i, time_label(candles[i].t, app.range))).collect();
     let data = candles::ChartData {
-        candles: &candles,
+        candles,
         style,
         ma_fast: fast.as_deref(),
         ma_slow: slow.as_deref(),
@@ -483,6 +509,8 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         ma_fast: t.ma_fast,
         ma_slow: t.ma_slow,
         band: t.band,
+        vol_up: t.vol_up,
+        vol_down: t.vol_down,
     };
     candles::render(&data, &colors, plot, f.buffer_mut());
 }
@@ -546,11 +574,12 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<9}"), t.dim), Span::styled(v, t.text)]))
         .collect();
 
-    let mut right =
-        vec![Line::styled(format!("Signals · {} chart", app.range.label()), Style::new().fg(t.title).bold())];
-    match shown_candles(app, app.range) {
+    // Signals always read daily bars (the 1y chart and its warm-up), as
+    // Darvas and the 50/200 averages are meant to, whatever chart is shown.
+    let mut right = vec![Line::styled("Signals · daily bars", Style::new().fg(t.title).bold())];
+    match shown_candles(app, Range::Year1) {
         Some(c) => {
-            let when = |i: usize| time_label(c[i].t, app.range);
+            let when = |i: usize| time_label(c[i].t, Range::Year1);
             for s in studies::signals(&c, when) {
                 let color = match s.tone {
                     Tone::Good => t.up,
@@ -563,7 +592,7 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                 ]));
             }
         }
-        None => right.push(Line::styled("waiting for the chart…", t.dim)),
+        None => right.push(Line::styled("loading daily history…", t.dim)),
     }
 
     if area.width >= 70 {

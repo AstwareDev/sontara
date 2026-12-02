@@ -88,13 +88,16 @@ chart you're looking at:
 
 | Framework | What it says |
 | --- | --- |
-| Darvas box | After a new high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box". A close above it is a breakout, below it a breakdown. Boxes are shaded on the chart. |
+| Darvas box | After a new high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box". A close above it is a breakout, below it a breakdown. A break on 1.5× normal volume or more is confirmed; on light volume it isn't. Boxes are shaded on the chart. |
 | Trend (50/200 averages) | Golden cross (the 50 rises above the 200) or death cross, and where the price sits. |
 | RSI 14 | Momentum from 0 to 100: above 70 overbought, below 30 oversold. |
 | Bollinger bands | The normal range. Outside it is stretched; very narrow bands (a squeeze) often come before a big move. |
 
-Periods are in bars: on a 1-year chart of days, "50" means 50 days. These
-are reading aids, not advice.
+The readings always use daily bars, whatever chart is open. Boxes and the
+50/200 averages are drawn on the 6m, 1y and 5y charts, which load about 200
+extra bars in front so the 200-day average covers the whole chart. Volume
+bars sit under the candles when the source reports volume. These are
+reading aids, not advice.
 
 ## One panel per window
 

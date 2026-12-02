@@ -257,7 +257,11 @@ impl App {
     /// Asks for any history the screen needs: the open chart, and the 1-day
     /// chart behind the key stats. Called once per frame; cheap when cached.
     pub fn request_history(&mut self) {
-        for range in [self.range, Range::Day1] {
+        // The open chart, the 1-day chart behind the key stats, and the daily
+        // bars behind the signals.
+        let mut ranges = vec![self.range, Range::Day1, Range::Year1];
+        ranges.dedup();
+        for range in ranges {
             if due_in(&mut self.charts, &(self.ticker.clone(), range), chart_fresh_for(range)) {
                 self.outbox.push(Request::History { symbol: self.ticker.clone(), range });
             }

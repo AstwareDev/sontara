@@ -11,21 +11,50 @@ use serde::Deserialize;
 use super::{Source, crypto, keycheck::network, yahoo::yahoo_symbol};
 use crate::command::Range;
 
-/// One bar: start time (Unix seconds) and open, high, low, close prices.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One bar: start time (Unix seconds), open, high, low, close, and volume
+/// (shares or coins; 0 when the source doesn't say).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Candle {
     pub t: i64,
     pub o: f64,
     pub h: f64,
     pub l: f64,
     pub c: f64,
+    pub v: f64,
 }
 
 impl Candle {
     /// A candle where only the close is known.
     #[cfg(test)]
     pub fn flat(t: i64, c: f64) -> Self {
-        Self { t, o: c, h: c, l: c, c }
+        Self { t, o: c, h: c, l: c, c, v: 0.0 }
+    }
+}
+
+/// How much time a range shows. Daily and weekly ranges are fetched with
+/// about 200 extra bars in front, so the 200-bar average and the Darvas
+/// rules have history to work from; only this span is drawn.
+pub fn span_secs(range: Range) -> i64 {
+    const DAY: i64 = 86_400;
+    match range {
+        Range::Day1 => DAY,
+        Range::Day5 => 5 * DAY,
+        Range::Month1 => 31 * DAY,
+        Range::Month6 => 183 * DAY,
+        Range::Year1 => 366 * DAY,
+        Range::Year5 => 5 * 366 * DAY,
+    }
+}
+
+/// Index of the first candle to draw for `range`: the extra warm-up bars
+/// in front are kept for the studies but not shown.
+pub fn display_start(candles: &[Candle], range: Range) -> usize {
+    match (range, candles.last()) {
+        (Range::Month6 | Range::Year1 | Range::Year5, Some(last)) => {
+            let cutoff = last.t - span_secs(range);
+            candles.partition_point(|c| c.t < cutoff)
+        }
+        _ => 0,
     }
 }
 
@@ -81,9 +110,10 @@ fn yahoo_params(range: Range) -> (&'static str, &'static str) {
         Range::Day1 => ("1d", "5m"),
         Range::Day5 => ("5d", "15m"),
         Range::Month1 => ("1mo", "60m"),
-        Range::Month6 => ("6mo", "1d"),
-        Range::Year1 => ("1y", "1d"),
-        Range::Year5 => ("5y", "1wk"),
+        // Two years of days covers 6m or 1y plus ~200 warm-up bars.
+        Range::Month6 => ("2y", "1d"),
+        Range::Year1 => ("2y", "1d"),
+        Range::Year5 => ("10y", "1wk"),
     }
 }
 
@@ -113,6 +143,8 @@ struct YQuote {
     #[serde(default)]
     low: Vec<Option<f64>>,
     close: Vec<Option<f64>>,
+    #[serde(default)]
+    volume: Vec<Option<f64>>,
 }
 
 pub fn parse_yahoo(text: &str) -> Vec<Candle> {
@@ -131,7 +163,7 @@ pub fn parse_yahoo(text: &str) -> Vec<Candle> {
             let o = at(&q.open, i).unwrap_or(c);
             let h = at(&q.high, i).unwrap_or(c).max(o).max(c);
             let l = at(&q.low, i).unwrap_or(c).min(o).min(c);
-            Some(Candle { t, o, h, l, c })
+            Some(Candle { t, o, h, l, c, v: at(&q.volume, i).unwrap_or(0.0) })
         })
         .collect()
 }
@@ -160,9 +192,10 @@ fn alpaca_params(range: Range) -> (&'static str, i64) {
         Range::Day1 => ("5Min", 5),
         Range::Day5 => ("30Min", 9),
         Range::Month1 => ("1Hour", 31),
-        Range::Month6 => ("1Day", 183),
-        Range::Year1 => ("1Day", 366),
-        Range::Year5 => ("1Week", 5 * 366),
+        // Plus ~200 trading days (or weeks) of warm-up.
+        Range::Month6 => ("1Day", 183 + 300),
+        Range::Year1 => ("1Day", 366 + 300),
+        Range::Year5 => ("1Week", 9 * 366),
     }
 }
 
@@ -177,6 +210,8 @@ struct ABar {
     h: f64,
     l: f64,
     c: f64,
+    #[serde(default)]
+    v: f64,
 }
 
 pub fn parse_alpaca(text: &str) -> Vec<Candle> {
@@ -185,7 +220,7 @@ pub fn parse_alpaca(text: &str) -> Vec<Candle> {
         .and_then(|b| b.bars)
         .unwrap_or_default()
         .into_iter()
-        .map(|b| Candle { t: b.t.timestamp(), o: b.o, h: b.h, l: b.l, c: b.c })
+        .map(|b| Candle { t: b.t.timestamp(), o: b.o, h: b.h, l: b.l, c: b.c, v: b.v })
         .collect()
 }
 
@@ -246,9 +281,9 @@ fn binance_params(range: Range) -> (&'static str, u32) {
         Range::Day1 => ("5m", 288),
         Range::Day5 => ("30m", 240),
         Range::Month1 => ("2h", 360),
-        Range::Month6 => ("1d", 183),
-        Range::Year1 => ("1d", 365),
-        Range::Year5 => ("1w", 261),
+        Range::Month6 => ("1d", 183 + 200),
+        Range::Year1 => ("1d", 365 + 200),
+        Range::Year5 => ("1w", 261 + 200),
     }
 }
 
@@ -259,7 +294,7 @@ pub fn parse_binance(text: &str) -> Vec<Candle> {
         .filter_map(|r| {
             let num = |i: usize| r.get(i)?.as_str()?.parse::<f64>().ok();
             let t = r.first()?.as_i64()? / 1000;
-            Some(Candle { t, o: num(1)?, h: num(2)?, l: num(3)?, c: num(4)? })
+            Some(Candle { t, o: num(1)?, h: num(2)?, l: num(3)?, c: num(4)?, v: num(5).unwrap_or(0.0) })
         })
         .collect()
 }
@@ -287,10 +322,13 @@ mod tests {
 
     #[test]
     fn parses_yahoo_and_skips_gaps() {
-        let body = r#"{"chart":{"result":[{"meta":{},"timestamp":[100,200,300],"indicators":{"quote":[{"open":[1.0,null,2.0],"high":[2.0,null,3.0],"low":[0.5,null,null],"close":[1.5,null,2.5]}]}}]}}"#;
+        let body = r#"{"chart":{"result":[{"meta":{},"timestamp":[100,200,300],"indicators":{"quote":[{"open":[1.0,null,2.0],"high":[2.0,null,3.0],"low":[0.5,null,null],"close":[1.5,null,2.5],"volume":[100,null,null]}]}}]}}"#;
         assert_eq!(
             parse_yahoo(body),
-            [Candle { t: 100, o: 1.0, h: 2.0, l: 0.5, c: 1.5 }, Candle { t: 300, o: 2.0, h: 3.0, l: 2.0, c: 2.5 }]
+            [
+                Candle { t: 100, o: 1.0, h: 2.0, l: 0.5, c: 1.5, v: 100.0 },
+                Candle { t: 300, o: 2.0, h: 3.0, l: 2.0, c: 2.5, v: 0.0 }
+            ]
         );
         let close_only = r#"{"chart":{"result":[{"timestamp":[1],"indicators":{"quote":[{"close":[4.0]}]}}]}}"#;
         assert_eq!(parse_yahoo(close_only), [Candle::flat(1, 4.0)]);
@@ -299,14 +337,23 @@ mod tests {
     #[test]
     fn parses_alpaca_bars() {
         let body = r#"{"bars":[{"t":"2026-12-01T14:30:00Z","o":229,"h":231,"l":228.5,"c":230.5,"v":10}],"symbol":"AAPL","next_page_token":null}"#;
-        assert_eq!(parse_alpaca(body), [Candle { t: 1_796_135_400, o: 229.0, h: 231.0, l: 228.5, c: 230.5 }]);
+        assert_eq!(parse_alpaca(body), [Candle { t: 1_796_135_400, o: 229.0, h: 231.0, l: 228.5, c: 230.5, v: 10.0 }]);
         assert!(parse_alpaca(r#"{"bars":null}"#).is_empty());
     }
 
     #[test]
     fn parses_binance_klines() {
         let body = r#"[[1700000000000,"1","2","0.5","1.75","100",1700000299999,"1",1,"1","1","0"]]"#;
-        assert_eq!(parse_binance(body), [Candle { t: 1_700_000_000, o: 1.0, h: 2.0, l: 0.5, c: 1.75 }]);
+        assert_eq!(parse_binance(body), [Candle { t: 1_700_000_000, o: 1.0, h: 2.0, l: 0.5, c: 1.75, v: 100.0 }]);
+    }
+
+    #[test]
+    fn warm_up_bars_are_hidden() {
+        let day = 86_400;
+        let candles: Vec<Candle> = (0..500).map(|i| Candle::flat(i * day, 1.0)).collect();
+        // A year of days is shown; the ~134 bars before that are warm-up.
+        assert_eq!(display_start(&candles, Range::Year1), 499 - 366);
+        assert_eq!(display_start(&candles, Range::Day1), 0);
     }
 
     #[test]
