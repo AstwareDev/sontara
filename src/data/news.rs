@@ -49,8 +49,13 @@ pub async fn fetch(client: &reqwest::Client, symbol: &str, keys: &Keys) -> Resul
     {
         return Ok(n);
     }
-    let ysym = if is_crypto { format!("{}-USD", symbol.trim_end_matches("-USD")) } else { yahoo_symbol(symbol) };
-    if let Some(n) = done(yahoo(client, &ysym).await, Source::Yahoo, &mut errors) {
+    // Yahoo finds coin news by name ("Bitcoin"), not by "BTC-USD".
+    let query = match (is_crypto, crypto::name(symbol)) {
+        (true, Some(name)) => name.to_string(),
+        (true, None) => format!("{} crypto", symbol.trim_end_matches("-USD")),
+        (false, _) => yahoo_symbol(symbol),
+    };
+    if let Some(n) = done(yahoo(client, &query).await, Source::Yahoo, &mut errors) {
         return Ok(n);
     }
     Err(format!("Couldn't load news ({}).", errors.join("; ")))
@@ -185,10 +190,10 @@ pub fn parse_yahoo(text: &str) -> Vec<Headline> {
         .collect()
 }
 
-async fn yahoo(client: &reqwest::Client, ysym: &str) -> Result<Vec<Headline>, String> {
+async fn yahoo(client: &reqwest::Client, query: &str) -> Result<Vec<Headline>, String> {
     let resp = client
         .get("https://query1.finance.yahoo.com/v1/finance/search")
-        .query(&[("q", ysym), ("quotesCount", "0"), ("newsCount", "20")])
+        .query(&[("q", query), ("quotesCount", "0"), ("newsCount", "20")])
         .send()
         .await
         .map_err(network)?;
