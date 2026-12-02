@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
+use crate::candles::ChartStyle;
 use crate::command::{self, Command, Range};
 use crate::config::Config;
 use crate::data::history::History;
@@ -14,6 +15,7 @@ use crate::data::news::News;
 use crate::data::{Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
 use crate::sample;
+use crate::studies::Study;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -245,6 +247,14 @@ impl App {
         }
     }
 
+    pub fn chart_style(&self) -> ChartStyle {
+        ChartStyle::parse(&self.config.chart_style).unwrap_or(ChartStyle::Candles)
+    }
+
+    pub fn study_on(&self, s: Study) -> bool {
+        self.config.studies.iter().any(|k| Study::parse(k) == Some(s))
+    }
+
     pub fn chart(&self, range: Range) -> Option<&ChartState> {
         self.charts.get(&(self.ticker.clone(), range)).map(|c| &c.state)
     }
@@ -469,6 +479,30 @@ impl App {
                 self.save_config(format!("Theme set to {t}."));
             }
             Command::Theme(t) => self.error(format!("Unknown theme \"{t}\". Use dark or light.")),
+            Command::View(v) => match ChartStyle::parse(&v) {
+                Some(style) => {
+                    self.config.chart_style = style.key().into();
+                    self.save_config(format!("Charts now show as {}.", style.key()));
+                }
+                None => self.error(format!("Unknown view \"{v}\". Use candles or line.")),
+            },
+            Command::Study(s) if s == "off" || s == "none" => {
+                self.config.studies.clear();
+                self.save_config("Chart overlays off. Signals still show under Key stats.".into());
+            }
+            Command::Study(s) => match Study::parse(&s) {
+                Some(study) => {
+                    let key = study.key().to_string();
+                    let on = !self.config.studies.contains(&key);
+                    if on {
+                        self.config.studies.push(key);
+                    } else {
+                        self.config.studies.retain(|k| *k != key);
+                    }
+                    self.save_config(format!("{} {}.", study.name(), if on { "on" } else { "off" }));
+                }
+                None => self.error(format!("Unknown study \"{s}\". Use box, ma, bb, or off.")),
+            },
             Command::Keys => self.open_keys(false),
             Command::Help => self.show_help = true,
             Command::Quit => self.should_quit = true,
