@@ -7,12 +7,13 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
-use crate::app::{App, Badge, ChartState, Load, Panel};
+use crate::app::{App, Badge, ChartState, Load, Panel, format_money, signed_money};
 use crate::candles::{self, ChartStyle};
 use crate::command::{self, Range};
-use crate::data::history::Candle;
+use crate::data::history::{self, Candle};
 use crate::data::{Feed, FeedState};
 use crate::keys_form::{FieldStatus, KeysForm};
+use crate::portfolio;
 use crate::secrets::{self, KeyName, Origin};
 use crate::studies::{self, Study, Tone};
 
@@ -34,6 +35,8 @@ struct Theme {
     /// Faint chart grid lines and the inside of Darvas boxes.
     grid: Color,
     box_fill: Color,
+    vol_up: Color,
+    vol_down: Color,
 }
 
 fn theme(name: &str) -> Theme {
@@ -53,6 +56,8 @@ fn theme(name: &str) -> Theme {
             band: Color::Rgb(150, 150, 170),
             grid: Color::Rgb(225, 225, 225),
             box_fill: Color::Rgb(255, 241, 220),
+            vol_up: Color::Rgb(160, 210, 180),
+            vol_down: Color::Rgb(230, 170, 170),
         },
         // Amber on charcoal: warm, easy on the eyes, and the colour people
         // expect from a market terminal.
@@ -71,6 +76,8 @@ fn theme(name: &str) -> Theme {
             band: Color::Rgb(96, 96, 120),
             grid: Color::Rgb(44, 44, 44),
             box_fill: Color::Rgb(38, 30, 12),
+            vol_up: Color::Rgb(34, 96, 66),
+            vol_down: Color::Rgb(118, 46, 46),
         },
     }
 }
@@ -186,7 +193,9 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
                 .areas(area);
         let [chart, stats] = Layout::vertical([Constraint::Percentage(68), Constraint::Percentage(32)]).areas(mid);
         let [news, movers] = Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)]).areas(right);
-        panel(f, app, t, Panel::Watchlist, left);
+        let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
+        panel(f, app, t, Panel::Watchlist, watch);
+        panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Chart, chart);
         panel(f, app, t, Panel::Stats, stats);
         panel(f, app, t, Panel::News, news);
@@ -197,7 +206,9 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
             Layout::horizontal([Constraint::Percentage(26), Constraint::Percentage(46), Constraint::Percentage(28)])
                 .areas(area);
         let [chart, stats] = Layout::vertical([Constraint::Percentage(68), Constraint::Percentage(32)]).areas(mid);
-        panel(f, app, t, Panel::Watchlist, left);
+        let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
+        panel(f, app, t, Panel::Watchlist, watch);
+        panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Chart, chart);
         panel(f, app, t, Panel::Stats, stats);
         let side = if app.focus == Panel::Movers { Panel::Movers } else { Panel::News };
@@ -226,6 +237,7 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
 fn panel_name(p: Panel) -> &'static str {
     match p {
         Panel::Watchlist => "Watchlist",
+        Panel::Portfolio => "Portfolio",
         Panel::Chart => "Chart",
         Panel::Stats => "Key stats",
         Panel::News => "News",
@@ -239,7 +251,14 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
     let focused = app.focus == p;
     let title = match p {
         Panel::Chart => chart_title(app, t),
-        Panel::Stats => Line::from(format!(" Key stats · {} ", app.ticker)),
+        Panel::Stats => match app.ticker_fundamentals() {
+            Some(Load::Ready(f)) if f.name.is_some() => {
+                let name = f.name.clone().unwrap_or_default();
+                let industry = f.industry.as_deref().map(|i| format!(" · {i}")).unwrap_or_default();
+                Line::from(format!(" Key stats · {} · {name}{industry} ", app.ticker))
+            }
+            _ => Line::from(format!(" Key stats · {} ", app.ticker)),
+        },
         Panel::News => match app.ticker_news() {
             Some(Load::Ready(n)) => Line::from(format!(" News · {} · {} ", app.ticker, n.source.name())),
             _ => Line::from(format!(" News · {} ", app.ticker)),
@@ -259,6 +278,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
 
     match p {
         Panel::Watchlist => draw_watchlist(f, app, t, inner),
+        Panel::Portfolio => draw_portfolio(f, app, t, inner),
         Panel::Chart => draw_chart(f, app, t, inner),
         Panel::Stats => draw_stats(f, app, t, inner),
         Panel::News => draw_news(f, app, t, inner),
@@ -267,32 +287,70 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
 }
 
 /// Headlines, newest first: "14:05 Title · Publisher". Older than today shows the date.
+/// One headline per row ("14:05  Title…"), newest first. The selected
+/// story is shown in full at the bottom, with its publisher; Enter opens it.
 fn draw_news(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let lines: Vec<Line> = match app.ticker_news() {
-        Some(Load::Ready(n)) => {
-            let today = chrono::Local::now().date_naive();
-            n.items
-                .iter()
-                .map(|h| {
-                    let when = chrono::DateTime::from_timestamp(h.time, 0).map(|d| d.with_timezone(&chrono::Local));
-                    let stamp = match when {
-                        Some(d) if d.date_naive() == today => d.format("%H:%M").to_string(),
-                        Some(d) => d.format("%b %d").to_string(),
-                        None => "     ".into(),
-                    };
-                    let mut spans =
-                        vec![Span::styled(format!("{stamp:<6} "), t.dim), Span::styled(h.title.clone(), t.text)];
-                    if !h.publisher.is_empty() {
-                        spans.push(Span::styled(format!(" · {}", h.publisher), t.dim));
-                    }
-                    Line::from(spans)
-                })
-                .collect()
+    let n = match app.ticker_news() {
+        Some(Load::Ready(n)) if !n.items.is_empty() => n,
+        Some(Load::Failed(e)) => {
+            let msg = Line::styled(e.clone(), Style::new().fg(t.down));
+            return f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), area);
         }
-        Some(Load::Failed(e)) => vec![Line::styled(e.clone(), Style::new().fg(t.down))],
-        Some(Load::Loading) | None => vec![Line::styled(format!("Loading news for {}…", app.ticker), t.dim)],
+        _ => return f.render_widget(Line::styled(format!("Loading news for {}…", app.ticker), t.dim), area),
     };
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    let sel = app.news_selected.min(n.items.len() - 1);
+    let focused = app.focus == Panel::News;
+    // The detail box under the list: full title, publisher, hint.
+    let detail_h = if focused && area.height >= 10 { 4 } else { 0 };
+    let [list, detail] = Layout::vertical([Constraint::Min(1), Constraint::Length(detail_h)]).areas(area);
+
+    let today = chrono::Local::now().date_naive();
+    let rows = list.height as usize;
+    let first = sel.saturating_sub(rows.saturating_sub(1));
+    let width = list.width as usize;
+    let lines: Vec<Line> = n
+        .items
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(rows)
+        .map(|(i, h)| {
+            let when = chrono::DateTime::from_timestamp(h.time, 0).map(|d| d.with_timezone(&chrono::Local));
+            let stamp = match when {
+                Some(d) if d.date_naive() == today => d.format("%H:%M").to_string(),
+                Some(d) => d.format("%b %d").to_string(),
+                None => String::new(),
+            };
+            let title = clip(&h.title, width.saturating_sub(8));
+            let line = Line::from(vec![Span::styled(format!("{stamp:<6}  "), t.dim), Span::styled(title, t.text)]);
+            if focused && i == sel { line.patch_style(Style::new().add_modifier(Modifier::REVERSED)) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
+
+    if detail_h > 0 {
+        let h = &n.items[sel];
+        let mut text = vec![Line::styled(h.title.clone(), Style::new().fg(t.text).bold())];
+        let mut meta = vec![];
+        if !h.publisher.is_empty() {
+            meta.push(Span::styled(format!("{} · ", h.publisher), t.dim));
+        }
+        if !h.url.is_empty() {
+            meta.push(Span::styled("Enter opens it in your browser", Style::new().fg(t.accent)));
+        }
+        text.push(Line::from(meta));
+        let block = Block::new().borders(ratatui::widgets::Borders::TOP).border_style(Style::new().fg(t.border));
+        f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }).block(block), detail);
+    }
+}
+
+/// Cuts text to `max` characters, ending with "…" when it was cut.
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        s.chars().take(max.saturating_sub(1)).collect::<String>() + "…"
+    }
 }
 
 /// Market-wide gainers and losers when Alpaca keys are set; otherwise the
@@ -347,7 +405,7 @@ fn row(width: u16, sym: &str, price: &str, pct: f64, t: &Theme) -> Line<'static>
     let (arrow, color) = if pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
     let change = format!("{arrow} {pct:+.2}%");
     let w = width as usize;
-    let change_w = 10;
+    let change_w = (change.chars().count() + 1).max(10);
     let left_w = w.saturating_sub(change_w).max(sym.len() + price.len() + 1);
     let price_col = left_w.saturating_sub(sym.len());
     Line::from(vec![
@@ -378,6 +436,100 @@ fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
+/// Holdings valued at live prices: a summary, then one entry per holding
+/// (two lines when narrow, a table when wide).
+fn draw_portfolio(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    let p = &app.portfolio;
+    if p.holdings.is_empty() {
+        let lines = vec![
+            Line::styled("No holdings yet. Record one:", t.dim),
+            Line::styled("hold add AAPL 10 @ 180", Style::new().fg(t.accent)),
+            Line::styled("Sontara keeps the record; it doesn't trade.", t.dim),
+        ];
+        return f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    }
+    let money = |v: f64| Style::new().fg(if v >= 0.0 { t.up } else { t.down });
+    let rows: Vec<_> = p
+        .holdings
+        .iter()
+        .map(|h| {
+            let q = app.price(&h.symbol);
+            // Until a real price arrives, value the holding at cost rather
+            // than at a placeholder price.
+            let (price, change) = if q.badge == Badge::Sample { (h.avg_cost, 0.0) } else { (q.price, q.change_pct) };
+            (h, q.badge, portfolio::value(h, price, change), price)
+        })
+        .collect();
+    let value: f64 = rows.iter().map(|r| r.2.value).sum();
+    let cost: f64 = rows.iter().map(|r| r.2.cost).sum();
+    let today: f64 = rows.iter().map(|r| r.2.today).sum();
+    let pnl = value - cost;
+    let pnl_pct = if cost > 0.0 { pnl / cost * 100.0 } else { 0.0 };
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Value  ", t.dim),
+            Span::styled(format_money(value), Style::new().fg(t.text).bold()),
+            Span::styled("   Today ", t.dim),
+            Span::styled(signed_money(today), money(today)),
+        ]),
+        Line::from(vec![
+            Span::styled("P/L    ", t.dim),
+            Span::styled(format!("{} ({pnl_pct:+.1}%)", signed_money(pnl)), money(pnl)),
+        ]),
+    ];
+    if p.realized != 0.0 {
+        lines.push(Line::from(vec![
+            Span::styled("Realized ", t.dim),
+            Span::styled(signed_money(p.realized), money(p.realized)),
+        ]));
+    }
+    lines.push(Line::raw(""));
+    let focused = app.focus == Panel::Portfolio;
+    let wide = area.width >= 70;
+    if wide {
+        lines.push(Line::styled(
+            format!(
+                "{:<8}{:>10}{:>12}{:>12}{:>14}{:>14}{:>9}",
+                "", "Shares", "Avg cost", "Price", "Value", "P/L", "P/L %"
+            ),
+            t.dim,
+        ));
+    }
+    for (i, (h, badge, v, price)) in rows.iter().enumerate() {
+        let (mark, mark_style) = badge_mark(*badge, t);
+        let mut entry: Vec<Line> = if wide {
+            vec![Line::from(vec![
+                Span::styled(format!("{mark} "), mark_style),
+                Span::styled(format!("{:<6}", h.symbol), t.text),
+                Span::styled(
+                    format!(
+                        "{:>10}{:>12}{:>12}{:>14}",
+                        portfolio::trim(h.shares),
+                        format_money(h.avg_cost),
+                        format_price(*price),
+                        format_money(v.value)
+                    ),
+                    t.text,
+                ),
+                Span::styled(format!("{:>14}{:>+8.1}%", signed_money(v.pnl), v.pnl_pct), money(v.pnl)),
+            ])]
+        } else {
+            let mut top = row(area.width.saturating_sub(2), &h.symbol, &format_money(v.value), v.pnl_pct, t);
+            top.spans.insert(0, Span::styled(format!("{mark} "), mark_style));
+            let detail = Line::from(vec![
+                Span::styled(format!("  {} @ {}  ", portfolio::trim(h.shares), format_money(h.avg_cost)), t.dim),
+                Span::styled(signed_money(v.pnl), money(v.pnl)),
+            ]);
+            vec![top, detail]
+        };
+        if focused && i == app.pf_selected {
+            entry = entry.into_iter().map(|l| l.patch_style(Style::new().add_modifier(Modifier::REVERSED))).collect();
+        }
+        lines.extend(entry);
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
 fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let q = app.price(&app.ticker);
     let [head, plot] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
@@ -388,7 +540,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         Span::styled(format!("   {}", badge_text(q.badge)), t.dim),
     ];
 
-    let Some(candles) = shown_candles(app, app.range) else {
+    let Some(all) = shown_candles(app, app.range) else {
         let msg = match app.chart(app.range) {
             Some(ChartState::Failed(e)) => Line::styled(e.clone(), Style::new().fg(t.down)),
             _ => Line::styled(format!("Loading {} chart…", app.range.label()), t.dim),
@@ -397,6 +549,10 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), plot);
         return;
     };
+    // Daily and weekly charts come with ~200 warm-up bars in front, so the
+    // averages and boxes are right from the first bar drawn.
+    let from = history::display_start(&all, app.range);
+    let candles = &all[from..];
     if let Some(ChartState::Ready(h)) = app.chart(app.range) {
         spans.push(Span::styled(format!("  · chart: {}", h.source.name()), t.dim));
     }
@@ -405,28 +561,44 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     if per > 1 && style == ChartStyle::Candles {
         spans.push(Span::styled(format!(" · ≈{per} bars per candle"), t.dim));
     }
+    // Darvas boxes and the 50/200 averages are daily (or weekly) tools.
+    let daily = matches!(app.range, Range::Month6 | Range::Year1 | Range::Year5);
+    let ma = app.study_on(Study::Averages) && daily;
+    let boxes_on = app.study_on(Study::Boxes) && daily;
     let legend = |on: bool, text: &'static str, color: Color| on.then(|| Span::styled(text, Style::new().fg(color)));
     spans.extend(
         [
-            legend(app.study_on(Study::Averages), "  ━ 50", t.ma_fast),
-            legend(app.study_on(Study::Averages), " ━ 200", t.ma_slow),
+            legend(ma, "  ━ 50", t.ma_fast),
+            legend(ma, " ━ 200", t.ma_slow),
             legend(app.study_on(Study::Bands), "  ━ bands", t.band),
-            legend(app.study_on(Study::Boxes), "  ▢ box", t.boxes),
+            legend(boxes_on, "  ▢ box", t.boxes),
+            legend(
+                !daily && (app.study_on(Study::Averages) || app.study_on(Study::Boxes)),
+                "  boxes and averages: 6m, 1y, 5y",
+                t.dim,
+            ),
         ]
         .into_iter()
         .flatten(),
     );
     f.render_widget(Line::from(spans), head);
 
-    let ma = app.study_on(Study::Averages);
-    let fast = ma.then(|| studies::sma(&candles, studies::FAST));
-    let slow = ma.then(|| studies::sma(&candles, studies::SLOW));
-    let bands = app.study_on(Study::Bands).then(|| studies::bollinger(&candles));
-    let boxes = if app.study_on(Study::Boxes) { studies::darvas(&candles) } else { Vec::new() };
+    let fast = ma.then(|| studies::sma(&all, studies::FAST)[from..].to_vec());
+    let slow = ma.then(|| studies::sma(&all, studies::SLOW)[from..].to_vec());
+    let bands = app.study_on(Study::Bands).then(|| studies::bollinger(&all)[from..].to_vec());
+    let boxes: Vec<studies::DarvasBox> = if boxes_on {
+        studies::darvas(&all)
+            .into_iter()
+            .filter(|b| b.end >= from)
+            .map(|b| studies::DarvasBox { start: b.start.max(from) - from, end: b.end - from, ..b })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let n = candles.len();
     let x_labels = [0, n / 2, n - 1].into_iter().map(|i| (i, time_label(candles[i].t, app.range))).collect();
     let data = candles::ChartData {
-        candles: &candles,
+        candles,
         style,
         ma_fast: fast.as_deref(),
         ma_slow: slow.as_deref(),
@@ -445,6 +617,8 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         ma_fast: t.ma_fast,
         ma_slow: t.ma_slow,
         band: t.band,
+        vol_up: t.vol_up,
+        vol_down: t.vol_down,
     };
     candles::render(&data, &colors, plot, f.buffer_mut());
 }
@@ -480,39 +654,61 @@ fn time_label(unix: i64, range: Range) -> String {
 fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let q = app.price(&app.ticker);
     let dash = || "—".to_string();
-    let (open, high, low, src) = match shown_candles(app, Range::Day1) {
+    let (open, high, low) = match shown_candles(app, Range::Day1) {
         Some(c) => {
             let hi = c.iter().map(|k| k.h).fold(f64::MIN, f64::max);
             let lo = c.iter().map(|k| k.l).fold(f64::MAX, f64::min);
-            let src = match app.chart(Range::Day1) {
-                Some(ChartState::Ready(h)) => h.source.name().to_string(),
-                _ => String::new(),
-            };
-            (format_price(c[0].o), format_price(hi), format_price(lo), src)
+            (format_price(c[0].o), format_price(hi), format_price(lo))
         }
-        None if matches!(app.chart(Range::Day1), Some(ChartState::Failed(_))) => {
-            (dash(), dash(), dash(), "unavailable".into())
-        }
-        None => (dash(), dash(), dash(), "loading…".into()),
+        None => (dash(), dash(), dash()),
     };
-    let pairs = [
-        ("Open", open),
-        ("High", high),
-        ("Low", low),
-        ("Change", format!("{:+.2}%", q.change_pct)),
-        ("Price", badge_text(q.badge)),
-        ("Day data", src),
-    ];
-    let left: Vec<Line> = pairs
+    let mut pairs = vec![("Open", open), ("High", high), ("Low", low)];
+    let fundamentals = match app.ticker_fundamentals() {
+        Some(Load::Ready(f)) => Some(f),
+        _ => None,
+    };
+    // 52-week range: Finnhub's when there is one, otherwise from daily bars.
+    let week52 = fundamentals.and_then(|f| f.week52).or_else(|| {
+        let c = shown_candles(app, Range::Year1)?;
+        let from = history::display_start(&c, Range::Year1);
+        let year = &c[from..];
+        Some((year.iter().map(|k| k.l).fold(f64::MAX, f64::min), year.iter().map(|k| k.h).fold(f64::MIN, f64::max)))
+    });
+    pairs.push((
+        "52 weeks",
+        week52.map(|(lo, hi)| format!("{} – {}", format_price(lo), format_price(hi))).unwrap_or_else(dash),
+    ));
+    let is_stock = !crate::data::crypto::is_crypto(&app.ticker);
+    if is_stock {
+        let f = fundamentals;
+        let opt = |v: Option<String>| v.unwrap_or_else(dash);
+        pairs.push(("Mkt cap", opt(f.and_then(|f| f.market_cap).map(|c| format!("${}", candles::short_number(c))))));
+        pairs.push(("P/E", opt(f.and_then(|f| f.pe).map(|p| format!("{p:.1}")))));
+        pairs.push(("Div yield", opt(f.and_then(|f| f.dividend_yield).map(|d| format!("{d:.2}%")))));
+        let earnings = match f {
+            Some(f) => match &f.earnings {
+                Some(e) => format!("{} {}", e.date.format("%b %d"), e.when()).trim_end().to_string(),
+                None => "none in the next 4 months".into(),
+            },
+            None => dash(),
+        };
+        pairs.push(("Earnings", earnings));
+    }
+    pairs.push(("Price", badge_text(q.badge)));
+    let mut left: Vec<Line> = pairs
         .into_iter()
-        .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<9}"), t.dim), Span::styled(v, t.text)]))
+        .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<10}"), t.dim), Span::styled(v, t.text)]))
         .collect();
+    if is_stock && let Some(Load::Failed(e)) = app.ticker_fundamentals() {
+        left.push(Line::styled(e.clone(), t.dim));
+    }
 
-    let mut right =
-        vec![Line::styled(format!("Signals · {} chart", app.range.label()), Style::new().fg(t.title).bold())];
-    match shown_candles(app, app.range) {
+    // Signals always read daily bars (the 1y chart and its warm-up), as
+    // Darvas and the 50/200 averages are meant to, whatever chart is shown.
+    let mut right = vec![Line::styled("Signals · daily bars", Style::new().fg(t.title).bold())];
+    match shown_candles(app, Range::Year1) {
         Some(c) => {
-            let when = |i: usize| time_label(c[i].t, app.range);
+            let when = |i: usize| time_label(c[i].t, Range::Year1);
             for s in studies::signals(&c, when) {
                 let color = match s.tone {
                     Tone::Good => t.up,
@@ -525,12 +721,12 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                 ]));
             }
         }
-        None => right.push(Line::styled("waiting for the chart…", t.dim)),
+        None => right.push(Line::styled("loading daily history…", t.dim)),
     }
 
     if area.width >= 70 {
-        let [l, r] = Layout::horizontal([Constraint::Length(26), Constraint::Min(20)]).areas(area);
-        f.render_widget(Paragraph::new(left), l);
+        let [l, r] = Layout::horizontal([Constraint::Length(34), Constraint::Min(20)]).areas(area);
+        f.render_widget(Paragraph::new(left).wrap(Wrap { trim: true }), l);
         f.render_widget(Paragraph::new(right).wrap(Wrap { trim: true }), r);
     } else {
         let mut lines = left;
@@ -664,6 +860,22 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                 ("q", "Quit"),
             ],
             Panel::Chart => &[("?", "Help"), ("/", "Command"), ("←→", "Range"), ("Tab", "Next panel"), ("q", "Quit")],
+            Panel::Portfolio => &[
+                ("?", "Help"),
+                ("/", "Command"),
+                ("↑↓", "Select"),
+                ("Enter", "Open"),
+                ("Tab", "Next panel"),
+                ("q", "Quit"),
+            ],
+            Panel::News => &[
+                ("?", "Help"),
+                ("/", "Command"),
+                ("↑↓", "Story"),
+                ("Enter", "Open in browser"),
+                ("Tab", "Next panel"),
+                ("q", "Quit"),
+            ],
             _ => &[("?", "Help"), ("/", "Command"), ("Tab", "Next panel"), ("q", "Quit")],
         }
     };
@@ -697,7 +909,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
     for (k, v) in [
         ("/  Ctrl+K", "Type a command (or just start typing a ticker)"),
         ("Tab", "Next panel (Shift+Tab goes back)"),
-        ("↑ ↓  Enter", "Pick a watchlist row and open it"),
+        ("↑ ↓  Enter", "Pick a watchlist row or a story, and open it"),
         ("← →", "Change chart range"),
         ("Mouse", "Click a panel or a watchlist row; scroll the watchlist"),
         ("● ◌ ·", "Price is live, last known (feed reconnecting), or sample data"),
