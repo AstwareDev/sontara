@@ -83,22 +83,59 @@ struct Px {
 #[derive(Deserialize)]
 struct Bar {
     c: f64,
+    #[serde(default)]
+    v: f64,
+}
+
+/// One symbol's snapshot: last price, previous close, and today's volume
+/// on the IEX feed (a few percent of the whole market's volume).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snap {
+    pub symbol: String,
+    pub price: f64,
+    pub prev: f64,
+    pub iex_volume: f64,
+}
+
+pub fn parse_snaps(text: &str) -> Vec<Snap> {
+    let map: HashMap<String, Option<Snapshot>> = serde_json::from_str(text).unwrap_or_default();
+    let mut out: Vec<_> = map
+        .into_iter()
+        .filter_map(|(symbol, snap)| {
+            let snap = snap?;
+            let price = snap.latest_trade.map(|t| t.p).or(snap.daily_bar.as_ref().map(|b| b.c))?;
+            let prev = snap.prev_daily_bar.map(|b| b.c).unwrap_or(price);
+            let iex_volume = snap.daily_bar.map(|b| b.v).unwrap_or_default();
+            Some(Snap { symbol, price, prev, iex_volume })
+        })
+        .collect();
+    out.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    out
 }
 
 /// (symbol, last price, previous close) for every symbol Alpaca knows.
 pub fn parse_snapshots(text: &str) -> Vec<(String, f64, f64)> {
-    let map: HashMap<String, Option<Snapshot>> = serde_json::from_str(text).unwrap_or_default();
-    let mut out: Vec<_> = map
-        .into_iter()
-        .filter_map(|(sym, snap)| {
-            let snap = snap?;
-            let price = snap.latest_trade.map(|t| t.p).or(snap.daily_bar.map(|b| b.c))?;
-            let prev = snap.prev_daily_bar.map(|b| b.c).unwrap_or(price);
-            Some((sym, price, prev))
-        })
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
+    parse_snaps(text).into_iter().map(|s| (s.symbol, s.price, s.prev)).collect()
+}
+
+pub async fn snaps(
+    client: &reqwest::Client,
+    key_id: &str,
+    secret: &str,
+    symbols: &[String],
+) -> Result<Vec<Snap>, String> {
+    let resp = client
+        .get(SNAPSHOTS_URL)
+        .query(&[("symbols", symbols.join(",")), ("feed", "iex".into())])
+        .header("APCA-API-KEY-ID", key_id)
+        .header("APCA-API-SECRET-KEY", secret)
+        .send()
+        .await
+        .map_err(super::keycheck::network)?;
+    match resp.status().as_u16() {
+        200 => Ok(parse_snaps(&resp.text().await.map_err(super::keycheck::network)?)),
+        code => Err(error_text(code.into())),
+    }
 }
 
 pub async fn snapshots(

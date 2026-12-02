@@ -267,32 +267,70 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
 }
 
 /// Headlines, newest first: "14:05 Title · Publisher". Older than today shows the date.
+/// One headline per row ("14:05  Title…"), newest first. The selected
+/// story is shown in full at the bottom, with its publisher; Enter opens it.
 fn draw_news(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let lines: Vec<Line> = match app.ticker_news() {
-        Some(Load::Ready(n)) => {
-            let today = chrono::Local::now().date_naive();
-            n.items
-                .iter()
-                .map(|h| {
-                    let when = chrono::DateTime::from_timestamp(h.time, 0).map(|d| d.with_timezone(&chrono::Local));
-                    let stamp = match when {
-                        Some(d) if d.date_naive() == today => d.format("%H:%M").to_string(),
-                        Some(d) => d.format("%b %d").to_string(),
-                        None => "     ".into(),
-                    };
-                    let mut spans =
-                        vec![Span::styled(format!("{stamp:<6} "), t.dim), Span::styled(h.title.clone(), t.text)];
-                    if !h.publisher.is_empty() {
-                        spans.push(Span::styled(format!(" · {}", h.publisher), t.dim));
-                    }
-                    Line::from(spans)
-                })
-                .collect()
+    let n = match app.ticker_news() {
+        Some(Load::Ready(n)) if !n.items.is_empty() => n,
+        Some(Load::Failed(e)) => {
+            let msg = Line::styled(e.clone(), Style::new().fg(t.down));
+            return f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), area);
         }
-        Some(Load::Failed(e)) => vec![Line::styled(e.clone(), Style::new().fg(t.down))],
-        Some(Load::Loading) | None => vec![Line::styled(format!("Loading news for {}…", app.ticker), t.dim)],
+        _ => return f.render_widget(Line::styled(format!("Loading news for {}…", app.ticker), t.dim), area),
     };
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    let sel = app.news_selected.min(n.items.len() - 1);
+    let focused = app.focus == Panel::News;
+    // The detail box under the list: full title, publisher, hint.
+    let detail_h = if focused && area.height >= 10 { 4 } else { 0 };
+    let [list, detail] = Layout::vertical([Constraint::Min(1), Constraint::Length(detail_h)]).areas(area);
+
+    let today = chrono::Local::now().date_naive();
+    let rows = list.height as usize;
+    let first = sel.saturating_sub(rows.saturating_sub(1));
+    let width = list.width as usize;
+    let lines: Vec<Line> = n
+        .items
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(rows)
+        .map(|(i, h)| {
+            let when = chrono::DateTime::from_timestamp(h.time, 0).map(|d| d.with_timezone(&chrono::Local));
+            let stamp = match when {
+                Some(d) if d.date_naive() == today => d.format("%H:%M").to_string(),
+                Some(d) => d.format("%b %d").to_string(),
+                None => String::new(),
+            };
+            let title = clip(&h.title, width.saturating_sub(8));
+            let line = Line::from(vec![Span::styled(format!("{stamp:<6}  "), t.dim), Span::styled(title, t.text)]);
+            if focused && i == sel { line.patch_style(Style::new().add_modifier(Modifier::REVERSED)) } else { line }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
+
+    if detail_h > 0 {
+        let h = &n.items[sel];
+        let mut text = vec![Line::styled(h.title.clone(), Style::new().fg(t.text).bold())];
+        let mut meta = vec![];
+        if !h.publisher.is_empty() {
+            meta.push(Span::styled(format!("{} · ", h.publisher), t.dim));
+        }
+        if !h.url.is_empty() {
+            meta.push(Span::styled("Enter opens it in your browser", Style::new().fg(t.accent)));
+        }
+        text.push(Line::from(meta));
+        let block = Block::new().borders(ratatui::widgets::Borders::TOP).border_style(Style::new().fg(t.border));
+        f.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }).block(block), detail);
+    }
+}
+
+/// Cuts text to `max` characters, ending with "…" when it was cut.
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        s.chars().take(max.saturating_sub(1)).collect::<String>() + "…"
+    }
 }
 
 /// Market-wide gainers and losers when Alpaca keys are set; otherwise the
@@ -347,7 +385,7 @@ fn row(width: u16, sym: &str, price: &str, pct: f64, t: &Theme) -> Line<'static>
     let (arrow, color) = if pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
     let change = format!("{arrow} {pct:+.2}%");
     let w = width as usize;
-    let change_w = 10;
+    let change_w = (change.chars().count() + 1).max(10);
     let left_w = w.saturating_sub(change_w).max(sym.len() + price.len() + 1);
     let price_col = left_w.saturating_sub(sym.len());
     Line::from(vec![
@@ -664,6 +702,14 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                 ("q", "Quit"),
             ],
             Panel::Chart => &[("?", "Help"), ("/", "Command"), ("←→", "Range"), ("Tab", "Next panel"), ("q", "Quit")],
+            Panel::News => &[
+                ("?", "Help"),
+                ("/", "Command"),
+                ("↑↓", "Story"),
+                ("Enter", "Open in browser"),
+                ("Tab", "Next panel"),
+                ("q", "Quit"),
+            ],
             _ => &[("?", "Help"), ("/", "Command"), ("Tab", "Next panel"), ("q", "Quit")],
         }
     };
@@ -697,7 +743,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
     for (k, v) in [
         ("/  Ctrl+K", "Type a command (or just start typing a ticker)"),
         ("Tab", "Next panel (Shift+Tab goes back)"),
-        ("↑ ↓  Enter", "Pick a watchlist row and open it"),
+        ("↑ ↓  Enter", "Pick a watchlist row or a story, and open it"),
         ("← →", "Change chart range"),
         ("Mouse", "Click a panel or a watchlist row; scroll the watchlist"),
         ("● ◌ ·", "Price is live, last known (feed reconnecting), or sample data"),

@@ -91,6 +91,8 @@ pub struct App {
     pub movers: Option<Cached<Movers>>,
     /// Set when this window shows one panel only (`sontara news`).
     pub solo: Option<Panel>,
+    /// Highlighted headline in the news panel.
+    pub news_selected: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +203,7 @@ impl App {
             news: HashMap::new(),
             movers: None,
             solo: None,
+            news_selected: 0,
         }
     }
 
@@ -398,6 +401,9 @@ impl App {
             }
             KeyCode::Tab => self.cycle_focus(1),
             KeyCode::BackTab => self.cycle_focus(-1),
+            KeyCode::Up if self.focus == Panel::News => self.move_news(-1),
+            KeyCode::Down if self.focus == Panel::News => self.move_news(1),
+            KeyCode::Enter if self.focus == Panel::News => self.open_story(),
             KeyCode::Up => self.move_selection(-1),
             KeyCode::Down => self.move_selection(1),
             KeyCode::Left if self.focus == Panel::Chart => self.shift_range(-1),
@@ -453,6 +459,8 @@ impl App {
                     }
                 }
             }
+            MouseEventKind::ScrollDown if panel == Panel::News => self.move_news(1),
+            MouseEventKind::ScrollUp if panel == Panel::News => self.move_news(-1),
             MouseEventKind::ScrollDown if panel == Panel::Watchlist => self.move_selection(1),
             MouseEventKind::ScrollUp if panel == Panel::Watchlist => self.move_selection(-1),
             _ => {}
@@ -540,8 +548,33 @@ impl App {
             self.selected = i;
         }
         self.info(format!("Opened {ticker}."));
+        if ticker != self.ticker {
+            self.news_selected = 0;
+        }
         self.ticker = ticker;
         self.focus = Panel::Chart;
+    }
+
+    fn move_news(&mut self, step: isize) {
+        self.focus = Panel::News;
+        if let Some(Load::Ready(n)) = self.ticker_news() {
+            let last = n.items.len().saturating_sub(1) as isize;
+            self.news_selected = (self.news_selected as isize + step).clamp(0, last) as usize;
+        }
+    }
+
+    /// Opens the highlighted headline in the web browser.
+    fn open_story(&mut self) {
+        let Some(Load::Ready(n)) = self.ticker_news() else { return };
+        let Some(h) = n.items.get(self.news_selected.min(n.items.len().saturating_sub(1))) else { return };
+        if h.url.is_empty() {
+            return self.error("This story has no link.");
+        }
+        let url = h.url.clone();
+        match crate::launch::open_url(&url) {
+            Ok(()) => self.info("Opened the story in your browser."),
+            Err(e) => self.error(e),
+        }
     }
 
     fn open_selected(&mut self) {

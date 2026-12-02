@@ -15,6 +15,8 @@ pub struct Headline {
     pub title: String,
     pub publisher: String,
     pub url: String,
+    /// Tickers the source tagged the story with, when it says.
+    pub related: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +31,7 @@ pub async fn fetch(client: &reqwest::Client, symbol: &str, keys: &Keys) -> Resul
     let is_crypto = crypto::is_crypto(symbol);
     let mut errors = Vec::new();
     let done = |r: Result<Vec<Headline>, String>, source: Source, errors: &mut Vec<String>| match r {
-        Ok(items) if !items.is_empty() => Some(News { items: tidy(items), source }),
+        Ok(items) if !items.is_empty() => Some(News { items: tidy(focus(items, symbol)), source }),
         Ok(_) => {
             errors.push(format!("{}: no headlines", source.name()));
             None
@@ -61,6 +63,22 @@ pub async fn fetch(client: &reqwest::Client, symbol: &str, keys: &Keys) -> Resul
     Err(format!("Couldn't load news ({}).", errors.join("; ")))
 }
 
+/// Keeps the stories about `symbol` when a source mixes in general market
+/// news: tagged with the ticker, or naming it (or the coin) in the title.
+/// If that leaves almost nothing, everything is kept rather than an empty
+/// panel.
+fn focus(items: Vec<Headline>, symbol: &str) -> Vec<Headline> {
+    let base = symbol.trim_end_matches("-USD").to_ascii_uppercase();
+    let name = crypto::name(&base).map(str::to_lowercase);
+    let about = |h: &Headline| {
+        h.related.iter().any(|r| r.trim_end_matches("-USD").eq_ignore_ascii_case(&base))
+            || h.title.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == base)
+            || name.as_ref().is_some_and(|n| h.title.to_lowercase().contains(n))
+    };
+    let (mine, rest): (Vec<_>, Vec<_>) = items.into_iter().partition(about);
+    if mine.len() >= 3 { mine } else { mine.into_iter().chain(rest).collect() }
+}
+
 /// Newest first, no repeated headlines, at most MAX.
 fn tidy(mut items: Vec<Headline>) -> Vec<Headline> {
     items.retain(|h| !h.title.trim().is_empty());
@@ -81,13 +99,22 @@ struct FItem {
     source: String,
     #[serde(default)]
     url: String,
+    /// Comma-separated tickers.
+    #[serde(default)]
+    related: String,
 }
 
 pub fn parse_finnhub(text: &str) -> Vec<Headline> {
     serde_json::from_str::<Vec<FItem>>(text)
         .unwrap_or_default()
         .into_iter()
-        .map(|i| Headline { time: i.datetime, title: i.headline, publisher: i.source, url: i.url })
+        .map(|i| Headline {
+            time: i.datetime,
+            title: i.headline,
+            publisher: i.source,
+            url: i.url,
+            related: i.related.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+        })
         .collect()
 }
 
@@ -127,6 +154,8 @@ struct AItem {
     source: String,
     #[serde(default)]
     url: Option<String>,
+    #[serde(default)]
+    symbols: Vec<String>,
 }
 
 pub fn parse_alpaca(text: &str) -> Vec<Headline> {
@@ -139,6 +168,7 @@ pub fn parse_alpaca(text: &str) -> Vec<Headline> {
             title: i.headline,
             publisher: capitalise(&i.source),
             url: i.url.unwrap_or_default(),
+            related: i.symbols,
         })
         .collect()
 }
@@ -179,6 +209,8 @@ struct YItem {
     link: String,
     #[serde(rename = "providerPublishTime")]
     time: i64,
+    #[serde(default, rename = "relatedTickers")]
+    related: Vec<String>,
 }
 
 pub fn parse_yahoo(text: &str) -> Vec<Headline> {
@@ -186,7 +218,7 @@ pub fn parse_yahoo(text: &str) -> Vec<Headline> {
         .map(|r| r.news)
         .unwrap_or_default()
         .into_iter()
-        .map(|i| Headline { time: i.time, title: i.title, publisher: i.publisher, url: i.link })
+        .map(|i| Headline { time: i.time, title: i.title, publisher: i.publisher, url: i.link, related: i.related })
         .collect()
 }
 
@@ -213,6 +245,7 @@ mod tests {
         let body = r#"[{"category":"company","datetime":1700000000,"headline":"Apple ships","id":1,"image":"","related":"AAPL","source":"Reuters","summary":"","url":"https://x"}]"#;
         let h = parse_finnhub(body);
         assert_eq!(h[0].title, "Apple ships");
+        assert_eq!(h[0].related, ["AAPL"]);
         assert_eq!((h[0].time, h[0].publisher.as_str()), (1_700_000_000, "Reuters"));
     }
 
@@ -231,9 +264,38 @@ mod tests {
     }
 
     #[test]
+    fn keeps_stories_about_the_ticker() {
+        let h = |title: &str, related: &[&str]| Headline {
+            time: 0,
+            title: title.into(),
+            publisher: String::new(),
+            url: String::new(),
+            related: related.iter().map(|s| s.to_string()).collect(),
+        };
+        let items = vec![
+            h("Stock market today", &[]),
+            h("Apple ships a chip", &["AAPL"]),
+            h("Why AAPL fell", &[]),
+            h("Tim Cook speaks", &["AAPL", "MSFT"]),
+            h("Oil slips", &["XOM"]),
+        ];
+        let kept: Vec<String> = focus(items.clone(), "AAPL").into_iter().map(|h| h.title).collect();
+        assert_eq!(kept, ["Apple ships a chip", "Why AAPL fell", "Tim Cook speaks"]);
+        // Too few matches: keep everything, matches first.
+        assert_eq!(focus(items, "XOM").len(), 5);
+        let btc = vec![h("Bitcoin tops 100k", &[]), h("Bitcoin ETFs", &[]), h("BTC miners", &[]), h("Gold", &[])];
+        assert_eq!(focus(btc, "BTC").len(), 3);
+    }
+
+    #[test]
     fn tidy_sorts_and_drops_repeats() {
-        let h =
-            |time, title: &str| Headline { time, title: title.into(), publisher: String::new(), url: String::new() };
+        let h = |time, title: &str| Headline {
+            time,
+            title: title.into(),
+            publisher: String::new(),
+            url: String::new(),
+            related: vec![],
+        };
         let out = tidy(vec![h(1, "Old"), h(3, "New"), h(2, "new "), h(4, " ")]);
         assert_eq!(out.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["New", "Old"]);
     }
