@@ -72,6 +72,9 @@ pub enum Command {
     Study(String),
     /// Open a panel (or the focused one) in a new terminal window or tab.
     Tab(Option<String>),
+    /// The supply chain map for a company (or the open one), and whether
+    /// to show it as a tree.
+    Supply(Option<String>, Option<bool>),
     Hold(Hold),
     Keys,
     Help,
@@ -106,6 +109,12 @@ pub const SPECS: &[Spec] = &[
         alias: "st",
         usage: "study bb",
         about: "Toggle box (Darvas), ma (50/200), bb (Bollinger), or off",
+    },
+    Spec {
+        name: "supply",
+        alias: "sc",
+        usage: "supply NVDA",
+        about: "Who a company depends on and who depends on it (add tree for the full chain)",
     },
     Spec { name: "tab", alias: "pop", usage: "tab news", about: "Open a panel in a new terminal tab or window" },
     Spec { name: "theme", alias: "", usage: "theme dark", about: "Switch colour theme (dark, light)" },
@@ -170,6 +179,20 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Some(v) => Ok(Command::Study(v.to_ascii_lowercase())),
             None => Err(ParseError("Try: study box, study ma, study bb, or study off".into())),
         },
+        Some("supply") => {
+            let mut tree = None;
+            let mut words = Vec::new();
+            for w in args {
+                match w.to_ascii_lowercase().as_str() {
+                    "tree" | "chain" => tree = Some(true),
+                    "map" => tree = Some(false),
+                    _ => words.push(*w),
+                }
+            }
+            // Names can have spaces: supply sk hynix.
+            let query = (!words.is_empty()).then(|| words.join(" "));
+            Ok(Command::Supply(query, tree))
+        }
         Some("tab") => Ok(Command::Tab(args.first().map(|s| s.to_ascii_lowercase()))),
         Some("keys") => Ok(Command::Keys),
         Some("help") => Ok(Command::Help),
@@ -297,6 +320,13 @@ mod tests {
         assert_eq!(parse("watch add nvda"), Ok(Command::WatchAdd("NVDA".into())));
         assert_eq!(parse("w rm nvda"), Ok(Command::WatchRemove("NVDA".into())));
         assert!(parse("watch").is_err());
+    }
+
+    #[test]
+    fn supply_takes_names_and_a_view() {
+        assert_eq!(parse("supply"), Ok(Command::Supply(None, None)));
+        assert_eq!(parse("sc nvda tree"), Ok(Command::Supply(Some("nvda".into()), Some(true))));
+        assert_eq!(parse("supply sk hynix"), Ok(Command::Supply(Some("sk hynix".into()), None)));
     }
 
     #[test]
