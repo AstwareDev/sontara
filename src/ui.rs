@@ -8,7 +8,7 @@ use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Axis, Block, BorderType, Chart, Clear, Dataset, GraphType, Paragraph, Wrap};
 
-use crate::app::{App, Badge, Panel};
+use crate::app::{App, Badge, ChartState, Panel};
 use crate::command::{self, Range};
 use crate::data::{Feed, FeedState};
 use crate::keys_form::{FieldStatus, KeysForm};
@@ -295,62 +295,103 @@ fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
 }
 
 fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let points = match app.range {
-        Range::Day1 => 78,
-        Range::Day5 => 120,
-        Range::Month1 => 22,
-        Range::Month6 => 126,
-        Range::Year1 => 252,
-        Range::Year5 => 260,
-    };
     let q = app.price(&app.ticker);
-    let data = sample::history(&format!("{}{}", app.ticker, app.range.label()), q.price, points);
-    let (lo, hi) = data.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, y)| (lo.min(*y), hi.max(*y)));
-    let pad = (hi - lo).max(1.0) * 0.08;
-    let rising = data.last().map(|p| p.1) >= data.first().map(|p| p.1);
-
     let [head, plot] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
     let (arrow, color) = if q.change_pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
-    f.render_widget(
-        Line::from(vec![
-            Span::styled(format_price(q.price), Style::new().fg(Color::White).bold()),
-            Span::styled(format!("  {arrow} {:+.2}%", q.change_pct), color),
-            Span::styled(format!("   {}", badge_text(q.badge)), t.dim),
-            Span::styled("  · chart is sample data", t.dim),
-        ]),
-        head,
-    );
+    let mut spans = vec![
+        Span::styled(format_price(q.price), Style::new().fg(Color::White).bold()),
+        Span::styled(format!("  {arrow} {:+.2}%", q.change_pct), color),
+        Span::styled(format!("   {}", badge_text(q.badge)), t.dim),
+    ];
+
+    let history = match app.chart(app.range) {
+        Some(ChartState::Ready(h)) => h,
+        other => {
+            let msg = match other {
+                Some(ChartState::Failed(e)) => Line::styled(e.clone(), Style::new().fg(t.down)),
+                _ => Line::styled(format!("Loading {} chart…", app.range.label()), t.dim),
+            };
+            f.render_widget(Line::from(spans), head);
+            f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), plot);
+            return;
+        }
+    };
+    spans.push(Span::styled(format!("  · chart: {}", history.source.name()), t.dim));
+    f.render_widget(Line::from(spans), head);
+
+    // Points are placed by index, not time, so nights and weekends don't
+    // leave flat gaps. The live price is added as the newest point.
+    let mut data: Vec<(f64, f64)> = history.points.iter().enumerate().map(|(i, p)| (i as f64, p.1)).collect();
+    if matches!(q.badge, Badge::Live(_)) {
+        data.push((data.len() as f64, q.price));
+    }
+    let (lo, hi) = data.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, y)| (lo.min(*y), hi.max(*y)));
+    let pad = ((hi - lo) * 0.08).max(hi.abs() * 0.001);
+    let rising = data.last().map(|p| p.1) >= data.first().map(|p| p.1);
+    let first = history.points.first().map(|p| p.0).unwrap_or_default();
+    let last = history.points.last().map(|p| p.0).unwrap_or_default();
 
     let dataset = Dataset::default()
         .marker(Marker::Braille)
         .graph_type(GraphType::Line)
         .style(Style::new().fg(if rising { t.up } else { t.down }))
         .data(&data);
-    let chart = Chart::new(vec![dataset]).x_axis(Axis::default().bounds([0.0, (points - 1) as f64])).y_axis(
-        Axis::default().style(Style::new().fg(t.dim)).bounds([lo - pad, hi + pad]).labels([
+    let chart = Chart::new(vec![dataset])
+        .x_axis(
+            Axis::default()
+                .style(Style::new().fg(t.dim))
+                .bounds([0.0, (data.len().max(2) - 1) as f64])
+                .labels([time_label(first, app.range), time_label(last, app.range)]),
+        )
+        .y_axis(Axis::default().style(Style::new().fg(t.dim)).bounds([lo - pad, hi + pad]).labels([
             format_price(lo),
             format_price((lo + hi) / 2.0),
             format_price(hi),
-        ]),
-    );
+        ]));
     f.render_widget(chart, plot);
+}
+
+/// Axis dates in the computer's own time zone.
+fn time_label(unix: i64, range: Range) -> String {
+    let Some(dt) = chrono::DateTime::from_timestamp(unix, 0) else { return String::new() };
+    let local = dt.with_timezone(&chrono::Local);
+    let fmt = match range {
+        Range::Day1 => "%H:%M",
+        Range::Day5 => "%a %H:%M",
+        Range::Month1 | Range::Month6 | Range::Year1 => "%b %d",
+        Range::Year5 => "%b %Y",
+    };
+    local.format(fmt).to_string()
 }
 
 fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let q = app.price(&app.ticker);
-    let data = sample::history(&format!("{}1d", app.ticker), q.price, 78);
-    let open = data.first().map(|p| p.1).unwrap_or_default();
-    let (lo, hi) = data.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, y)| (lo.min(*y), hi.max(*y)));
+    let dash = || "—".to_string();
+    let (open, high, low, src) = match app.chart(Range::Day1) {
+        Some(ChartState::Ready(h)) if !h.points.is_empty() => {
+            let open = h.points[0].1;
+            let mut prices: Vec<f64> = h.points.iter().map(|p| p.1).collect();
+            if matches!(q.badge, Badge::Live(_)) {
+                prices.push(q.price);
+            }
+            let hi = prices.iter().copied().fold(f64::MIN, f64::max);
+            let lo = prices.iter().copied().fold(f64::MAX, f64::min);
+            (format_price(open), format_price(hi), format_price(lo), h.source.name().to_string())
+        }
+        Some(ChartState::Failed(_)) => (dash(), dash(), dash(), "unavailable".into()),
+        _ => (dash(), dash(), dash(), "loading…".into()),
+    };
     let pairs = [
-        ("Open", format_price(open)),
-        ("High", format_price(hi)),
-        ("Low", format_price(lo)),
+        ("Open", open),
+        ("High", high),
+        ("Low", low),
+        ("Change", format!("{:+.2}%", q.change_pct)),
         ("Price", badge_text(q.badge)),
-        ("History", "sample data".into()),
+        ("Day data", src),
     ];
     let lines: Vec<Line> = pairs
         .into_iter()
-        .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<8}"), t.dim), Span::styled(v, t.text)]))
+        .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<9}"), t.dim), Span::styled(v, t.text)]))
         .collect();
     f.render_widget(Paragraph::new(lines), area);
 }
