@@ -46,7 +46,7 @@ fn main() -> Result<()> {
     if first_run {
         app.open_keys(true);
     }
-    let hub = data::Hub::start(app.crypto_symbols());
+    let hub = data::Hub::start(app.crypto_symbols(), app.stock_symbols());
     let result = match hub {
         Ok(hub) => run(&mut terminal, app, &hub),
         Err(e) => Err(e),
@@ -62,9 +62,10 @@ fn main() -> Result<()> {
 fn check_feeds() -> Result<()> {
     use secrets::KeyName;
 
-    let symbols = vec!["BTC".to_string(), "ETH".to_string()];
-    println!("Checking the crypto feed with {symbols:?} for up to 30 seconds...");
-    let hub = data::Hub::start(symbols)?;
+    let crypto = vec!["BTC".to_string(), "ETH".to_string()];
+    let stocks = vec!["AAPL".to_string(), "MSFT".to_string()];
+    println!("Checking the feeds with {crypto:?} and {stocks:?} for up to 30 seconds...");
+    let hub = data::Hub::start(crypto, stocks)?;
 
     let value = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
     let mut pending = 0;
@@ -85,15 +86,16 @@ fn check_feeds() -> Result<()> {
 
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut quotes = 0;
-    while std::time::Instant::now() < deadline && (quotes < 5 || pending > 0) {
+    let mut seen = std::collections::HashSet::new();
+    while std::time::Instant::now() < deadline && (seen.len() < 4 || pending > 0) {
         match hub.updates.recv_timeout(Duration::from_millis(500)) {
             Ok(data::Update::Quote { symbol, price, change_pct, source }) => {
                 quotes += 1;
-                if quotes <= 5 {
+                if seen.insert(symbol.clone()) {
                     println!("  {symbol:<5} {price:>12.2}  {change_pct:+.2}%  from {}", source.name());
                 }
             }
-            Ok(data::Update::Crypto(state)) => println!("  feed: {state:?}"),
+            Ok(data::Update::Feed(feed, state)) => println!("  {} feed: {state:?}", feed.name()),
             Ok(data::Update::KeyCheck { key, result }) => {
                 pending -= 1;
                 let name = if key == KeyName::Finnhub { "Finnhub" } else { "Alpaca" };
@@ -105,7 +107,13 @@ fn check_feeds() -> Result<()> {
             Err(_) => {}
         }
     }
-    println!("{}", if quotes > 0 { "Crypto feed works." } else { "No crypto prices arrived. See the messages above." });
+    let got = |list: &[&str]| list.iter().any(|s| seen.contains(*s));
+    println!("Crypto: {}", if got(&["BTC", "ETH"]) { "prices arrived." } else { "no prices. See the messages above." });
+    println!(
+        "Stocks: {}",
+        if got(&["AAPL", "MSFT"]) { "prices arrived." } else { "no prices. See the messages above." }
+    );
+    let _ = quotes;
     Ok(())
 }
 
@@ -126,7 +134,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -
                 _ => {}
             }
             // The watchlist or open ticker may have changed.
-            hub.set_crypto_symbols(app.crypto_symbols());
+            hub.set_symbols(app.crypto_symbols(), app.stock_symbols());
             for r in app.outbox.drain(..) {
                 hub.request(r);
             }
@@ -181,9 +189,10 @@ mod tests {
     #[test]
     fn live_quote_replaces_sample_price() {
         use crate::app::Badge;
-        use crate::data::{Source, Update};
+        use crate::data::{Feed, FeedState, Source, Update};
         let mut app = App::new(Config::default());
         assert_eq!(app.price("BTC").badge, Badge::Sample);
+        app.on_update(Update::Feed(Feed::Crypto, FeedState::Live(Source::Coinbase)));
         app.on_update(Update::Quote {
             symbol: "BTC".into(),
             price: 101_000.0,
@@ -192,7 +201,12 @@ mod tests {
         });
         let p = app.price("BTC");
         assert_eq!((p.price, p.badge), (101_000.0, Badge::Live(Source::Coinbase)));
+        // The feed drops: the price stays, marked as last known.
+        app.on_update(Update::Feed(Feed::Crypto, FeedState::Down("offline".into())));
+        assert_eq!(app.price("BTC").badge, Badge::Stale(Source::Coinbase));
+        assert!(app.status.is_error);
         assert_eq!(app.crypto_symbols(), ["BTC", "ETH"]);
+        assert_eq!(app.stock_symbols(), ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "SPY"]);
     }
 
     #[test]
