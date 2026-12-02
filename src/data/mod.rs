@@ -13,6 +13,7 @@ pub mod binance;
 pub mod coinbase;
 pub mod crypto;
 pub mod finnhub;
+pub mod history;
 pub mod keycheck;
 pub mod stocks;
 pub mod yahoo;
@@ -21,7 +22,8 @@ use std::sync::mpsc;
 
 use tokio::sync::{mpsc as tmpsc, watch};
 
-use crate::secrets::KeyName;
+use crate::command::Range;
+use crate::secrets::{self, KeyName};
 
 /// Where a price came from. Shown next to prices so freshness is never a guess.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +87,11 @@ pub enum Update {
         key: KeyName,
         result: Result<(), String>,
     },
+    History {
+        symbol: String,
+        range: Range,
+        result: Result<history::History, String>,
+    },
 }
 
 /// Work the UI asks the background side to do.
@@ -99,6 +106,11 @@ pub enum Request {
     },
     /// Keys were saved: reconnect the stock feed with them.
     ReloadKeys,
+    /// Price history for the chart.
+    History {
+        symbol: String,
+        range: Range,
+    },
 }
 
 /// A price as the UI keeps it.
@@ -169,16 +181,32 @@ impl Hub {
 async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sender<Update>) {
     let client = keycheck::client();
     while let Some(req) = rx.recv().await {
-        let (key, result) = match req {
-            Request::CheckAlpaca { key_id, secret } => {
-                (KeyName::AlpacaId, keycheck::alpaca(&client, &key_id, &secret).await)
-            }
-            Request::CheckFinnhub { key } => (KeyName::Finnhub, keycheck::finnhub(&client, &key).await),
-            Request::ReloadKeys => continue,
-        };
-        if send(&tx, Update::KeyCheck { key, result }).is_err() {
-            return;
-        }
+        // Each request runs on its own task, so a slow chart download never
+        // delays a key check, and the other way round.
+        let (client, tx) = (client.clone(), tx.clone());
+        tokio::spawn(async move {
+            let update = match req {
+                Request::CheckAlpaca { key_id, secret } => Update::KeyCheck {
+                    key: KeyName::AlpacaId,
+                    result: keycheck::alpaca(&client, &key_id, &secret).await,
+                },
+                Request::CheckFinnhub { key } => {
+                    Update::KeyCheck { key: KeyName::Finnhub, result: keycheck::finnhub(&client, &key).await }
+                }
+                Request::History { symbol, range } => {
+                    let keys = tokio::task::spawn_blocking(|| {
+                        let get = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
+                        get(KeyName::AlpacaId).zip(get(KeyName::AlpacaSecret))
+                    })
+                    .await
+                    .unwrap_or_default();
+                    let result = history::fetch(&client, &symbol, range, keys).await;
+                    Update::History { symbol, range, result }
+                }
+                Request::ReloadKeys => return,
+            };
+            let _ = send(&tx, update);
+        });
     }
 }
 

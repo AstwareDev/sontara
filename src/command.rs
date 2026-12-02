@@ -6,7 +6,7 @@
 //! instead of a silent failure.
 
 /// Chart time ranges, shown as tabs on the chart panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Range {
     Day1,
     Day5,

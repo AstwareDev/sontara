@@ -84,6 +84,11 @@ fn check_feeds() -> Result<()> {
         None => println!("  Finnhub: no key stored, skipped (add it with the keys command)"),
     }
 
+    for (symbol, range) in [("AAPL", command::Range::Year1), ("BTC", command::Range::Day1)] {
+        hub.request(data::Request::History { symbol: symbol.into(), range });
+        pending += 1;
+    }
+
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut quotes = 0;
     let mut seen = std::collections::HashSet::new();
@@ -102,6 +107,18 @@ fn check_feeds() -> Result<()> {
                 match result {
                     Ok(()) => println!("  {name} keys work."),
                     Err(e) => println!("  {name}: {e}"),
+                }
+            }
+            Ok(data::Update::History { symbol, range, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(h) => println!(
+                        "  {symbol} {} chart: {} points from {}",
+                        range.label(),
+                        h.points.len(),
+                        h.source.name()
+                    ),
+                    Err(e) => println!("  {symbol} {} chart: {e}", range.label()),
                 }
             }
             Err(_) => {}
@@ -123,8 +140,15 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -
         while let Ok(u) = hub.updates.try_recv() {
             app.on_update(u);
         }
+        // The watchlist or open ticker may have changed, and charts may need
+        // loading or refreshing. Both are cheap when nothing changed.
+        hub.set_symbols(app.crypto_symbols(), app.stock_symbols());
+        app.request_history();
+        for r in app.outbox.drain(..) {
+            hub.request(r);
+        }
         terminal.draw(|f| ui::draw(f, &mut app))?;
-        // Wake at least 4 times a second so live data (Step 3) can redraw.
+        // Wake at least 4 times a second so live prices can redraw.
         if event::poll(Duration::from_millis(250))? {
             match event::read()? {
                 // Windows reports key presses and releases; only act on presses.
@@ -132,11 +156,6 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -
                 Event::Mouse(m) => app.on_mouse(m),
                 Event::Paste(text) => app.on_paste(&text),
                 _ => {}
-            }
-            // The watchlist or open ticker may have changed.
-            hub.set_symbols(app.crypto_symbols(), app.stock_symbols());
-            for r in app.outbox.drain(..) {
-                hub.request(r);
             }
         }
     }
@@ -165,6 +184,24 @@ mod tests {
             println!("--- {w}x{h} ---\n{screen}");
             assert!(screen.contains("Sontara"), "command bar missing at {w}x{h}");
         }
+    }
+
+    #[test]
+    fn real_history_draws_chart_and_stats() {
+        use crate::app::{Chart, ChartState};
+        use crate::command::Range;
+        use crate::data::{Source, history::History};
+        let mut app = App::new(Config::default());
+        let points: Vec<(i64, f64)> =
+            (0..50).map(|i| (1_796_135_400 + i * 300, 200.0 + (i as f64).sin() * 5.0)).collect();
+        for range in [Range::Year1, Range::Day1] {
+            let state = ChartState::Ready(History { points: points.clone(), source: Source::Yahoo });
+            app.charts.insert(("AAPL".into(), range), Chart { state, at: std::time::Instant::now() });
+        }
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("chart: Yahoo") && screen.contains("Day data Yahoo"));
+        assert!(screen.contains("Open     200.00"), "stats should use the first 1-day point");
     }
 
     #[test]
