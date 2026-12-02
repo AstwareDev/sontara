@@ -6,8 +6,8 @@ Sontara aims to have the power and the keyboard-driven feel of a professional
 market terminal without the learning curve. Commands are plain words, the keys
 that work right now are always shown at the bottom, and the mouse works too.
 
-> **Status:** early. Stock and crypto prices are **live**. Charts, key stats
-> and news are still **sample data**, marked as such, until the next updates.
+> **Status:** early. Prices, charts and key stats are **live**. News and
+> top movers are still **sample data** until the next update.
 
 Where prices come from, in the order they are tried:
 
@@ -15,6 +15,8 @@ Where prices come from, in the order they are tried:
 | --- | --- | --- | --- |
 | US stocks | Alpaca stream (needs free keys) | Finnhub stream (needs a free key) | Yahoo, every 15 seconds (no key) |
 | Crypto | Binance stream | Coinbase stream | |
+| Charts, stocks | Alpaca bars (needs keys) | Yahoo | |
+| Charts, crypto | Binance | Yahoo | |
 
 If a source fails, the next one takes over by itself and the bottom right
 corner shows which one is active.
@@ -118,6 +120,7 @@ src/
 │   ├── alpaca.rs   Alpaca snapshots and stream messages
 │   ├── finnhub.rs  Finnhub quotes and stream messages
 │   ├── yahoo.rs    Yahoo quotes (polled)
+│   ├── history.rs  Chart history from Alpaca, Binance and Yahoo
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
@@ -152,7 +155,8 @@ differences between Linux terminals and Windows Terminal.
 - [x] Live crypto prices with automatic fallback (Binance, Coinbase)
 - [x] API keys in the system keyring, checked as you enter them
 - [x] Live stock prices with automatic fallback (Alpaca, Finnhub, Yahoo)
-- [ ] Price history charts, key stats and news
+- [x] Price history charts and key stats
+- [ ] News and top movers
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 

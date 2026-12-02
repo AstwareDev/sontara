@@ -1,12 +1,14 @@
 //! App state and input handling. Drawing lives in `ui.rs`.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
 use crate::command::{self, Command, Range};
 use crate::config::Config;
+use crate::data::history::History;
 use crate::data::{Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
 use crate::sample;
@@ -55,6 +57,34 @@ pub struct App {
     pub keys_form: Option<KeysForm>,
     /// Requests for the background side, sent by the main loop.
     pub outbox: Vec<Request>,
+    /// Price history per (ticker, range), loaded on demand.
+    pub charts: HashMap<(String, Range), Chart>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChartState {
+    Loading,
+    Ready(History),
+    Failed(String),
+}
+
+pub struct Chart {
+    pub state: ChartState,
+    pub at: Instant,
+}
+
+impl Chart {
+    /// Intraday charts refresh every minute, longer ones every 15 minutes,
+    /// and a failed load is retried after 30 seconds.
+    fn expired(&self, range: Range) -> bool {
+        let max = match (&self.state, range) {
+            (ChartState::Loading, _) => Duration::from_secs(30),
+            (ChartState::Failed(_), _) => Duration::from_secs(30),
+            (ChartState::Ready(_), Range::Day1 | Range::Day5) => Duration::from_secs(60),
+            (ChartState::Ready(_), _) => Duration::from_secs(15 * 60),
+        };
+        self.at.elapsed() > max
+    }
 }
 
 /// Where a displayed price comes from, so the screen can label it.
@@ -94,6 +124,7 @@ impl App {
             feeds: HashMap::new(),
             keys_form: None,
             outbox: Vec::new(),
+            charts: HashMap::new(),
         }
     }
 
@@ -109,6 +140,13 @@ impl App {
                 } else if let Err(e) = result {
                     self.error(e);
                 }
+            }
+            Update::History { symbol, range, result } => {
+                let state = match result {
+                    Ok(h) => ChartState::Ready(h),
+                    Err(e) => ChartState::Failed(e),
+                };
+                self.charts.insert((symbol, range), Chart { state, at: Instant::now() });
             }
             Update::Feed(feed, state) => {
                 let was_down = matches!(self.feeds.get(&feed), Some(FeedState::Down(_)));
@@ -135,6 +173,28 @@ impl App {
         }
         let q = sample::quote(symbol);
         Price { price: q.price, change_pct: q.change_pct, badge: Badge::Sample }
+    }
+
+    /// Asks for any history the screen needs: the open chart, and the 1-day
+    /// chart behind the key stats. Called once per frame; cheap when cached.
+    pub fn request_history(&mut self) {
+        for range in [self.range, Range::Day1] {
+            let key = (self.ticker.clone(), range);
+            if self.charts.get(&key).is_some_and(|c| !c.expired(range)) {
+                continue;
+            }
+            // Keep showing the old chart while the new one loads.
+            let entry = self.charts.entry(key).or_insert(Chart { state: ChartState::Loading, at: Instant::now() });
+            entry.at = Instant::now();
+            if matches!(entry.state, ChartState::Failed(_)) {
+                entry.state = ChartState::Loading;
+            }
+            self.outbox.push(Request::History { symbol: self.ticker.clone(), range });
+        }
+    }
+
+    pub fn chart(&self, range: Range) -> Option<&ChartState> {
+        self.charts.get(&(self.ticker.clone(), range)).map(|c| &c.state)
     }
 
     /// Watchlist plus the open ticker: everything that needs a price.

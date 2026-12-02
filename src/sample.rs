@@ -19,22 +19,6 @@ pub fn quote(symbol: &str) -> Quote {
     Quote { price, change_pct }
 }
 
-/// A random-walk price history with `n` points ending at `end`.
-/// `seed` picks the shape, so each ticker and range looks different.
-pub fn history(seed: &str, end: f64, n: usize) -> Vec<(f64, f64)> {
-    let mut s = hash(seed) | 1;
-    let mut v = end;
-    let mut pts: Vec<f64> = Vec::with_capacity(n);
-    for _ in 0..n {
-        pts.push(v);
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let step = ((s >> 33) % 1000) as f64 / 1000.0 - 0.52;
-        v = (v * (1.0 - step * 0.02)).max(1.0);
-    }
-    pts.reverse();
-    pts.into_iter().enumerate().map(|(i, p)| (i as f64, p)).collect()
-}
-
 pub const NEWS: &[(&str, &str)] = &[
     ("09:42", "Chipmakers lead early gains"),
     ("09:31", "Oil slips as supply rises"),
