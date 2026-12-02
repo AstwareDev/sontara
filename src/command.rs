@@ -1,0 +1,211 @@
+//! The command bar language.
+//!
+//! Every action in Sontara can be typed as a plain-word command
+//! (`chart AAPL 1y`) or as a short alias (`gp AAPL 1y`). Typing a bare
+//! ticker (`AAPL`) opens it. Unknown commands get a "did you mean" hint
+//! instead of a silent failure.
+
+/// Chart time ranges, shown as tabs on the chart panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Range {
+    Day1,
+    Day5,
+    Month1,
+    Month6,
+    Year1,
+    Year5,
+}
+
+impl Range {
+    pub const ALL: [Range; 6] = [Range::Day1, Range::Day5, Range::Month1, Range::Month6, Range::Year1, Range::Year5];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Range::Day1 => "1d",
+            Range::Day5 => "5d",
+            Range::Month1 => "1m",
+            Range::Month6 => "6m",
+            Range::Year1 => "1y",
+            Range::Year5 => "5y",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Range> {
+        Range::ALL.into_iter().find(|r| r.label().eq_ignore_ascii_case(s))
+    }
+}
+
+/// A parsed command, ready for the app to act on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Open(String),
+    Chart(String, Range),
+    News(Option<String>),
+    WatchAdd(String),
+    WatchRemove(String),
+    Compare(Vec<String>),
+    Crypto(String),
+    Movers,
+    Theme(String),
+    Keys,
+    Help,
+    Quit,
+}
+
+/// One row of the command reference: used for autocomplete, the help
+/// overlay and "did you mean" suggestions, so they never drift apart.
+pub struct Spec {
+    pub name: &'static str,
+    pub alias: &'static str,
+    pub usage: &'static str,
+    pub about: &'static str,
+}
+
+pub const SPECS: &[Spec] = &[
+    Spec { name: "chart", alias: "gp", usage: "chart AAPL 1y", about: "Price chart (1d 5d 1m 6m 1y 5y)" },
+    Spec { name: "news", alias: "n", usage: "news TSLA", about: "Headlines for a ticker, or the market" },
+    Spec { name: "watch", alias: "w", usage: "watch add NVDA", about: "Add or remove (watch rm) a ticker" },
+    Spec { name: "compare", alias: "cmp", usage: "compare AAPL MSFT", about: "Overlay two or more charts" },
+    Spec { name: "crypto", alias: "c", usage: "crypto BTC", about: "Open a crypto pair" },
+    Spec { name: "movers", alias: "mov", usage: "movers", about: "Top gainers and losers" },
+    Spec { name: "theme", alias: "", usage: "theme dark", about: "Switch colour theme (dark, light)" },
+    Spec { name: "keys", alias: "", usage: "keys", about: "Add or update API keys" },
+    Spec { name: "help", alias: "?", usage: "help", about: "Show every command and key" },
+    Spec { name: "quit", alias: "q", usage: "quit", about: "Leave Sontara" },
+];
+
+/// Why a line could not be run, written for the person, not the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError(pub String);
+
+pub fn parse(line: &str) -> Result<Command, ParseError> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let Some((&first, args)) = words.split_first() else {
+        return Err(ParseError("Type a ticker like AAPL, or a command. Press ? for help.".into()));
+    };
+    let head = first.to_ascii_lowercase();
+    let spec = SPECS.iter().find(|s| s.name == head || (!s.alias.is_empty() && s.alias == head));
+
+    let need_ticker = |usage: &str| -> Result<String, ParseError> {
+        args.first()
+            .map(|t| t.to_ascii_uppercase())
+            .ok_or_else(|| ParseError(format!("Which ticker? For example: {usage}")))
+    };
+
+    match spec.map(|s| s.name) {
+        Some("chart") => {
+            let t = need_ticker("chart AAPL 1y")?;
+            let range = match args.get(1) {
+                None => Range::Year1,
+                Some(r) => Range::parse(r)
+                    .ok_or_else(|| ParseError(format!("Unknown range \"{r}\". Use 1d, 5d, 1m, 6m, 1y or 5y.")))?,
+            };
+            Ok(Command::Chart(t, range))
+        }
+        Some("news") => Ok(Command::News(args.first().map(|t| t.to_ascii_uppercase()))),
+        Some("watch") => match args {
+            [verb, t, ..] if matches!(verb.to_ascii_lowercase().as_str(), "add" | "+") => {
+                Ok(Command::WatchAdd(t.to_ascii_uppercase()))
+            }
+            [verb, t, ..] if matches!(verb.to_ascii_lowercase().as_str(), "rm" | "remove" | "-") => {
+                Ok(Command::WatchRemove(t.to_ascii_uppercase()))
+            }
+            _ => Err(ParseError("Try: watch add NVDA, or watch rm NVDA".into())),
+        },
+        Some("compare") if args.len() >= 2 => {
+            Ok(Command::Compare(args.iter().map(|t| t.to_ascii_uppercase()).collect()))
+        }
+        Some("compare") => Err(ParseError("Compare needs two tickers: compare AAPL MSFT".into())),
+        Some("crypto") => Ok(Command::Crypto(need_ticker("crypto BTC")?)),
+        Some("movers") => Ok(Command::Movers),
+        Some("theme") => {
+            Ok(Command::Theme(args.first().map(|s| s.to_ascii_lowercase()).unwrap_or_else(|| "dark".into())))
+        }
+        Some("keys") => Ok(Command::Keys),
+        Some("help") => Ok(Command::Help),
+        Some("quit") => Ok(Command::Quit),
+        _ if args.is_empty() && looks_like_ticker(first) => Ok(Command::Open(first.to_ascii_uppercase())),
+        _ => Err(match closest(&head) {
+            Some(s) => ParseError(format!("Unknown command \"{first}\". Did you mean \"{}\"?", s.name)),
+            None => ParseError(format!("Unknown command \"{first}\". Press ? to see every command.")),
+        }),
+    }
+}
+
+/// Commands whose name or alias starts with what has been typed so far.
+pub fn suggestions(input: &str) -> Vec<&'static Spec> {
+    let head = input.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    if head.is_empty() || input.contains(' ') {
+        return Vec::new();
+    }
+    SPECS.iter().filter(|s| s.name.starts_with(&head) || (!s.alias.is_empty() && s.alias.starts_with(&head))).collect()
+}
+
+fn looks_like_ticker(s: &str) -> bool {
+    (1..=10).contains(&s.len())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '/')
+        && s.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// The command name closest to a typo, if it is close enough to be a guess.
+fn closest(word: &str) -> Option<&'static Spec> {
+    SPECS.iter().map(|s| (s, distance(word, s.name))).filter(|(_, d)| *d <= 2).min_by_key(|(_, d)| *d).map(|(s, _)| s)
+}
+
+/// Levenshtein edit distance, small and allocation-light.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur.push((prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_ticker_opens_it() {
+        assert_eq!(parse("aapl"), Ok(Command::Open("AAPL".into())));
+        assert_eq!(parse("BRK.B"), Ok(Command::Open("BRK.B".into())));
+    }
+
+    #[test]
+    fn aliases_work_like_names() {
+        assert_eq!(parse("gp msft 5d"), Ok(Command::Chart("MSFT".into(), Range::Day5)));
+        assert_eq!(parse("chart msft"), Ok(Command::Chart("MSFT".into(), Range::Year1)));
+        assert_eq!(parse("n"), Ok(Command::News(None)));
+    }
+
+    #[test]
+    fn watch_add_and_remove() {
+        assert_eq!(parse("watch add nvda"), Ok(Command::WatchAdd("NVDA".into())));
+        assert_eq!(parse("w rm nvda"), Ok(Command::WatchRemove("NVDA".into())));
+        assert!(parse("watch").is_err());
+    }
+
+    #[test]
+    fn typos_get_a_suggestion() {
+        let err = parse("nws aapl").unwrap_err();
+        assert!(err.0.contains("Did you mean \"news\""), "{}", err.0);
+    }
+
+    #[test]
+    fn bad_range_explains_itself() {
+        assert!(parse("chart AAPL 3w").unwrap_err().0.contains("1d, 5d"));
+    }
+
+    #[test]
+    fn autocomplete_matches_prefix() {
+        let names: Vec<_> = suggestions("c").iter().map(|s| s.name).collect();
+        assert_eq!(names, ["chart", "compare", "crypto"]);
+        assert!(suggestions("chart A").is_empty());
+    }
+}
