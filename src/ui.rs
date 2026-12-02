@@ -11,7 +11,9 @@ use ratatui::widgets::{Axis, Block, BorderType, Chart, Clear, Dataset, GraphType
 use crate::app::{App, Badge, Panel};
 use crate::command::{self, Range};
 use crate::data::FeedState;
+use crate::keys_form::{FieldStatus, KeysForm};
 use crate::sample;
+use crate::secrets::{self, KeyName, Origin};
 
 /// Colours for one theme. Everything reads its colours from here.
 struct Theme {
@@ -75,6 +77,79 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     if app.show_help {
         draw_help(f, &t);
     }
+    if let Some(form) = &app.keys_form {
+        draw_keys_form(f, form, &t);
+    }
+}
+
+fn draw_keys_form(f: &mut Frame, form: &KeysForm, t: &Theme) {
+    let area = centered(f.area(), 84, 22);
+    let mut lines = vec![
+        Line::styled("Connect your free data accounts", Style::new().fg(t.title).bold()),
+        Line::styled("Paste each key and press Enter. Keys go into your system keyring, never into a file.", t.dim),
+        Line::raw(""),
+    ];
+    for (i, k) in KeyName::ALL.into_iter().enumerate() {
+        let here = i == form.field;
+        let typed = &form.input[i];
+        let (status, style) = match &form.status[i] {
+            FieldStatus::Missing => ("not set".to_string(), Style::new().fg(t.dim)),
+            FieldStatus::Stored(Origin::Keyring, m) => (format!("saved {m}"), Style::new().fg(t.text)),
+            FieldStatus::Stored(Origin::Env, m) => (format!("from environment variable {m}"), Style::new().fg(t.text)),
+            FieldStatus::Checking => ("checking…".to_string(), Style::new().fg(t.accent)),
+            FieldStatus::Works => ("✓ works".to_string(), Style::new().fg(t.up).bold()),
+            FieldStatus::Rejected(_) => ("✗ rejected".to_string(), Style::new().fg(t.down).bold()),
+            FieldStatus::KeyringError(_) => ("✗ keyring problem".to_string(), Style::new().fg(t.down).bold()),
+        };
+        let field = if typed.is_empty() {
+            Span::styled(if here { "▌" } else { "" }, t.accent)
+        } else {
+            Span::styled(format!("{}{}", secrets::mask(typed), if here { "▌" } else { "" }), t.text)
+        };
+        lines.push(Line::from(vec![
+            Span::styled(if here { "› " } else { "  " }, t.accent),
+            Span::styled(format!("{:<19}", k.label()), Style::new().fg(if here { t.title } else { t.text }).bold()),
+            Span::styled("[ ", t.dim),
+            field,
+            Span::styled(" ]  ", t.dim),
+            Span::styled(status, style),
+        ]));
+        lines.push(Line::styled(format!("                     {}", k.hint()), t.dim));
+    }
+    lines.push(Line::raw(""));
+    // The first problem, in full, so it can be acted on.
+    let problem = form.status.iter().find_map(|s| match s {
+        FieldStatus::Rejected(e) | FieldStatus::KeyringError(e) => Some(e.clone()),
+        _ => None,
+    });
+    if let Some(p) = problem {
+        lines.push(Line::styled(p, Style::new().fg(t.down)));
+    } else if form.status.iter().all(|s| *s == FieldStatus::Works) {
+        lines.push(Line::styled("All keys work. Press Esc to start.", Style::new().fg(t.up).bold()));
+    } else {
+        lines.push(Line::styled("You can skip any key: crypto works without one.", t.dim));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::from(vec![
+        Span::styled(" Tab ", Style::new().fg(Color::Black).bg(t.dim)),
+        Span::styled(" Next field  ", t.text),
+        Span::styled(" Enter ", Style::new().fg(Color::Black).bg(t.dim)),
+        Span::styled(" Save and test  ", t.text),
+        Span::styled(" Ctrl+U ", Style::new().fg(Color::Black).bg(t.dim)),
+        Span::styled(" Clear field  ", t.text),
+        Span::styled(" Esc ", Style::new().fg(Color::Black).bg(t.dim)),
+        Span::styled(" Close", t.text),
+    ]));
+    f.render_widget(Clear, area);
+    f.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+            Block::bordered()
+                .border_type(BorderType::Thick)
+                .border_style(Style::new().fg(t.title))
+                .title(" API keys ".fg(t.title).bold()),
+        ),
+        area,
+    );
 }
 
 fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {

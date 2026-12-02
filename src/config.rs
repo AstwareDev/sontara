@@ -19,6 +19,8 @@ pub struct Config {
     pub watchlist: Vec<String>,
     /// "dark" or "light".
     pub theme: String,
+    /// True once the first-run key setup was shown and closed.
+    pub setup_done: bool,
 }
 
 impl Default for Config {
@@ -26,6 +28,7 @@ impl Default for Config {
         Self {
             watchlist: ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "SPY", "BTC", "ETH"].map(String::from).to_vec(),
             theme: "dark".into(),
+            setup_done: false,
         }
     }
 }

@@ -11,11 +11,14 @@
 pub mod binance;
 pub mod coinbase;
 pub mod crypto;
+pub mod keycheck;
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use tokio::sync::watch;
+use tokio::sync::{mpsc as tmpsc, watch};
+
+use crate::secrets::KeyName;
 
 /// Where a price came from. Shown next to prices so freshness is never a guess.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +47,26 @@ pub enum FeedState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
-    Quote { symbol: String, price: f64, change_pct: f64, source: Source },
+    Quote {
+        symbol: String,
+        price: f64,
+        change_pct: f64,
+        source: Source,
+    },
     Crypto(FeedState),
+    /// Result of testing a key. Alpaca's two keys are tested as a pair and
+    /// reported under `AlpacaId`.
+    KeyCheck {
+        key: KeyName,
+        result: Result<(), String>,
+    },
+}
+
+/// Work the UI asks the background side to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    CheckAlpaca { key_id: String, secret: String },
+    CheckFinnhub { key: String },
 }
 
 /// A price as the UI keeps it.
@@ -70,6 +91,7 @@ impl LiveQuote {
 pub struct Hub {
     pub updates: mpsc::Receiver<Update>,
     crypto_symbols: watch::Sender<Vec<String>>,
+    requests: tmpsc::UnboundedSender<Request>,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -82,8 +104,10 @@ impl Hub {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let (tx, rx) = mpsc::channel();
         let (sym_tx, sym_rx) = watch::channel(crypto_symbols);
-        runtime.spawn(crypto::run(sym_rx, tx));
-        Ok(Self { updates: rx, crypto_symbols: sym_tx, _runtime: runtime })
+        let (req_tx, req_rx) = tmpsc::unbounded_channel();
+        runtime.spawn(crypto::run(sym_rx, tx.clone()));
+        runtime.spawn(serve_requests(req_rx, tx));
+        Ok(Self { updates: rx, crypto_symbols: sym_tx, requests: req_tx, _runtime: runtime })
     }
 
     /// Called when the watchlist changes; the crypto feed resubscribes.
@@ -93,6 +117,27 @@ impl Hub {
             *cur = symbols;
             changed
         });
+    }
+}
+
+impl Hub {
+    pub fn request(&self, r: Request) {
+        let _ = self.requests.send(r);
+    }
+}
+
+async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sender<Update>) {
+    let client = keycheck::client();
+    while let Some(req) = rx.recv().await {
+        let (key, result) = match req {
+            Request::CheckAlpaca { key_id, secret } => {
+                (KeyName::AlpacaId, keycheck::alpaca(&client, &key_id, &secret).await)
+            }
+            Request::CheckFinnhub { key } => (KeyName::Finnhub, keycheck::finnhub(&client, &key).await),
+        };
+        if send(&tx, Update::KeyCheck { key, result }).is_err() {
+            return;
+        }
     }
 }
 
