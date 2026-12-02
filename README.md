@@ -52,6 +52,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `chart AAPL 1y` | `gp` | Price chart: 1d 5d 1m 6m 1y 5y |
 | `news TSLA` | `n` | Headlines for a ticker, or the market |
 | `watch add NVDA` | `w` | Add to the watchlist (`watch rm NVDA` removes) |
+| `hold add AAPL 10 @ 180` | `pf` | Record a holding (`hold sell AAPL 5 @ 200`, `hold sell AAPL all`, `hold rm AAPL`) |
 | `crypto BTC` | `c` | Open a crypto pair |
 | `movers` | `mov` | Top gainers and losers |
 | `view line` | `v` | Chart as candles (default) or a line |
@@ -100,12 +101,23 @@ extra bars in front so the 200-day average covers the whole chart. Volume
 bars sit under the candles when the source reports volume. These are
 reading aids, not advice.
 
+## Portfolio
+
+The Portfolio panel (under the watchlist) values what you own at live
+prices: total value, today's change, profit or loss in money and percent,
+and each holding's shares, average cost and P/L. Leave out the price
+(`hold add AAPL 10`) to use the current one. Buying more averages the cost;
+selling records the realized profit or loss.
+
+Holdings are kept in `portfolio.toml` next to `config.toml`, on your
+computer only. Sontara keeps the record; it never places trades.
+
 ## One panel per window
 
 Any panel can run on its own, full size, in its own terminal:
 
 ```sh
-sontara chart TSLA      # or: watchlist, stats, news, movers
+sontara chart TSLA      # or: watchlist, portfolio, stats, news, movers
 ```
 
 Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
@@ -159,6 +171,7 @@ src/
 ├── candles.rs  The chart: candles, Braille lines, Darvas boxes, axes
 ├── studies.rs  Investing frameworks: Darvas, moving averages, RSI, Bollinger
 ├── launch.rs   Opens a panel in a new terminal tab or window
+├── portfolio.rs Holdings, average cost and P/L, saved in portfolio.toml
 ├── command.rs  The command language: parsing, aliases, autocomplete, typo hints
 ├── config.rs   Loads and saves config.toml
 ├── secrets.rs  Reads and writes API keys in the system keyring
@@ -212,6 +225,7 @@ differences between Linux terminals and Windows Terminal.
 - [x] News and top movers
 - [x] Candlestick charts, Darvas boxes, 50/200 averages, RSI, Bollinger bands
 - [x] Any panel in its own terminal tab or window
+- [x] Cleaner movers, focused news, volume, daily signals, company numbers, portfolio
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 

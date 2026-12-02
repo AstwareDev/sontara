@@ -10,6 +10,7 @@ mod config;
 mod data;
 mod keys_form;
 mod launch;
+mod portfolio;
 mod sample;
 mod secrets;
 mod studies;
@@ -56,6 +57,7 @@ fn main() -> Result<()> {
     // Read the config before taking over the screen, so a mistake in it
     // prints as a normal readable error.
     let config = Config::load()?;
+    let holdings = portfolio::Portfolio::load()?;
 
     // ratatui::init enters the full-screen mode and installs a panic hook
     // that restores the terminal if anything goes wrong.
@@ -63,6 +65,7 @@ fn main() -> Result<()> {
     execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
     let first_run = !config.setup_done;
     let mut app = App::new(config);
+    app.portfolio = holdings;
     if let Some(t) = ticker {
         app.ticker = t;
     }
@@ -85,7 +88,7 @@ const USAGE: &str = "\
 Usage: sontara [PANEL] [TICKER]
 
   sontara               the full terminal
-  sontara chart TSLA    one panel, full size: watchlist, chart, stats, news or movers
+  sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, stats, news or movers
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --version
 
@@ -412,6 +415,27 @@ mod tests {
         println!("{screen}");
         assert!(screen.contains("News · AAPL") && !screen.contains("Watchlist") && !screen.contains("Next panel"));
         assert_eq!(app::Panel::parse("Movers"), Some(app::Panel::Movers));
+    }
+
+    #[test]
+    fn portfolio_values_holdings_at_live_prices() {
+        use crate::data::{Feed, FeedState, Source, Update};
+        let mut app = App::new(Config::default());
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        app.on_update(Update::Quote { symbol: "AAPL".into(), price: 200.0, change_pct: 1.0, source: Source::Alpaca });
+        app.portfolio.add("AAPL", 10.0, 180.0);
+        app.portfolio.add("MSFT", 2.0, 400.0);
+        assert!(app.stock_symbols().contains(&"MSFT".to_string()), "holdings get live prices");
+        app.focus = app::Panel::Portfolio;
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Portfolio") && screen.contains("2,000.00") && screen.contains("10 @ 180.00"));
+        assert!(screen.contains("P/L    +200.00 (+7.7%)"), "MSFT has no real price yet, so it counts at cost");
+        assert!(screen.contains("+200.00"), "AAPL is up 200 on its cost");
+        app.set_solo(app::Panel::Portfolio);
+        let screen = render(120, 30, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Avg cost") && screen.contains("+11.1%"));
     }
 
     #[test]
