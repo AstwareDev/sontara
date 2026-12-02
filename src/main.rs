@@ -339,7 +339,8 @@ mod tests {
             time: now,
             title: "Apple unveils a new chip".into(),
             publisher: "Reuters".into(),
-            url: String::new(),
+            url: "https://example.com/apple-chip".into(),
+            related: vec!["AAPL".into()],
         }];
         app.on_update(Update::News { symbol: "AAPL".into(), result: Ok(News { items, source: Source::Finnhub }) });
 
@@ -352,7 +353,11 @@ mod tests {
         assert_eq!(app.watchlist_movers()[0].0, "NVDA");
         let screen = render(170, 45, &mut app);
         println!("{screen}");
-        assert!(screen.contains("News · AAPL · Finnhub") && screen.contains("Apple unveils a new chip · Reuters"));
+        assert!(screen.contains("News · AAPL · Finnhub") && screen.contains("Apple unveils a new chip"));
+        // Focused news shows the selected story's publisher and how to open it.
+        app.focus = app::Panel::News;
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Reuters · Enter opens it in your browser"), "{screen}");
         assert!(screen.contains("Movers · your watchlist") && screen.contains("-6.50%"));
 
         let gainer = Mover { symbol: "ZZUP".into(), price: 4.2, change_pct: 31.0 };

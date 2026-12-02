@@ -19,7 +19,7 @@ Where prices come from, in the order they are tried:
 | Charts, crypto | Binance | Yahoo | |
 | News, stocks | Finnhub (needs key) | Alpaca (needs keys) | Yahoo |
 | News, crypto | Finnhub (needs key) | Yahoo | |
-| Top movers | Alpaca screener (needs keys) | Your watchlist, ranked by today's move | |
+| Top movers | Alpaca screener and most-active list (needs keys), without warrants, units, rights, stocks under $5 or barely traded ones | Your watchlist, ranked by today's move | |
 
 If a source fails, the next one takes over by itself and the bottom right
 corner shows which one is active.
@@ -64,7 +64,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | --- | --- |
 | `/`, `:` or `Ctrl+K` | Open the command bar (with every command listed) |
 | `Tab` / `Shift+Tab` | Next / previous panel |
-| `↑` `↓` `Enter` | Pick a watchlist row and open it |
+| `↑` `↓` `Enter` | Pick a watchlist row and open it; in News, pick a story and open it in the browser |
 | `←` `→` | Change the chart range |
 | `?` | Help |
 | `q` | Quit (asks first) |
