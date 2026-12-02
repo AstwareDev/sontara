@@ -12,7 +12,8 @@
 //! 3. the latest 10-K / 20-F / 40-F document itself
 //!
 //! The SEC asks every program to identify itself. Sontara sends its name
-//! and, if set, the contact from the `sec` command (or `SONTARA_SEC_CONTACT`).
+//! and a contact: the maintainer's public GitHub address by default, or
+//! the one set with the `sec` command (or `SONTARA_SEC_CONTACT`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -54,10 +55,15 @@ pub struct Finding {
     pub names: Vec<String>,
 }
 
+/// Used when no `sec` contact is set.
+const DEFAULT_CONTACT: &str = "202496087+AstwareDev@users.noreply.github.com";
+
 fn user_agent(contact: &str) -> String {
     let contact = contact.trim();
     if contact.is_empty() {
-        concat!("Sontara/", env!("CARGO_PKG_VERSION"), " (+https://github.com/AstwareDev/sontara)").to_string()
+        // The app's own contact: the maintainer's public GitHub address, so
+        // the SEC knows which program is asking. `sec` overrides it.
+        format!("Sontara/{} {DEFAULT_CONTACT}", env!("CARGO_PKG_VERSION"))
     } else {
         format!("Sontara/{} {contact}", env!("CARGO_PKG_VERSION"))
     }
@@ -74,7 +80,7 @@ async fn get(client: &reqwest::Client, url: &str, contact: &str) -> Result<Strin
     match resp.status().as_u16() {
         200 => {}
         403 => {
-            return Err("The SEC wants to know who is asking. Type: sec you@example.com".into());
+            return Err("The SEC refused the request. Try your own email: sec you@example.com".into());
         }
         404 => return Err("The SEC has no such filing.".into()),
         429 => return Err("The SEC asked Sontara to slow down; trying again later.".into()),
