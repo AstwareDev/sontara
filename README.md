@@ -112,12 +112,61 @@ selling records the realized profit or loss.
 Holdings are kept in `portfolio.toml` next to `config.toml`, on your
 computer only. Sontara keeps the record; it never places trades.
 
+## Supply chain map
+
+`supply NVDA` (or `supply anthropic`, `sc tsm`) shows who a company depends
+on and who depends on it: suppliers on the left, customers on the right,
+joined by lines that follow the way goods flow. Each link shows what it is
+(chips, power, a data center lease, a contract and its size), how much it
+matters (▰▰▰ critical, ▰▰▱ major, ▰▱▱ minor), how sure it is, and where the
+fact comes from. Listed companies show live prices.
+
+- ↑ ↓ pick a company, ← → switch between suppliers and customers
+- Enter follows the chain to that company; Backspace goes back
+- Space switches to the tree view: the whole chain, five steps up and down
+  (an AI lab → its clouds → NVIDIA → TSMC → ASML → Zeiss)
+- Ctrl+O opens the company's SEC filings, to check a link at its source
+- `sontara supply ANTHROPIC` or `tab supply` opens it in its own window
+
+How sure each link is:
+
+| Mark | Meaning |
+|---|---|
+| ● filed | Stated in a regulatory filing (10-K, 20-F, S-1, 8-K) |
+| ◐ announced | Announced by the companies |
+| ◆ 10-K quote | Found automatically in the company's latest annual report; the quote is shown |
+| ○ reported | Press reports, not confirmed by the companies |
+| ◌ inferred | Follows from how the industry works; size unknown |
+| ◇ Finnhub | Finnhub's automatic lists (paid plans); not checked |
+
+Where the data comes from:
+
+1. **A curated map** shipped with Sontara (`src/supply/links.toml`): about
+   50 companies across AI labs, clouds, data center sites, power, servers,
+   chips, memory, the foundry and chipmaking equipment, every link with its
+   source and date. It is hand-made, so it is not complete and gets older;
+   corrections are welcome.
+2. **SEC EDGAR, free**: the company's latest 10-K or 20-F, read live. US
+   companies must disclose any customer worth 10% or more of revenue and any
+   sole or limited source of supply; Sontara quotes those sentences word for
+   word and links any company they name. Many filings name customers only as
+   "Customer A", which Sontara shows as is. The SEC asks programs to say who
+   is asking; Sontara sends its name and its maintainer's public GitHub
+   address. To send your own email instead, type `sec you@example.com`
+   (saved in `config.toml`) or set `SONTARA_SEC_CONTACT`.
+3. **Finnhub's supply chain lists**, if your Finnhub plan includes them
+   (paid). With a free key the map says so and carries on.
+
+What free data can't tell you: private companies (OpenAI, Anthropic, TSMC's
+suppliers like Zeiss) file nothing, contract prices are rarely public, and
+most companies don't name customers below 10% of revenue.
+
 ## One panel per window
 
 Any panel can run on its own, full size, in its own terminal:
 
 ```sh
-sontara chart TSLA      # or: watchlist, portfolio, stats, news, movers
+sontara chart TSLA      # or: watchlist, portfolio, stats, news, movers, supply
 ```
 
 Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
@@ -176,6 +225,8 @@ src/
 ├── config.rs   Loads and saves config.toml
 ├── secrets.rs  Reads and writes API keys in the system keyring
 ├── keys_form.rs The key screen: typing, pasting, saving, test results
+├── supply/     The supply chain map: the curated links.toml and the graph
+├── supply_view.rs Draws the map and tree views
 ├── data/       Live feeds, run in the background
 │   ├── mod.rs      The Hub: starts the feeds, passes updates to the UI
 │   ├── crypto.rs   Fallback loop: Binance, then Coinbase, then retry
@@ -187,6 +238,8 @@ src/
 │   ├── news.rs     Headlines from Finnhub, Alpaca and Yahoo
 │   ├── movers.rs   Market-wide gainers and losers from Alpaca
 │   ├── fundamentals.rs  P/E, market cap, earnings date and more from Finnhub
+│   ├── edgar.rs    Reads supplier and customer sentences from SEC filings
+│   ├── supply.rs   Finnhub's supply chain lists (paid plans)
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
