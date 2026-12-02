@@ -8,8 +8,9 @@ use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Axis, Block, BorderType, Chart, Clear, Dataset, GraphType, Paragraph, Wrap};
 
-use crate::app::{App, Panel};
+use crate::app::{App, Badge, Panel};
 use crate::command::{self, Range};
+use crate::data::FeedState;
 use crate::sample;
 
 /// Colours for one theme. Everything reads its colours from here.
@@ -204,8 +205,10 @@ fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         .iter()
         .enumerate()
         .map(|(i, sym)| {
-            let q = sample::quote(sym);
-            let line = row(area.width, sym, &format_price(q.price), q.change_pct, t);
+            let q = app.price(sym);
+            let (mark, mark_style) = badge_mark(q.badge, t);
+            let mut line = row(area.width.saturating_sub(2), sym, &format_price(q.price), q.change_pct, t);
+            line.spans.insert(0, Span::styled(format!("{mark} "), mark_style));
             if i == app.selected { line.patch_style(Style::new().add_modifier(Modifier::REVERSED)) } else { line }
         })
         .collect();
@@ -225,7 +228,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         Range::Year1 => 252,
         Range::Year5 => 260,
     };
-    let q = sample::quote(&app.ticker);
+    let q = app.price(&app.ticker);
     let data = sample::history(&format!("{}{}", app.ticker, app.range.label()), q.price, points);
     let (lo, hi) = data.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, y)| (lo.min(*y), hi.max(*y)));
     let pad = (hi - lo).max(1.0) * 0.08;
@@ -237,7 +240,8 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         Line::from(vec![
             Span::styled(format_price(q.price), Style::new().fg(Color::White).bold()),
             Span::styled(format!("  {arrow} {:+.2}%", q.change_pct), color),
-            Span::styled("   sample data", t.dim),
+            Span::styled(format!("   {}", badge_text(q.badge)), t.dim),
+            Span::styled("  · chart is sample data", t.dim),
         ]),
         head,
     );
@@ -258,14 +262,16 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
 }
 
 fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let data = sample::history(&format!("{}1d", app.ticker), sample::quote(&app.ticker).price, 78);
+    let q = app.price(&app.ticker);
+    let data = sample::history(&format!("{}1d", app.ticker), q.price, 78);
     let open = data.first().map(|p| p.1).unwrap_or_default();
     let (lo, hi) = data.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, y)| (lo.min(*y), hi.max(*y)));
     let pairs = [
         ("Open", format_price(open)),
         ("High", format_price(hi)),
         ("Low", format_price(lo)),
-        ("Source", "sample".into()),
+        ("Price", badge_text(q.badge)),
+        ("History", "sample data".into()),
     ];
     let lines: Vec<Line> = pairs
         .into_iter()
@@ -280,7 +286,7 @@ fn draw_tape(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         .watchlist
         .iter()
         .flat_map(|sym| {
-            let q = sample::quote(sym);
+            let q = app.price(sym);
             let (arrow, color) = if q.change_pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
             [
                 Span::styled(format!(" {sym} "), t.text),
@@ -344,8 +350,34 @@ fn draw_suggestions(f: &mut Frame, app: &App, t: &Theme, cmd: Rect) {
 }
 
 fn draw_status(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    let (feed, feed_style) = match &app.crypto_feed {
+        None => ("crypto: waiting".to_string(), Style::new().fg(t.dim)),
+        Some(FeedState::Connecting(s)) => (format!("crypto: connecting to {}…", s.name()), Style::new().fg(t.accent)),
+        Some(FeedState::Live(s)) => (format!("● crypto live · {}", s.name()), Style::new().fg(t.up)),
+        Some(FeedState::Down(_)) => ("● crypto offline".to_string(), Style::new().fg(t.down)),
+    };
+    let feed_w = feed.chars().count() as u16 + 1;
+    let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(feed_w)]).areas(area);
     let style = if app.status.is_error { Style::new().fg(t.down).bold() } else { Style::new().fg(t.dim) };
-    f.render_widget(Line::styled(format!(" {}", app.status.text), style), area);
+    f.render_widget(Line::styled(format!(" {}", app.status.text), style), left);
+    f.render_widget(Line::styled(feed, feed_style), right);
+}
+
+/// One-character marker in front of watchlist rows: ● live, ◌ stale, · sample.
+fn badge_mark(b: Badge, t: &Theme) -> (&'static str, Style) {
+    match b {
+        Badge::Live(_) => ("●", Style::new().fg(t.up)),
+        Badge::Stale(_) => ("◌", Style::new().fg(t.accent)),
+        Badge::Sample => ("·", Style::new().fg(t.dim)),
+    }
+}
+
+fn badge_text(b: Badge) -> String {
+    match b {
+        Badge::Live(s) => format!("live · {}", s.name()),
+        Badge::Stale(s) => format!("stale · {} (no update for 1 min)", s.name()),
+        Badge::Sample => "sample data".into(),
+    }
 }
 
 /// Key hints for what works right now, so nobody has to memorise them.
@@ -379,7 +411,7 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
 }
 
 fn draw_help(f: &mut Frame, t: &Theme) {
-    let area = centered(f.area(), 76, 24);
+    let area = centered(f.area(), 80, 26);
     let mut lines = vec![Line::styled("Commands (type them in the bar at the top)", Style::new().fg(t.title).bold())];
     for s in command::SPECS {
         let alias = if s.alias.is_empty() { String::new() } else { format!("[{}]", s.alias) };
@@ -397,6 +429,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         ("↑ ↓  Enter", "Pick a watchlist row and open it"),
         ("← →", "Change chart range"),
         ("Mouse", "Click a panel or a watchlist row; scroll the watchlist"),
+        ("● ◌ ·", "Price is live, stale (no update for 1 min), or sample data"),
         ("q", "Quit (asks first)"),
     ] {
         lines.push(Line::from(vec![Span::styled(format!("  {k:<14}"), t.accent), Span::styled(v, t.text)]));
