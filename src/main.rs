@@ -88,6 +88,12 @@ fn check_feeds() -> Result<()> {
         hub.request(data::Request::History { symbol: symbol.into(), range });
         pending += 1;
     }
+    for symbol in ["AAPL", "BTC"] {
+        hub.request(data::Request::News { symbol: symbol.into() });
+        pending += 1;
+    }
+    hub.request(data::Request::Movers);
+    pending += 1;
 
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut quotes = 0;
@@ -121,6 +127,25 @@ fn check_feeds() -> Result<()> {
                     Err(e) => println!("  {symbol} {} chart: {e}", range.label()),
                 }
             }
+            Ok(data::Update::News { symbol, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(n) => println!(
+                        "  {symbol} news: {} headlines from {}, newest: {}",
+                        n.items.len(),
+                        n.source.name(),
+                        n.items[0].title
+                    ),
+                    Err(e) => println!("  {symbol} news: {e}"),
+                }
+            }
+            Ok(data::Update::Movers(result)) => {
+                pending -= 1;
+                match result {
+                    Ok(m) => println!("  movers: {} gainers, {} losers", m.gainers.len(), m.losers.len()),
+                    Err(e) => println!("  movers: {e}"),
+                }
+            }
             Err(_) => {}
         }
     }
@@ -144,6 +169,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -
         // loading or refreshing. Both are cheap when nothing changed.
         hub.set_symbols(app.crypto_symbols(), app.stock_symbols());
         app.request_history();
+        app.request_news_and_movers();
         for r in app.outbox.drain(..) {
             hub.request(r);
         }
@@ -202,6 +228,39 @@ mod tests {
         println!("{screen}");
         assert!(screen.contains("chart: Yahoo") && screen.contains("Day data Yahoo"));
         assert!(screen.contains("Open     200.00"), "stats should use the first 1-day point");
+    }
+
+    #[test]
+    fn news_and_movers_draw() {
+        use crate::data::movers::{Mover, Movers};
+        use crate::data::news::{Headline, News};
+        use crate::data::{Feed, FeedState, Source, Update};
+        let mut app = App::new(Config::default());
+        let now = chrono::Utc::now().timestamp();
+        let items = vec![Headline {
+            time: now,
+            title: "Apple unveils a new chip".into(),
+            publisher: "Reuters".into(),
+            url: String::new(),
+        }];
+        app.on_update(Update::News { symbol: "AAPL".into(), result: Ok(News { items, source: Source::Finnhub }) });
+
+        // Without market movers, the watchlist is ranked by its real moves.
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        for (symbol, change_pct) in [("MSFT", 1.0), ("NVDA", -6.5)] {
+            app.on_update(Update::Quote { symbol: symbol.into(), price: 100.0, change_pct, source: Source::Alpaca });
+        }
+        app.on_update(Update::Movers(Err("Market movers need Alpaca keys.".into())));
+        assert_eq!(app.watchlist_movers()[0].0, "NVDA");
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("News · AAPL · Finnhub") && screen.contains("Apple unveils a new chip · Reuters"));
+        assert!(screen.contains("Movers · your watchlist") && screen.contains("-6.50%"));
+
+        let gainer = Mover { symbol: "ZZUP".into(), price: 4.2, change_pct: 31.0 };
+        app.on_update(Update::Movers(Ok(Movers { gainers: vec![gainer], losers: vec![] })));
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Movers · US market") && screen.contains("ZZUP"));
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub mod crypto;
 pub mod finnhub;
 pub mod history;
 pub mod keycheck;
+pub mod movers;
+pub mod news;
 pub mod stocks;
 pub mod yahoo;
 
@@ -23,7 +25,7 @@ use std::sync::mpsc;
 use tokio::sync::{mpsc as tmpsc, watch};
 
 use crate::command::Range;
-use crate::secrets::{self, KeyName};
+use crate::secrets::KeyName;
 
 /// Where a price came from. Shown next to prices so freshness is never a guess.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +94,11 @@ pub enum Update {
         range: Range,
         result: Result<history::History, String>,
     },
+    News {
+        symbol: String,
+        result: Result<news::News, String>,
+    },
+    Movers(Result<movers::Movers, String>),
 }
 
 /// Work the UI asks the background side to do.
@@ -111,6 +118,12 @@ pub enum Request {
         symbol: String,
         range: Range,
     },
+    /// Headlines for a ticker.
+    News {
+        symbol: String,
+    },
+    /// The market's top gainers and losers.
+    Movers,
 }
 
 /// A price as the UI keeps it.
@@ -194,20 +207,25 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                     Update::KeyCheck { key: KeyName::Finnhub, result: keycheck::finnhub(&client, &key).await }
                 }
                 Request::History { symbol, range } => {
-                    let keys = tokio::task::spawn_blocking(|| {
-                        let get = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
-                        get(KeyName::AlpacaId).zip(get(KeyName::AlpacaSecret))
-                    })
-                    .await
-                    .unwrap_or_default();
-                    let result = history::fetch(&client, &symbol, range, keys).await;
+                    let keys = keys().await;
+                    let result = history::fetch(&client, &symbol, range, keys.alpaca).await;
                     Update::History { symbol, range, result }
                 }
+                Request::News { symbol } => {
+                    let result = news::fetch(&client, &symbol, &keys().await).await;
+                    Update::News { symbol, result }
+                }
+                Request::Movers => Update::Movers(movers::fetch(&client, keys().await.alpaca).await),
                 Request::ReloadKeys => return,
             };
             let _ = send(&tx, update);
         });
     }
+}
+
+/// Reads the stored keys off the async threads (the keyring can block).
+async fn keys() -> stocks::Keys {
+    tokio::task::spawn_blocking(stocks::load_keys).await.unwrap_or_default()
 }
 
 /// A shared "send or stop" helper: when the UI is gone, feeds shut down.

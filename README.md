@@ -6,8 +6,8 @@ Sontara aims to have the power and the keyboard-driven feel of a professional
 market terminal without the learning curve. Commands are plain words, the keys
 that work right now are always shown at the bottom, and the mouse works too.
 
-> **Status:** early. Prices, charts and key stats are **live**. News and
-> top movers are still **sample data** until the next update.
+> **Status:** early. Prices, charts, key stats, news and movers are all
+> **live**. Next up: polish and packages for Fedora, Arch and Windows.
 
 Where prices come from, in the order they are tried:
 
@@ -17,6 +17,9 @@ Where prices come from, in the order they are tried:
 | Crypto | Binance stream | Coinbase stream | |
 | Charts, stocks | Alpaca bars (needs keys) | Yahoo | |
 | Charts, crypto | Binance | Yahoo | |
+| News, stocks | Finnhub (needs key) | Alpaca (needs keys) | Yahoo |
+| News, crypto | Finnhub (needs key) | Yahoo | |
+| Top movers | Alpaca screener (needs keys) | Your watchlist, ranked by today's move | |
 
 If a source fails, the next one takes over by itself and the bottom right
 corner shows which one is active.
@@ -121,10 +124,12 @@ src/
 │   ├── finnhub.rs  Finnhub quotes and stream messages
 │   ├── yahoo.rs    Yahoo quotes (polled)
 │   ├── history.rs  Chart history from Alpaca, Binance and Yahoo
+│   ├── news.rs     Headlines from Finnhub, Alpaca and Yahoo
+│   ├── movers.rs   Market-wide gainers and losers from Alpaca
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
-└── sample.rs   Fake prices and headlines, removed once live data lands
+└── sample.rs   Placeholder price shown (marked ·) until a feed connects
 ```
 
 The pattern is the usual one for terminal apps (often called "the Elm
@@ -156,7 +161,7 @@ differences between Linux terminals and Windows Terminal.
 - [x] API keys in the system keyring, checked as you enter them
 - [x] Live stock prices with automatic fallback (Alpaca, Finnhub, Yahoo)
 - [x] Price history charts and key stats
-- [ ] News and top movers
+- [x] News and top movers
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 
