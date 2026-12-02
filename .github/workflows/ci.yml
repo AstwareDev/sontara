@@ -38,6 +38,12 @@ jobs:
         run: cargo test
       - name: Release build
         run: cargo build --release
+      # Informational: shows the live feeds working from a real network.
+      # Never fails the build, because exchanges may block CI servers.
+      - name: Live feed check
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        run: timeout 60 target/release/sontara --check-feeds
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
