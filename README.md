@@ -19,6 +19,7 @@ Where prices come from, in the order they are tried:
 | Charts, crypto | Binance | Yahoo | |
 | News, stocks | Finnhub (needs key) | Alpaca (needs keys) | Yahoo |
 | News, crypto | Finnhub (needs key) | Yahoo | |
+| Company numbers (P/E, market cap, dividend yield, next earnings, 52-week range) | Finnhub (needs key) | 52-week range from daily prices | |
 | Top movers | Alpaca screener and most-active list (needs keys), without warrants, units, rights, stocks under $5 or barely traded ones | Your watchlist, ranked by today's move | |
 
 If a source fails, the next one takes over by itself and the bottom right
@@ -172,6 +173,7 @@ src/
 │   ├── history.rs  Chart history from Alpaca, Binance and Yahoo
 │   ├── news.rs     Headlines from Finnhub, Alpaca and Yahoo
 │   ├── movers.rs   Market-wide gainers and losers from Alpaca
+│   ├── fundamentals.rs  P/E, market cap, earnings date and more from Finnhub
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format

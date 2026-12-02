@@ -9,6 +9,7 @@ use ratatui::layout::{Position, Rect};
 use crate::candles::ChartStyle;
 use crate::command::{self, Command, Range};
 use crate::config::Config;
+use crate::data::fundamentals::Fundamentals;
 use crate::data::history::History;
 use crate::data::movers::Movers;
 use crate::data::news::News;
@@ -93,6 +94,8 @@ pub struct App {
     pub solo: Option<Panel>,
     /// Highlighted headline in the news panel.
     pub news_selected: usize,
+    /// Company numbers per stock ticker.
+    pub fundamentals: HashMap<String, Cached<Fundamentals>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -161,6 +164,7 @@ fn chart_fresh_for(range: Range) -> Duration {
 
 const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 const MOVERS_FRESH_FOR: Duration = Duration::from_secs(2 * 60);
+const FUNDAMENTALS_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Where a displayed price comes from, so the screen can label it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +208,7 @@ impl App {
             movers: None,
             solo: None,
             news_selected: 0,
+            fundamentals: HashMap::new(),
         }
     }
 
@@ -227,6 +232,9 @@ impl App {
                 self.news.insert(symbol, Cached::new(loaded(result)));
             }
             Update::Movers(result) => self.movers = Some(Cached::new(loaded(result))),
+            Update::Fundamentals { symbol, result } => {
+                self.fundamentals.insert(symbol, Cached::new(loaded(result)));
+            }
             Update::Feed(feed, state) => {
                 let was_down = matches!(self.feeds.get(&feed), Some(FeedState::Down(_)));
                 if let FeedState::Down(msg) = &state {
@@ -277,6 +285,12 @@ impl App {
         if due(&mut self.movers, MOVERS_FRESH_FOR) {
             self.outbox.push(Request::Movers);
         }
+        // Company numbers are for stocks; they change slowly.
+        if !crypto::is_crypto(&self.ticker)
+            && due_in(&mut self.fundamentals, &self.ticker.clone(), FUNDAMENTALS_FRESH_FOR)
+        {
+            self.outbox.push(Request::Fundamentals { symbol: self.ticker.clone() });
+        }
     }
 
     pub fn chart_style(&self) -> ChartStyle {
@@ -289,6 +303,10 @@ impl App {
 
     pub fn chart(&self, range: Range) -> Option<&ChartState> {
         self.charts.get(&(self.ticker.clone(), range)).map(|c| &c.state)
+    }
+
+    pub fn ticker_fundamentals(&self) -> Option<&Load<Fundamentals>> {
+        self.fundamentals.get(&self.ticker).map(|c| &c.state)
     }
 
     pub fn ticker_news(&self) -> Option<&Load<News>> {
