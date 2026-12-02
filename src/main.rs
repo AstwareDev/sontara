@@ -7,13 +7,17 @@ mod app;
 mod command;
 mod config;
 mod data;
+mod keys_form;
 mod sample;
+mod secrets;
 mod ui;
 
 use std::time::Duration;
 
 use anyhow::Result;
-use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
+};
 use ratatui::crossterm::execute;
 
 use app::App;
@@ -36,33 +40,68 @@ fn main() -> Result<()> {
     // ratatui::init enters the full-screen mode and installs a panic hook
     // that restores the terminal if anything goes wrong.
     let mut terminal = ratatui::init();
-    execute!(std::io::stdout(), EnableMouseCapture)?;
-    let app = App::new(config);
+    execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    let first_run = !config.setup_done;
+    let mut app = App::new(config);
+    if first_run {
+        app.open_keys(true);
+    }
     let hub = data::Hub::start(app.crypto_symbols());
     let result = match hub {
         Ok(hub) => run(&mut terminal, app, &hub),
         Err(e) => Err(e),
     };
-    let _ = execute!(std::io::stdout(), DisableMouseCapture);
+    let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
     result
 }
 
 /// `sontara --check-feeds`: connects to the data feeds without the full
-/// screen and prints what happens. Handy when prices don't show up.
+/// screen, tests any stored API keys, and prints what happens in plain
+/// words. Handy when prices don't show up.
 fn check_feeds() -> Result<()> {
+    use secrets::KeyName;
+
     let symbols = vec!["BTC".to_string(), "ETH".to_string()];
     println!("Checking the crypto feed with {symbols:?} for up to 30 seconds...");
     let hub = data::Hub::start(symbols)?;
+
+    let value = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
+    let mut pending = 0;
+    match (value(KeyName::AlpacaId), value(KeyName::AlpacaSecret)) {
+        (Some(key_id), Some(secret)) => {
+            hub.request(data::Request::CheckAlpaca { key_id, secret });
+            pending += 1;
+        }
+        _ => println!("  Alpaca: no keys stored, skipped (add them with the keys command)"),
+    }
+    match value(KeyName::Finnhub) {
+        Some(key) => {
+            hub.request(data::Request::CheckFinnhub { key });
+            pending += 1;
+        }
+        None => println!("  Finnhub: no key stored, skipped (add it with the keys command)"),
+    }
+
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut quotes = 0;
-    while std::time::Instant::now() < deadline && quotes < 5 {
+    while std::time::Instant::now() < deadline && (quotes < 5 || pending > 0) {
         match hub.updates.recv_timeout(Duration::from_millis(500)) {
             Ok(data::Update::Quote { symbol, price, change_pct, source }) => {
                 quotes += 1;
-                println!("  {symbol:<5} {price:>12.2}  {change_pct:+.2}%  from {}", source.name());
+                if quotes <= 5 {
+                    println!("  {symbol:<5} {price:>12.2}  {change_pct:+.2}%  from {}", source.name());
+                }
             }
             Ok(data::Update::Crypto(state)) => println!("  feed: {state:?}"),
+            Ok(data::Update::KeyCheck { key, result }) => {
+                pending -= 1;
+                let name = if key == KeyName::Finnhub { "Finnhub" } else { "Alpaca" };
+                match result {
+                    Ok(()) => println!("  {name} keys work."),
+                    Err(e) => println!("  {name}: {e}"),
+                }
+            }
             Err(_) => {}
         }
     }
@@ -83,10 +122,14 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -
                 // Windows reports key presses and releases; only act on presses.
                 Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
                 Event::Mouse(m) => app.on_mouse(m),
+                Event::Paste(text) => app.on_paste(&text),
                 _ => {}
             }
             // The watchlist or open ticker may have changed.
             hub.set_crypto_symbols(app.crypto_symbols());
+            for r in app.outbox.drain(..) {
+                hub.request(r);
+            }
         }
     }
     Ok(())
@@ -114,6 +157,25 @@ mod tests {
             println!("--- {w}x{h} ---\n{screen}");
             assert!(screen.contains("Sontara"), "command bar missing at {w}x{h}");
         }
+    }
+
+    #[test]
+    fn key_screen_draws() {
+        use crate::keys_form::{FieldStatus, KeysForm};
+        use crate::secrets::Origin;
+        let mut app = App::new(Config::default());
+        app.keys_form = Some(KeysForm {
+            field: 1,
+            input: [String::new(), "SECRETVALUE9X2Q".into(), String::new()],
+            status: [
+                FieldStatus::Stored(Origin::Keyring, "••••••••AB12".into()),
+                FieldStatus::Missing,
+                FieldStatus::Rejected("Finnhub rejected this key. Copy it again from finnhub.io/dashboard.".into()),
+            ],
+        });
+        let screen = render(120, 35, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Alpaca Secret Key") && screen.contains("9X2Q") && !screen.contains("SECRETVALUE"));
     }
 
     #[test]

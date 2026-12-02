@@ -8,7 +8,8 @@ use ratatui::layout::{Position, Rect};
 
 use crate::command::{self, Command, Range};
 use crate::config::Config;
-use crate::data::{FeedState, LiveQuote, Source, Update, crypto};
+use crate::data::{FeedState, LiveQuote, Request, Source, Update, crypto};
+use crate::keys_form::{FormAction, KeysForm};
 use crate::sample;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,10 @@ pub struct App {
     pub quotes: HashMap<String, LiveQuote>,
     /// State of the crypto feed, shown at the bottom right.
     pub crypto_feed: Option<FeedState>,
+    /// The API key screen, when open.
+    pub keys_form: Option<KeysForm>,
+    /// Requests for the background side, sent by the main loop.
+    pub outbox: Vec<Request>,
 }
 
 /// Where a displayed price comes from, so the screen can label it.
@@ -88,6 +93,8 @@ impl App {
             panel_rects: Vec::new(),
             quotes: HashMap::new(),
             crypto_feed: None,
+            keys_form: None,
+            outbox: Vec::new(),
         }
     }
 
@@ -96,6 +103,13 @@ impl App {
         match u {
             Update::Quote { symbol, price, change_pct, source } => {
                 self.quotes.insert(symbol, LiveQuote { price, change_pct, source, at: Instant::now() });
+            }
+            Update::KeyCheck { key, result } => {
+                if let Some(form) = &mut self.keys_form {
+                    form.on_check(key, result);
+                } else if let Err(e) = result {
+                    self.error(e);
+                }
             }
             Update::Crypto(state) => {
                 if let FeedState::Down(msg) = &state {
@@ -130,7 +144,45 @@ impl App {
         crypto::symbols_in(&list)
     }
 
+    /// Opens the key screen. On first run it only opens if no keys exist.
+    pub fn open_keys(&mut self, first_run: bool) {
+        let form = KeysForm::load();
+        if first_run && !form.all_missing() {
+            self.mark_setup_done();
+            return;
+        }
+        self.keys_form = Some(form);
+    }
+
+    fn mark_setup_done(&mut self) {
+        if !self.config.setup_done {
+            self.config.setup_done = true;
+            let _ = self.config.save();
+        }
+    }
+
+    pub fn on_paste(&mut self, text: &str) {
+        if let Some(form) = &mut self.keys_form {
+            form.on_paste(text);
+        } else {
+            if !self.typing {
+                self.start_typing("");
+            }
+            self.input.push_str(text.lines().next().unwrap_or(""));
+        }
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) {
+        if let Some(form) = &mut self.keys_form {
+            let (action, requests) = form.on_key(key);
+            self.outbox.extend(requests);
+            if let FormAction::Close = action {
+                self.keys_form = None;
+                self.mark_setup_done();
+                self.info("Key screen closed. Open it again any time with the keys command.");
+            }
+            return;
+        }
         if self.confirm_quit {
             match key.code {
                 KeyCode::Char('q' | 'y') | KeyCode::Enter => self.should_quit = true,
@@ -268,7 +320,7 @@ impl App {
                 self.save_config(format!("Theme set to {t}."));
             }
             Command::Theme(t) => self.error(format!("Unknown theme \"{t}\". Use dark or light.")),
-            Command::Keys => self.info("Key setup arrives with live data in the next step."),
+            Command::Keys => self.open_keys(false),
             Command::Help => self.show_help = true,
             Command::Quit => self.should_quit = true,
         }
