@@ -151,8 +151,9 @@ Where the data comes from:
    sole or limited source of supply; Sontara quotes those sentences word for
    word and links any company they name. Many filings name customers only as
    "Customer A", which Sontara shows as is. The SEC asks programs to say who
-   is asking and may refuse requests that don't: type `sec you@example.com`
-   once (saved in `config.toml`), or set `SONTARA_SEC_CONTACT`.
+   is asking; Sontara sends its name and its maintainer's public GitHub
+   address. To send your own email instead, type `sec you@example.com`
+   (saved in `config.toml`) or set `SONTARA_SEC_CONTACT`.
 3. **Finnhub's supply chain lists**, if your Finnhub plan includes them
    (paid). With a free key the map says so and carries on.
 
