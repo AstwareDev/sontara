@@ -17,6 +17,9 @@ use crate::portfolio;
 use crate::secrets::{self, KeyName, Origin};
 use crate::studies::{self, Study, Tone};
 
+#[path = "supply_view.rs"]
+mod supply_view;
+
 /// Colours for one theme. Everything reads its colours from here.
 struct Theme {
     text: Color,
@@ -186,6 +189,14 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
     if let Some(p) = app.solo {
         // A window opened with `tab`: one panel, full size.
         panel(f, app, t, p, area);
+    } else if area.width >= 100 && app.supply.is_some() {
+        // The supply map takes the middle and right columns; the watchlist
+        // and portfolio stay for quick switching.
+        let [left, map] = Layout::horizontal([Constraint::Percentage(22), Constraint::Percentage(78)]).areas(area);
+        let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
+        panel(f, app, t, Panel::Watchlist, watch);
+        panel(f, app, t, Panel::Portfolio, holdings);
+        panel(f, app, t, Panel::Supply, map);
     } else if area.width >= 160 {
         // Trader: watchlist | chart over stats | news over movers.
         let [left, mid, right] =
@@ -216,7 +227,8 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
     } else {
         // Small: one panel at a time, Tab switches.
         let [tabs, main] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
-        let spans: Vec<Span> = Panel::ORDER
+        let spans: Vec<Span> = app
+            .panels()
             .iter()
             .enumerate()
             .flat_map(|(i, p)| {
@@ -242,6 +254,7 @@ fn panel_name(p: Panel) -> &'static str {
         Panel::Stats => "Key stats",
         Panel::News => "News",
         Panel::Movers => "Movers",
+        Panel::Supply => "Supply chain",
     }
 }
 
@@ -267,6 +280,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
             Some(c) if matches!(c.state, Load::Ready(_)) => Line::from(" Movers · US market "),
             _ => Line::from(" Movers · your watchlist "),
         },
+        Panel::Supply => supply_view::title(app, t),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
     let block = Block::bordered()
@@ -283,6 +297,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Stats => draw_stats(f, app, t, inner),
         Panel::News => draw_news(f, app, t, inner),
         Panel::Movers => draw_movers(f, app, t, inner),
+        Panel::Supply => supply_view::draw(f, app, t, inner),
     }
 }
 
@@ -911,6 +926,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         ("Tab", "Next panel (Shift+Tab goes back)"),
         ("↑ ↓  Enter", "Pick a watchlist row or a story, and open it"),
         ("← →", "Change chart range"),
+        ("Supply map", "↑↓ pick, ←→ side, Enter follow, Backspace back, Space tree, Ctrl+O filings"),
         ("Mouse", "Click a panel or a watchlist row; scroll the watchlist"),
         ("● ◌ ·", "Price is live, last known (feed reconnecting), or sample data"),
         ("q", "Quit (asks first)"),

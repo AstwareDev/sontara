@@ -12,6 +12,7 @@ pub mod alpaca;
 pub mod binance;
 pub mod coinbase;
 pub mod crypto;
+pub mod edgar;
 pub mod finnhub;
 pub mod fundamentals;
 pub mod history;
@@ -19,6 +20,7 @@ pub mod keycheck;
 pub mod movers;
 pub mod news;
 pub mod stocks;
+pub mod supply;
 pub mod yahoo;
 
 use std::sync::mpsc;
@@ -104,6 +106,16 @@ pub enum Update {
         symbol: String,
         result: Result<fundamentals::Fundamentals, String>,
     },
+    /// The quotable parts of a company's latest annual report.
+    Filing {
+        symbol: String,
+        result: Result<edgar::Filing, String>,
+    },
+    /// Finnhub's supplier and customer lists.
+    Peers {
+        symbol: String,
+        result: Result<Vec<crate::supply::Peer>, String>,
+    },
 }
 
 /// Work the UI asks the background side to do.
@@ -131,6 +143,16 @@ pub enum Request {
     Movers,
     /// Company numbers for Key stats.
     Fundamentals {
+        symbol: String,
+    },
+    /// A company's latest 10-K or 20-F from SEC EDGAR.
+    Filing {
+        symbol: String,
+        /// Who to tell the SEC is asking (an email), from the config.
+        contact: String,
+    },
+    /// Finnhub's supply chain lists (paid plans).
+    Peers {
         symbol: String,
     },
 }
@@ -228,6 +250,14 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                 Request::Fundamentals { symbol } => {
                     let result = fundamentals::fetch(&client, &symbol, keys().await.finnhub).await;
                     Update::Fundamentals { symbol, result }
+                }
+                Request::Filing { symbol, contact } => {
+                    let result = edgar::fetch(&client, &symbol, &contact).await;
+                    Update::Filing { symbol, result }
+                }
+                Request::Peers { symbol } => {
+                    let result = supply::fetch(&client, &symbol, keys().await.finnhub).await;
+                    Update::Peers { symbol, result }
                 }
                 Request::ReloadKeys => return,
             };

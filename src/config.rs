@@ -25,6 +25,9 @@ pub struct Config {
     pub chart_style: String,
     /// Overlays drawn on the chart: any of "box", "ma", "bb".
     pub studies: Vec<String>,
+    /// Your email, sent to the SEC when reading filings, as it asks of
+    /// every program. Optional.
+    pub sec_contact: String,
 }
 
 impl Default for Config {
@@ -35,11 +38,18 @@ impl Default for Config {
             setup_done: false,
             chart_style: "candles".into(),
             studies: vec!["box".into(), "ma".into()],
+            sec_contact: String::new(),
         }
     }
 }
 
 impl Config {
+    /// The contact sent to the SEC: `SONTARA_SEC_CONTACT` first, then the
+    /// `sec_contact` setting.
+    pub fn sec_contact(&self) -> String {
+        std::env::var("SONTARA_SEC_CONTACT").ok().filter(|v| !v.trim().is_empty()).unwrap_or(self.sec_contact.clone())
+    }
+
     pub fn path() -> Option<PathBuf> {
         ProjectDirs::from("", "", "sontara").map(|d| d.config_dir().join("config.toml"))
     }

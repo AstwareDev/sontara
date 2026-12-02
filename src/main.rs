@@ -14,6 +14,7 @@ mod portfolio;
 mod sample;
 mod secrets;
 mod studies;
+mod supply;
 mod ui;
 
 use std::time::Duration;
@@ -88,7 +89,8 @@ const USAGE: &str = "\
 Usage: sontara [PANEL] [TICKER]
 
   sontara               the full terminal
-  sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, stats, news or movers
+  sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, stats, news, movers
+                        or supply (sontara supply ANTHROPIC)
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --version
 
@@ -103,7 +105,7 @@ fn check_feeds() -> Result<()> {
 
     let crypto = vec!["BTC".to_string(), "ETH".to_string()];
     let stocks = vec!["AAPL".to_string(), "MSFT".to_string()];
-    println!("Checking the feeds with {crypto:?} and {stocks:?} for up to 30 seconds...");
+    println!("Checking the feeds with {crypto:?} and {stocks:?} for up to 60 seconds...");
     let hub = data::Hub::start(crypto, stocks)?;
 
     let value = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
@@ -134,8 +136,15 @@ fn check_feeds() -> Result<()> {
     hub.request(data::Request::Movers);
     hub.request(data::Request::Fundamentals { symbol: "AAPL".into() });
     pending += 2;
+    // The supply chain sources: NVIDIA's latest 10-K from SEC EDGAR, and
+    // Finnhub's supplier lists (paid plans).
+    let config = Config::load().unwrap_or_default();
+    hub.request(data::Request::Filing { symbol: "NVDA".into(), contact: config.sec_contact() });
+    hub.request(data::Request::Peers { symbol: "NVDA".into() });
+    pending += 2;
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    // Annual reports are a few MB, so allow time for one to download.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     let mut quotes = 0;
     let mut seen = std::collections::HashSet::new();
     while std::time::Instant::now() < deadline && (seen.len() < 4 || pending > 0) {
@@ -189,6 +198,27 @@ fn check_feeds() -> Result<()> {
                         f.earnings.map(|e| e.date)
                     ),
                     Err(e) => println!("  {symbol} fundamentals: {e}"),
+                }
+            }
+            Ok(data::Update::Filing { symbol, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(f) => {
+                        println!("  {symbol} {} filed {}: {} supply chain sentences", f.form, f.date, f.findings.len());
+                        for x in f.findings.iter().take(3) {
+                            let names =
+                                if x.names.is_empty() { String::new() } else { format!(" [{}]", x.names.join(", ")) };
+                            println!("    {:?}{names}: {}", x.kind, x.text.chars().take(160).collect::<String>());
+                        }
+                    }
+                    Err(e) => println!("  {symbol} SEC filing: {e}"),
+                }
+            }
+            Ok(data::Update::Peers { symbol, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(p) => println!("  {symbol} Finnhub supply chain: {} companies", p.len()),
+                    Err(e) => println!("  {symbol} Finnhub supply chain: {e}"),
                 }
             }
             Ok(data::Update::Movers(result)) => {
@@ -478,6 +508,96 @@ mod tests {
         assert!(app.status.is_error);
         assert_eq!(app.crypto_symbols(), ["BTC", "ETH"]);
         assert_eq!(app.stock_symbols(), ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "SPY"]);
+    }
+
+    #[test]
+    fn supply_map_draws_and_drills_down() {
+        use crate::data::edgar::{Filing, Finding, FindingKind};
+        use crate::data::{Feed, FeedState, Source, Update};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        let mut app = App::new(Config::default());
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        for (symbol, price, change_pct) in [("NVDA", 181.2, 2.3), ("TSM", 212.3, -1.1), ("MSFT", 512.0, 0.4)] {
+            app.on_update(Update::Quote { symbol: symbol.into(), price, change_pct, source: Source::Alpaca });
+        }
+        app.run("supply nvda");
+        assert_eq!(app.focus, app::Panel::Supply);
+        assert!(app.stock_symbols().contains(&"TSM".to_string()), "neighbours get live prices");
+        // The 10-K arrives with a named supplier the curated map lacks.
+        let filing = Filing {
+            form: "10-K".into(),
+            date: "2025-02-26".into(),
+            url: "https://www.sec.gov/x.htm".into(),
+            findings: vec![
+                Finding {
+                    kind: FindingKind::Customer,
+                    text: "Customer A accounted for 12% of total revenue.".into(),
+                    names: vec![],
+                },
+                Finding {
+                    kind: FindingKind::Supplier,
+                    text: "We rely on a sole source, Lam Research, for etch.".into(),
+                    names: vec!["LRCX".into()],
+                },
+            ],
+        };
+        app.on_update(Update::Filing { symbol: "NVDA".into(), result: Ok(filing) });
+        app.on_update(Update::Peers {
+            symbol: "NVDA".into(),
+            result: Err("Finnhub's supplier lists need a paid plan; showing the curated map.".into()),
+        });
+        let screen = render(180, 50, &mut app);
+        println!("{screen}");
+        for want in [
+            "Supply chain · NVIDIA",
+            "DEPENDS ON",
+            "DEPENDED ON BY",
+            "TSMC",
+            "212.30",
+            "Lam Research",
+            "10-K filed 2025-02-26, 2 quotes",
+            "paid plan",
+            "▰▰▰",
+        ] {
+            assert!(screen.contains(want), "missing {want}");
+        }
+        assert!(!screen.contains("Key stats"), "the map takes over the chart columns");
+        // TSMC leads the suppliers; Enter follows it, Backspace comes back.
+        app.on_key(key(KeyCode::Enter));
+        assert_eq!(app.supply.as_ref().unwrap().root, "TSM");
+        let screen = render(170, 48, &mut app);
+        assert!(screen.contains("NVIDIA › TSMC") && screen.contains("ASML"), "{screen}");
+        app.on_key(key(KeyCode::Backspace));
+        assert_eq!(app.supply.as_ref().unwrap().root, "NVDA");
+        // Space shows the whole chain as a tree.
+        app.on_key(key(KeyCode::Char(' ')));
+        let screen = render(170, 60, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("UPSTREAM") && screen.contains("DOWNSTREAM") && screen.contains("Carl Zeiss SMT"));
+        // Esc closes it and brings the chart back.
+        app.on_key(key(KeyCode::Esc));
+        assert!(app.supply.is_none() && app.focus == app::Panel::Chart);
+        // Smaller windows still draw it.
+        app.run("supply anthropic");
+        for (w, h) in [(120, 35), (90, 30), (60, 20)] {
+            let screen = render(w, h, &mut app);
+            assert!(screen.contains("Anthropic"), "{w}x{h}\n{screen}");
+        }
+        app.run("supply BTC");
+        assert!(app.status.is_error);
+    }
+
+    #[test]
+    fn supply_window_on_its_own() {
+        let mut app = App::new(Config::default());
+        app.ticker = "ANTHROPIC".into();
+        app.set_solo(app::Panel::Supply);
+        let screen = render(140, 40, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Amazon (AWS)") && screen.contains("no SEC filings (private)"));
+        app.run("asml");
+        assert_eq!(app.supply.as_ref().unwrap().root, "ASML", "typing a ticker re-centres the map");
     }
 
     #[test]
