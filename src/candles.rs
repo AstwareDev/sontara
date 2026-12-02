@@ -1,0 +1,385 @@
+//! A price chart drawn with text characters, made to look smooth.
+//!
+//! Candles use thin box-drawing strokes (┃ body, │ wick) and the half-cell
+//! versions (╹ ╻ ╿ ╽ ╵ ╷), so every row of the terminal holds two price
+//! levels. Lines (moving averages, bands, the close in line mode) use
+//! Braille dots, which give each cell a 2×4 grid. Darvas boxes are tinted
+//! backgrounds with dotted edges. Nothing is drawn as solid blocks, which is
+//! what makes terminal charts look pixelated.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
+
+use crate::data::history::Candle;
+use crate::studies::{Band, DarvasBox};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChartStyle {
+    Candles,
+    Line,
+}
+
+impl ChartStyle {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "candles" | "candle" | "candlestick" | "candlesticks" => Some(Self::Candles),
+            "line" => Some(Self::Line),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Candles => "candles",
+            Self::Line => "line",
+        }
+    }
+}
+
+pub struct Colors {
+    pub up: Color,
+    pub down: Color,
+    pub axis: Color,
+    pub grid: Color,
+    pub boxes: Color,
+    pub box_fill: Color,
+    pub ma_fast: Color,
+    pub ma_slow: Color,
+    pub band: Color,
+}
+
+/// Everything to draw, all indexed like `candles`.
+pub struct ChartData<'a> {
+    pub candles: &'a [Candle],
+    pub style: ChartStyle,
+    pub ma_fast: Option<&'a [Option<f64>]>,
+    pub ma_slow: Option<&'a [Option<f64>]>,
+    pub bands: Option<&'a [Option<Band>]>,
+    pub boxes: &'a [DarvasBox],
+    /// Labels for the x axis: (candle index, text).
+    pub x_labels: Vec<(usize, String)>,
+    pub price_label: fn(f64) -> String,
+}
+
+/// About how many bars share one column when there are more bars than
+/// columns, rounded for the header ("≈3 bars per candle"). 1 means none.
+pub fn per_column(n: usize, cols: u16) -> usize {
+    let cols = (cols as usize).max(1);
+    if n <= cols { 1 } else { (n as f64 / cols as f64).round().max(2.0) as usize }
+}
+
+/// Which candles go in each column: every column gets its share, so the
+/// chart always fills the width.
+fn buckets(n: usize, cols: usize) -> Vec<std::ops::Range<usize>> {
+    if n <= cols {
+        return (0..n).map(|i| i..i + 1).collect();
+    }
+    (0..cols).map(|x| x * n / cols..(x + 1) * n / cols).filter(|r| !r.is_empty()).collect()
+}
+
+/// Width of the price axis on the right.
+pub const AXIS_W: u16 = 11;
+
+pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
+    if area.width < AXIS_W + 4 || area.height < 3 || data.candles.is_empty() {
+        return;
+    }
+    let plot = Rect { width: area.width - AXIS_W, height: area.height - 1, ..area };
+    let n = data.candles.len();
+    let groups = buckets(n, plot.width as usize);
+    // With few candles, leave a gap column between them so they read as bars.
+    let step = if groups.len() * 2 <= plot.width as usize { 2 } else { 1 };
+    let bucket_x = |b: usize| plot.x + (b * step) as u16;
+    let x_of = |i: usize| bucket_x(groups.partition_point(|g| g.end <= i).min(groups.len() - 1));
+
+    // Merge candles into one per column.
+    let buckets: Vec<Candle> = groups
+        .iter()
+        .map(|g| &data.candles[g.clone()])
+        .map(|ch| Candle {
+            t: ch[0].t,
+            o: ch[0].o,
+            c: ch[ch.len() - 1].c,
+            h: ch.iter().map(|k| k.h).fold(f64::MIN, f64::max),
+            l: ch.iter().map(|k| k.l).fold(f64::MAX, f64::min),
+        })
+        .collect();
+
+    // Price range, including whatever overlays are shown.
+    let mut lo = f64::MAX;
+    let mut hi = f64::MIN;
+    let mut see = |v: f64| {
+        if v.is_finite() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    };
+    for k in &buckets {
+        match data.style {
+            ChartStyle::Candles => {
+                see(k.h);
+                see(k.l);
+            }
+            ChartStyle::Line => see(k.c),
+        }
+    }
+    for line in [data.ma_fast, data.ma_slow].into_iter().flatten() {
+        line.iter().flatten().for_each(|v| see(*v));
+    }
+    if let Some(b) = data.bands {
+        b.iter().flatten().for_each(|b| {
+            see(b.lower);
+            see(b.upper);
+        });
+    }
+    if hi <= lo {
+        hi = lo + lo.abs().max(1.0) * 0.01;
+        lo -= lo.abs().max(1.0) * 0.01;
+    }
+    let pad = (hi - lo) * 0.04;
+    let (lo, hi) = (lo - pad, hi + pad);
+    let rows = plot.height as f64;
+    // 0.0 at the top of the plot, 1.0 at the bottom.
+    let frac = |p: f64| ((hi - p) / (hi - lo)).clamp(0.0, 0.999_999);
+
+    // --- price grid and axis labels
+    let label_rows: Vec<u16> = {
+        let n = (plot.height / 4).clamp(2, 6);
+        (0..n).map(|i| plot.y + (i * (plot.height - 1)) / (n - 1)).collect()
+    };
+    for &y in &label_rows {
+        for x in plot.x..plot.right() {
+            buf[(x, y)].set_symbol("┈").set_fg(c.grid);
+        }
+        let p = hi - (y - plot.y) as f64 / rows * (hi - lo) - (hi - lo) / rows / 2.0;
+        buf.set_string(plot.right() + 1, y, (data.price_label)(p), Style::new().fg(c.axis));
+    }
+
+    // --- Darvas boxes: tinted background, dotted edges
+    let mut dots = Dots::new(plot);
+    for b in data.boxes {
+        let x0 = x_of(b.start);
+        let x1 = x_of(b.end).max(x0);
+        let y0 = plot.y + (frac(b.top) * rows) as u16;
+        let y1 = plot.y + (frac(b.bottom) * rows) as u16;
+        for y in y0..=y1.min(plot.bottom() - 1) {
+            for x in x0..=x1.min(plot.right() - 1) {
+                buf[(x, y)].set_bg(c.box_fill);
+            }
+        }
+        let (sx0, sx1) = ((x0 - plot.x) as i32 * 2, (x1 - plot.x) as i32 * 2 + 1);
+        let sy = |p: f64| (frac(p) * rows * 4.0) as i32;
+        dots.line(sx0, sy(b.top), sx1, sy(b.top), c.boxes);
+        dots.line(sx0, sy(b.bottom), sx1, sy(b.bottom), c.boxes);
+    }
+
+    // --- lines: bands, then averages, then the close in line mode
+    let plot_line = |dots: &mut Dots, values: &dyn Fn(usize) -> Option<f64>, color: Color| {
+        let mut prev: Option<(i32, i32)> = None;
+        for (b, g) in groups.iter().enumerate() {
+            // A column shows its bucket's last value.
+            let i = g.end - 1;
+            let Some(v) = values(i) else {
+                prev = None;
+                continue;
+            };
+            let p = ((bucket_x(b) - plot.x) as i32 * 2, (frac(v) * rows * 4.0) as i32);
+            match prev {
+                Some(q) => dots.line(q.0, q.1, p.0, p.1, color),
+                None => dots.line(p.0, p.1, p.0, p.1, color),
+            }
+            prev = Some(p);
+        }
+    };
+    if let Some(bands) = data.bands {
+        plot_line(&mut dots, &|i| bands[i].map(|b| b.upper), c.band);
+        plot_line(&mut dots, &|i| bands[i].map(|b| b.lower), c.band);
+    }
+    if let Some(v) = data.ma_slow {
+        plot_line(&mut dots, &|i| v[i], c.ma_slow);
+    }
+    if let Some(v) = data.ma_fast {
+        plot_line(&mut dots, &|i| v[i], c.ma_fast);
+    }
+    let rising = data.candles.last().map(|k| k.c) >= data.candles.first().map(|k| k.o);
+    if data.style == ChartStyle::Line {
+        let candles = data.candles;
+        plot_line(&mut dots, &|i| Some(candles[i].c), if rising { c.up } else { c.down });
+    }
+
+    // --- candles, drawn over the dots
+    let mut taken = vec![false; plot.width as usize * plot.height as usize];
+    if data.style == ChartStyle::Candles {
+        for (b, k) in buckets.iter().enumerate() {
+            let x = bucket_x(b);
+            if x >= plot.right() {
+                break;
+            }
+            let half = |p: f64| (frac(p) * rows * 2.0) as usize;
+            let (wick_top, wick_bot) = (half(k.h), half(k.l));
+            let (body_top, body_bot) = (half(k.o.max(k.c)), half(k.o.min(k.c)));
+            let color = if k.c >= k.o { c.up } else { c.down };
+            for row in wick_top / 2..=wick_bot / 2 {
+                let part = |h: usize| {
+                    if (body_top..=body_bot).contains(&h) {
+                        2
+                    } else if (wick_top..=wick_bot).contains(&h) {
+                        1
+                    } else {
+                        0
+                    }
+                };
+                let sym = match (part(row * 2), part(row * 2 + 1)) {
+                    (2, 2) => "┃",
+                    (1, 1) => "│",
+                    (2, 0) => "╹",
+                    (0, 2) => "╻",
+                    (1, 0) => "╵",
+                    (0, 1) => "╷",
+                    (2, 1) => "╿",
+                    (1, 2) => "╽",
+                    _ => continue,
+                };
+                let y = plot.y + row as u16;
+                buf[(x, y)].set_symbol(sym).set_fg(color);
+                taken[(y - plot.y) as usize * plot.width as usize + (x - plot.x) as usize] = true;
+            }
+        }
+    }
+    dots.draw(buf, &taken);
+
+    // --- last price tag on the axis
+    if let Some(k) = data.candles.last() {
+        let y = plot.y + (frac(k.c) * rows) as u16;
+        let color = if rising { c.up } else { c.down };
+        let text = format!(" {:<w$}", (data.price_label)(k.c), w = (AXIS_W - 1) as usize);
+        buf.set_string(plot.right(), y, text, Style::new().fg(Color::Black).bg(color));
+    }
+
+    // --- time labels
+    let y = plot.bottom();
+    let mut next_free = plot.x;
+    for (i, text) in &data.x_labels {
+        let x = x_of(*i).min(plot.right().saturating_sub(text.chars().count() as u16));
+        if x >= next_free {
+            buf.set_string(x, y, text, Style::new().fg(c.axis));
+            next_free = x + text.chars().count() as u16 + 2;
+        }
+    }
+}
+
+/// A Braille canvas: each cell is 2 dots wide and 4 dots tall.
+struct Dots {
+    area: Rect,
+    bits: Vec<u8>,
+    color: Vec<Option<Color>>,
+}
+
+impl Dots {
+    fn new(area: Rect) -> Self {
+        let n = area.width as usize * area.height as usize;
+        Self { area, bits: vec![0; n], color: vec![None; n] }
+    }
+
+    fn set(&mut self, sx: i32, sy: i32, color: Color) {
+        let (w, h) = (self.area.width as i32, self.area.height as i32);
+        if sx < 0 || sy < 0 || sx >= w * 2 || sy >= h * 4 {
+            return;
+        }
+        let cell = (sy / 4 * w + sx / 2) as usize;
+        const BITS: [[u8; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
+        self.bits[cell] |= BITS[(sx % 2) as usize][(sy % 4) as usize];
+        self.color[cell] = Some(color);
+    }
+
+    /// A straight line between two dots (Bresenham).
+    fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
+        let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
+        let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
+        let (mut x, mut y, mut err) = (x0, y0, dx + dy);
+        loop {
+            self.set(x, y, color);
+            if x == x1 && y == y1 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+    }
+
+    fn draw(&self, buf: &mut Buffer, taken: &[bool]) {
+        for (i, (&bits, color)) in self.bits.iter().zip(&self.color).enumerate() {
+            if bits == 0 || taken[i] {
+                continue;
+            }
+            let x = self.area.x + (i % self.area.width as usize) as u16;
+            let y = self.area.y + (i / self.area.width as usize) as u16;
+            let ch = char::from_u32(0x2800 + bits as u32).unwrap_or(' ');
+            let cell = &mut buf[(x, y)];
+            cell.set_char(ch);
+            if let Some(c) = color {
+                cell.set_fg(*c);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn colors() -> Colors {
+        let c = Color::Reset;
+        Colors { up: c, down: c, axis: c, grid: c, boxes: c, box_fill: c, ma_fast: c, ma_slow: c, band: c }
+    }
+
+    fn screen(data: &ChartData, w: u16, h: u16) -> String {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        render(data, &colors(), area, &mut buf);
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect()
+    }
+
+    #[test]
+    fn candles_use_thin_strokes_and_half_cells() {
+        let candles: Vec<Candle> = (0..30)
+            .map(|i| {
+                let base = 100.0 + (i as f64 * 0.7).sin() * 10.0;
+                Candle { t: i, o: base, c: base + if i % 2 == 0 { 2.0 } else { -2.0 }, h: base + 4.0, l: base - 4.0 }
+            })
+            .collect();
+        let data = ChartData {
+            candles: &candles,
+            style: ChartStyle::Candles,
+            ma_fast: None,
+            ma_slow: None,
+            bands: None,
+            boxes: &[],
+            x_labels: vec![(0, "Jan 01".into()), (29, "Jan 30".into())],
+            price_label: |p| format!("{p:.2}"),
+        };
+        let s = screen(&data, 80, 16);
+        println!("{s}");
+        assert!(s.contains('┃') && s.contains('│'));
+        assert!(!s.contains('█'), "no solid blocks");
+        assert!(s.contains("Jan 01") && s.contains("Jan 30"));
+    }
+
+    #[test]
+    fn merges_candles_when_columns_run_out() {
+        assert_eq!(per_column(251, 70), 4);
+        assert_eq!(per_column(10, 70), 1);
+        assert_eq!(per_column(0, 0), 1);
+        let g = buckets(10, 4);
+        assert_eq!(g, [0..2, 2..5, 5..7, 7..10]);
+        assert_eq!(buckets(3, 10), [0..1, 1..2, 2..3]);
+    }
+}

@@ -4,12 +4,15 @@
 //! terminal back the way it was, even after a crash.
 
 mod app;
+mod candles;
 mod command;
 mod config;
 mod data;
 mod keys_form;
+mod launch;
 mod sample;
 mod secrets;
+mod studies;
 mod ui;
 
 use std::time::Duration;
@@ -32,6 +35,23 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--check-feeds") {
         return check_feeds();
     }
+    if std::env::args().any(|a| a == "--help" || a == "-h") {
+        print!("{USAGE}");
+        return Ok(());
+    }
+    // `sontara news`, `sontara chart TSLA`: one panel in this window.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let solo = match args.first() {
+        None => None,
+        Some(a) => match app::Panel::parse(a) {
+            Some(p) => Some(p),
+            None => {
+                eprint!("Unknown panel \"{a}\".\n\n{USAGE}");
+                std::process::exit(2);
+            }
+        },
+    };
+    let ticker = args.get(1).map(|t| t.to_ascii_uppercase());
 
     // Read the config before taking over the screen, so a mistake in it
     // prints as a normal readable error.
@@ -43,7 +63,12 @@ fn main() -> Result<()> {
     execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
     let first_run = !config.setup_done;
     let mut app = App::new(config);
-    if first_run {
+    if let Some(t) = ticker {
+        app.ticker = t;
+    }
+    if let Some(p) = solo {
+        app.set_solo(p);
+    } else if first_run {
         app.open_keys(true);
     }
     let hub = data::Hub::start(app.crypto_symbols(), app.stock_symbols());
@@ -55,6 +80,17 @@ fn main() -> Result<()> {
     ratatui::restore();
     result
 }
+
+const USAGE: &str = "\
+Usage: sontara [PANEL] [TICKER]
+
+  sontara               the full terminal
+  sontara chart TSLA    one panel, full size: watchlist, chart, stats, news or movers
+  sontara --check-feeds test the data sources and API keys, then exit
+  sontara --version
+
+Inside Sontara, `tab news` opens a panel in a new terminal tab or window.
+";
 
 /// `sontara --check-feeds`: connects to the data feeds without the full
 /// screen, tests any stored API keys, and prints what happens in plain
@@ -119,9 +155,9 @@ fn check_feeds() -> Result<()> {
                 pending -= 1;
                 match result {
                     Ok(h) => println!(
-                        "  {symbol} {} chart: {} points from {}",
+                        "  {symbol} {} chart: {} candles from {}",
                         range.label(),
-                        h.points.len(),
+                        h.candles.len(),
                         h.source.name()
                     ),
                     Err(e) => println!("  {symbol} {} chart: {e}", range.label()),
@@ -199,7 +235,50 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         term.draw(|f| ui::draw(f, app)).unwrap();
         let buf = term.backend().buffer().clone();
+        // SONTARA_SNAPSHOT=dir writes a coloured HTML copy of each screen,
+        // for looking at the design without a terminal.
+        if let Ok(dir) = std::env::var("SONTARA_SNAPSHOT") {
+            let name = std::thread::current().name().unwrap_or("screen").replace("::", "_");
+            let _ = std::fs::write(format!("{dir}/{name}-{w}x{h}.html"), snapshot_html(&buf));
+        }
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect()
+    }
+
+    fn snapshot_html(buf: &ratatui::buffer::Buffer) -> String {
+        use ratatui::style::Color;
+        let css = |c: Color, fallback: &str| match c {
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            Color::Black => "#000".into(),
+            Color::White => "#fff".into(),
+            Color::Gray => "#c0c0c0".into(),
+            Color::DarkGray => "#777".into(),
+            Color::LightGreen => "#5f5".into(),
+            Color::LightRed => "#f55".into(),
+            Color::Yellow => "#cc0".into(),
+            _ => fallback.into(),
+        };
+        let mut out = String::from(
+            "<html><body style='background:#141414;margin:0'><pre style='font:15px/1.15 \"DejaVu Sans Mono\",monospace;color:#dadad4;margin:8px'>",
+        );
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                let c = &buf[(x, y)];
+                let sym = match c.symbol() {
+                    "<" => "&lt;",
+                    ">" => "&gt;",
+                    "&" => "&amp;",
+                    s => s,
+                };
+                let bold = if c.modifier.contains(ratatui::style::Modifier::BOLD) { "font-weight:bold;" } else { "" };
+                out += &format!(
+                    "<span style='color:{};background:{};{bold}'>{sym}</span>",
+                    css(c.fg, "inherit"),
+                    css(c.bg, "transparent")
+                );
+            }
+            out.push('\n');
+        }
+        out + "</pre></body></html>"
     }
 
     #[test]
@@ -216,18 +295,37 @@ mod tests {
     fn real_history_draws_chart_and_stats() {
         use crate::app::{Chart, ChartState};
         use crate::command::Range;
-        use crate::data::{Source, history::History};
+        use crate::data::{
+            Source,
+            history::{Candle, History},
+        };
         let mut app = App::new(Config::default());
-        let points: Vec<(i64, f64)> =
-            (0..50).map(|i| (1_796_135_400 + i * 300, 200.0 + (i as f64).sin() * 5.0)).collect();
+        // A repeatable random walk with an upward drift: about a year of days.
+        let mut seed = 7u64;
+        let mut rand = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5
+        };
+        let mut price = 180.0;
+        let candles: Vec<Candle> = (0..250)
+            .map(|i| {
+                let o = price;
+                price *= 1.0 + rand() * 0.04 + 0.0012;
+                let c = price;
+                let h = o.max(c) * (1.0 + rand().abs() * 0.015);
+                let l = o.min(c) * (1.0 - rand().abs() * 0.015);
+                Candle { t: 1_764_000_000 + i * 86_400, o, h, l, c }
+            })
+            .collect();
         for range in [Range::Year1, Range::Day1] {
-            let state = ChartState::Ready(History { points: points.clone(), source: Source::Yahoo });
+            let state = ChartState::Ready(History { candles: candles.clone(), source: Source::Yahoo });
             app.charts.insert(("AAPL".into(), range), Chart { state, at: std::time::Instant::now() });
         }
         let screen = render(170, 45, &mut app);
         println!("{screen}");
         assert!(screen.contains("chart: Yahoo") && screen.contains("Day data Yahoo"));
-        assert!(screen.contains("Open     200.00"), "stats should use the first 1-day point");
+        assert!(screen.contains("Open     180.00"), "stats should use the first 1-day candle");
+        assert!(screen.contains("Signals · 1y chart") && screen.contains("Darvas"));
     }
 
     #[test]
@@ -261,6 +359,16 @@ mod tests {
         app.on_update(Update::Movers(Ok(Movers { gainers: vec![gainer], losers: vec![] })));
         let screen = render(170, 45, &mut app);
         assert!(screen.contains("Movers · US market") && screen.contains("ZZUP"));
+    }
+
+    #[test]
+    fn one_panel_window_draws_only_that_panel() {
+        let mut app = App::new(Config::default());
+        app.set_solo(app::Panel::News);
+        let screen = render(80, 24, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("News · AAPL") && !screen.contains("Watchlist") && !screen.contains("Next panel"));
+        assert_eq!(app::Panel::parse("Movers"), Some(app::Panel::Movers));
     }
 
     #[test]

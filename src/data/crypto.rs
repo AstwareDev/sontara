@@ -25,6 +25,37 @@ const KNOWN: &[&str] = &[
     "UNI", "NEAR", "APT", "ARB", "OP", "SUI", "PEPE", "ATOM", "FIL", "ETC", "AAVE",
 ];
 
+/// The coin's everyday name, which news searches understand better than
+/// the ticker.
+pub fn name(symbol: &str) -> Option<&'static str> {
+    Some(match symbol.trim_end_matches("-USD") {
+        "BTC" => "Bitcoin",
+        "ETH" => "Ethereum",
+        "SOL" => "Solana",
+        "XRP" => "XRP",
+        "BNB" => "BNB",
+        "DOGE" => "Dogecoin",
+        "ADA" => "Cardano",
+        "AVAX" => "Avalanche",
+        "LINK" => "Chainlink",
+        "DOT" => "Polkadot",
+        "LTC" => "Litecoin",
+        "TRX" => "Tron",
+        "TON" => "Toncoin",
+        "SHIB" => "Shiba Inu",
+        "XLM" => "Stellar",
+        "BCH" => "Bitcoin Cash",
+        "UNI" => "Uniswap",
+        "NEAR" => "NEAR Protocol",
+        "SUI" => "Sui",
+        "PEPE" => "Pepe coin",
+        "ATOM" => "Cosmos",
+        "ETC" => "Ethereum Classic",
+        "AAVE" => "Aave",
+        _ => return None,
+    })
+}
+
 pub fn is_crypto(symbol: &str) -> bool {
     KNOWN.contains(&symbol) || symbol.ends_with("-USD")
 }
