@@ -12,7 +12,7 @@
 //! 3. the latest 10-K / 20-F / 40-F document itself
 //!
 //! The SEC asks every program to identify itself. Sontara sends its name
-//! and, if set, the contact in the `sec_contact` config setting.
+//! and, if set, the contact from the `sec` command (or `SONTARA_SEC_CONTACT`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -74,9 +74,7 @@ async fn get(client: &reqwest::Client, url: &str, contact: &str) -> Result<Strin
     match resp.status().as_u16() {
         200 => {}
         403 => {
-            return Err(
-                "The SEC refused the request. Set sec_contact in config.toml to your email, as the SEC asks.".into()
-            );
+            return Err("The SEC wants to know who is asking. Type: sec you@example.com".into());
         }
         404 => return Err("The SEC has no such filing.".into()),
         429 => return Err("The SEC asked Sontara to slow down; trying again later.".into()),

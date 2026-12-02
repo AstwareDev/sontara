@@ -633,6 +633,17 @@ impl App {
             Command::Tab(which) => self.open_tab(which),
             Command::Hold(h) => self.hold(h),
             Command::Keys => self.open_keys(false),
+            Command::SecContact(email) => {
+                if !(email.contains('@') && email.contains('.')) {
+                    return self.error("That doesn't look like an email. Try: sec you@example.com");
+                }
+                self.config.sec_contact = email;
+                // Filings that were refused are asked for again straight away.
+                self.filings.retain(|_, c| !matches!(c.state, Load::Failed(_)));
+                self.save_config(
+                    "Saved. The SEC will see this email with each filing request; nobody else does.".into(),
+                );
+            }
             Command::Help => self.show_help = true,
             Command::Quit => self.should_quit = true,
         }
@@ -925,7 +936,7 @@ impl App {
         let Some(root) = self.supply.as_ref().map(|v| v.root.clone()) else { return };
         let Some(q) = self.quote_of(&root) else { return };
         if due_in(&mut self.filings, &q, FILING_FRESH_FOR) {
-            self.outbox.push(Request::Filing { symbol: q.clone(), contact: self.config.sec_contact.clone() });
+            self.outbox.push(Request::Filing { symbol: q.clone(), contact: self.config.sec_contact() });
         }
         if due_in(&mut self.peers, &q, FILING_FRESH_FOR) {
             self.outbox.push(Request::Peers { symbol: q.clone() });

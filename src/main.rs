@@ -139,7 +139,7 @@ fn check_feeds() -> Result<()> {
     // The supply chain sources: NVIDIA's latest 10-K from SEC EDGAR, and
     // Finnhub's supplier lists (paid plans).
     let config = Config::load().unwrap_or_default();
-    hub.request(data::Request::Filing { symbol: "NVDA".into(), contact: config.sec_contact });
+    hub.request(data::Request::Filing { symbol: "NVDA".into(), contact: config.sec_contact() });
     hub.request(data::Request::Peers { symbol: "NVDA".into() });
     pending += 2;
 
