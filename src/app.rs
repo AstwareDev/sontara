@@ -29,6 +29,28 @@ pub enum Panel {
 impl Panel {
     /// Order used by Tab / Shift+Tab: left to right, top to bottom.
     pub const ORDER: [Panel; 5] = [Panel::Watchlist, Panel::Chart, Panel::Stats, Panel::News, Panel::Movers];
+
+    /// The word for this panel on the command line (`sontara news`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Panel::Watchlist => "watchlist",
+            Panel::Chart => "chart",
+            Panel::Stats => "stats",
+            Panel::News => "news",
+            Panel::Movers => "movers",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Panel> {
+        match s.to_ascii_lowercase().as_str() {
+            "watchlist" | "watch" | "w" => Some(Panel::Watchlist),
+            "chart" | "gp" => Some(Panel::Chart),
+            "stats" | "keystats" | "signals" => Some(Panel::Stats),
+            "news" | "n" => Some(Panel::News),
+            "movers" | "mov" => Some(Panel::Movers),
+            _ => None,
+        }
+    }
 }
 
 pub struct Status {
@@ -67,6 +89,8 @@ pub struct App {
     pub news: HashMap<String, Cached<News>>,
     /// Market-wide gainers and losers (needs Alpaca keys).
     pub movers: Option<Cached<Movers>>,
+    /// Set when this window shows one panel only (`sontara news`).
+    pub solo: Option<Panel>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +200,7 @@ impl App {
             charts: HashMap::new(),
             news: HashMap::new(),
             movers: None,
+            solo: None,
         }
     }
 
@@ -503,6 +528,7 @@ impl App {
                 }
                 None => self.error(format!("Unknown study \"{s}\". Use box, ma, bb, or off.")),
             },
+            Command::Tab(which) => self.open_tab(which),
             Command::Keys => self.open_keys(false),
             Command::Help => self.show_help = true,
             Command::Quit => self.should_quit = true,
@@ -529,7 +555,32 @@ impl App {
         self.input = seed.to_string();
     }
 
+    /// Shows only `panel`, full screen. Used for windows opened with `tab`.
+    pub fn set_solo(&mut self, panel: Panel) {
+        self.solo = Some(panel);
+        self.focus = panel;
+        self.info(format!("{} only · q closes this window", panel_title(panel)));
+    }
+
+    /// Opens a panel (the focused one if none is named) in a new terminal.
+    fn open_tab(&mut self, which: Option<String>) {
+        let panel = match which.as_deref().map(Panel::parse) {
+            None => self.focus,
+            Some(Some(p)) => p,
+            Some(None) => {
+                return self.error("Which panel? Use watchlist, chart, stats, news or movers.");
+            }
+        };
+        match crate::launch::open(&[panel.key().to_string(), self.ticker.clone()]) {
+            Ok(place) => self.info(format!("Opened {} in {place}.", panel_title(panel))),
+            Err(e) => self.error(e),
+        }
+    }
+
     fn cycle_focus(&mut self, step: isize) {
+        if self.solo.is_some() {
+            return;
+        }
         let n = Panel::ORDER.len() as isize;
         let i = Panel::ORDER.iter().position(|p| *p == self.focus).unwrap_or(0) as isize;
         self.focus = Panel::ORDER[((i + step).rem_euclid(n)) as usize];
@@ -561,6 +612,16 @@ impl App {
 
     fn error(&mut self, text: impl Into<String>) {
         self.status = Status { text: text.into(), is_error: true };
+    }
+}
+
+fn panel_title(p: Panel) -> &'static str {
+    match p {
+        Panel::Watchlist => "Watchlist",
+        Panel::Chart => "Chart",
+        Panel::Stats => "Key stats",
+        Panel::News => "News",
+        Panel::Movers => "Movers",
     }
 }
 

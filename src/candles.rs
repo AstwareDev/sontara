@@ -177,9 +177,9 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
     // --- lines: bands, then averages, then the close in line mode
     let plot_line = |dots: &mut Dots, values: &dyn Fn(usize) -> Option<f64>, color: Color| {
         let mut prev: Option<(i32, i32)> = None;
-        for b in 0..buckets.len() {
+        for (b, g) in groups.iter().enumerate() {
             // A column shows its bucket's last value.
-            let i = groups[b].end - 1;
+            let i = g.end - 1;
             let Some(v) = values(i) else {
                 prev = None;
                 continue;
