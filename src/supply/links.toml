@@ -1,0 +1,1194 @@
+# Sontara's curated supply chain map.
+#
+# Every link says who supplies whom, with what, how much it matters, how
+# sure we are, and where the fact comes from. Nothing here is a guess
+# dressed up as a fact: a link that is only implied by how the industry
+# works is marked "inferred" and drawn faint.
+#
+# confidence:
+#   filed      stated in a regulatory filing (10-K, 20-F, S-1, 8-K, 6-K)
+#   announced  announced by at least one of the two companies
+#   reported   credible press reports, not confirmed by the companies
+#   inferred   follows from how the industry works; size unknown
+#
+# strength (how much the customer leans on this supplier, or the supplier
+# on this customer, whichever is larger):
+#   critical   hard or impossible to replace within a year
+#   major      large and hard to replace quickly
+#   minor      one of several sources
+#
+# share: a disclosed revenue share, as text, only when a filing gives it.
+# date: when the fact was published (YYYY-MM).
+#
+# Companies are keyed by their US ticker when they have one. Private
+# companies and foreign-only listings get a plain key and no live price.
+
+as_of = "2026-01"
+
+# ── AI labs ───────────────────────────────────────────────────────────
+
+[[company]]
+id = "ANTHROPIC"
+aliases = ["Anthropic"]
+name = "Anthropic"
+role = "AI lab: Claude models"
+sector = "lab"
+note = "Private: no public filings. Every link comes from company announcements."
+
+[[company]]
+id = "OPENAI"
+aliases = ["OpenAI"]
+name = "OpenAI"
+role = "AI lab: GPT models, ChatGPT"
+sector = "lab"
+note = "Private: no public filings. Commitments are multi-year and some are letters of intent."
+
+[[company]]
+id = "XAI"
+aliases = ["xAI"]
+name = "xAI"
+role = "AI lab: Grok models"
+sector = "lab"
+note = "Private. Its Colossus site in Memphis is described mostly by press reports."
+
+# ── Clouds and AI compute ─────────────────────────────────────────────
+
+[[company]]
+id = "AMZN"
+aliases = ["Amazon", "AWS", "Amazon Web Services"]
+name = "Amazon (AWS)"
+role = "Cloud, Trainium chips"
+sector = "cloud"
+quote = "AMZN"
+
+[[company]]
+id = "MSFT"
+aliases = ["Microsoft"]
+name = "Microsoft"
+role = "Azure cloud, Copilot"
+sector = "cloud"
+quote = "MSFT"
+
+[[company]]
+id = "GOOGL"
+aliases = ["Google", "Alphabet"]
+name = "Alphabet (Google)"
+role = "Google Cloud, TPUs"
+sector = "cloud"
+quote = "GOOGL"
+
+[[company]]
+id = "ORCL"
+aliases = ["Oracle"]
+name = "Oracle"
+role = "OCI cloud, Stargate sites"
+sector = "cloud"
+quote = "ORCL"
+
+[[company]]
+id = "META"
+aliases = ["Meta Platforms", "Meta"]
+name = "Meta"
+role = "Own AI data centers"
+sector = "cloud"
+quote = "META"
+
+[[company]]
+id = "CRWV"
+aliases = ["CoreWeave"]
+name = "CoreWeave"
+role = "GPU cloud"
+sector = "cloud"
+quote = "CRWV"
+note = "Microsoft was 62% of CoreWeave's 2024 revenue (S-1). Very concentrated."
+
+[[company]]
+id = "NBIS"
+aliases = ["Nebius"]
+name = "Nebius"
+role = "GPU cloud"
+sector = "cloud"
+quote = "NBIS"
+
+[[company]]
+id = "FLUIDSTACK"
+name = "Fluidstack"
+role = "AI data center builder"
+sector = "cloud"
+note = "Private."
+
+# ── Sites: land, buildings and grid hookups ───────────────────────────
+
+[[company]]
+id = "CRUSOE"
+name = "Crusoe"
+role = "Builds AI campuses (Abilene)"
+sector = "site"
+note = "Private."
+
+[[company]]
+id = "IREN"
+name = "IREN"
+role = "Owns powered sites, GPU cloud"
+sector = "site"
+quote = "IREN"
+
+[[company]]
+id = "APLD"
+name = "Applied Digital"
+role = "Owns and leases AI campuses"
+sector = "site"
+quote = "APLD"
+
+[[company]]
+id = "CORZ"
+name = "Core Scientific"
+role = "Owns powered sites, hosts GPUs"
+sector = "site"
+quote = "CORZ"
+
+[[company]]
+id = "GLXY"
+name = "Galaxy Digital"
+role = "Helios campus, Texas"
+sector = "site"
+quote = "GLXY"
+
+# ── Power ─────────────────────────────────────────────────────────────
+
+[[company]]
+id = "CEG"
+aliases = ["Constellation Energy"]
+name = "Constellation"
+role = "Largest US nuclear fleet"
+sector = "power"
+quote = "CEG"
+
+[[company]]
+id = "TLN"
+aliases = ["Talen"]
+name = "Talen Energy"
+role = "Susquehanna nuclear plant"
+sector = "power"
+quote = "TLN"
+
+[[company]]
+id = "NEE"
+aliases = ["NextEra"]
+name = "NextEra Energy"
+role = "Utility, renewables, nuclear"
+sector = "power"
+quote = "NEE"
+
+[[company]]
+id = "VST"
+aliases = ["Vistra"]
+name = "Vistra"
+role = "Power generator, nuclear"
+sector = "power"
+quote = "VST"
+
+[[company]]
+id = "OKLO"
+name = "Oklo"
+role = "Small nuclear reactors (planned)"
+sector = "power"
+quote = "OKLO"
+
+[[company]]
+id = "KAIROS"
+name = "Kairos Power"
+role = "Small nuclear reactors (planned)"
+sector = "power"
+note = "Private."
+
+[[company]]
+id = "GEV"
+aliases = ["GE Vernova"]
+name = "GE Vernova"
+role = "Gas turbines, grid equipment"
+sector = "power"
+quote = "GEV"
+
+[[company]]
+id = "SEI"
+name = "Solaris Energy"
+role = "Mobile gas turbines"
+sector = "power"
+quote = "SEI"
+
+[[company]]
+id = "TAIPOWER"
+name = "Taipower"
+role = "Taiwan's state utility"
+sector = "power"
+note = "State owned, not listed."
+
+# ── Servers ───────────────────────────────────────────────────────────
+
+[[company]]
+id = "DELL"
+aliases = ["Dell"]
+name = "Dell"
+role = "AI servers and racks"
+sector = "servers"
+quote = "DELL"
+
+[[company]]
+id = "SMCI"
+aliases = ["Super Micro", "Supermicro"]
+name = "Supermicro"
+role = "AI servers and racks"
+sector = "servers"
+quote = "SMCI"
+
+[[company]]
+id = "FOXCONN"
+aliases = ["Hon Hai", "Foxconn"]
+name = "Foxconn (Hon Hai)"
+role = "Builds boards and racks"
+sector = "servers"
+listing = "2317.TW"
+
+# ── Chips ─────────────────────────────────────────────────────────────
+
+[[company]]
+id = "NVDA"
+aliases = ["NVIDIA", "Nvidia"]
+name = "NVIDIA"
+role = "GPUs and AI systems"
+sector = "chips"
+quote = "NVDA"
+note = "Its 10-K names no AI customers: big direct buyers appear only as Customer A, B, C, and several are server builders rather than the clouds."
+
+[[company]]
+id = "AMD"
+aliases = ["Advanced Micro Devices", "AMD"]
+name = "AMD"
+role = "GPUs (Instinct), CPUs (EPYC)"
+sector = "chips"
+quote = "AMD"
+
+[[company]]
+id = "AVGO"
+aliases = ["Broadcom"]
+name = "Broadcom"
+role = "Custom AI chips, networking"
+sector = "chips"
+quote = "AVGO"
+
+[[company]]
+id = "INTC"
+aliases = ["Intel"]
+name = "Intel"
+role = "CPUs (Xeon), foundry"
+sector = "chips"
+quote = "INTC"
+
+[[company]]
+id = "MRVL"
+aliases = ["Marvell"]
+name = "Marvell"
+role = "Custom AI chips, networking"
+sector = "chips"
+quote = "MRVL"
+
+[[company]]
+id = "ARM"
+aliases = ["Arm Holdings", "Arm Limited", "Arm Ltd"]
+name = "Arm"
+role = "CPU designs it licenses"
+sector = "chips"
+quote = "ARM"
+
+[[company]]
+id = "AAPL"
+aliases = ["Apple"]
+name = "Apple"
+role = "Devices, own chip designs"
+sector = "chips"
+quote = "AAPL"
+
+# ── Memory ────────────────────────────────────────────────────────────
+
+[[company]]
+id = "SKHYNIX"
+aliases = ["SK hynix", "SK Hynix"]
+name = "SK hynix"
+role = "HBM memory leader"
+sector = "memory"
+listing = "000660.KS"
+
+[[company]]
+id = "SAMSUNG"
+aliases = ["Samsung"]
+name = "Samsung Electronics"
+role = "Memory, foundry"
+sector = "memory"
+listing = "005930.KS"
+
+[[company]]
+id = "MU"
+aliases = ["Micron"]
+name = "Micron"
+role = "HBM and DRAM"
+sector = "memory"
+quote = "MU"
+
+# ── Foundry ───────────────────────────────────────────────────────────
+
+[[company]]
+id = "TSM"
+aliases = ["TSMC", "Taiwan Semiconductor"]
+name = "TSMC"
+role = "Makes most leading-edge chips"
+sector = "foundry"
+quote = "TSM"
+listing = "2330.TW"
+note = "Makes nearly every leading-edge AI chip. Its largest customer was about a fifth of revenue in 2024 (20-F, unnamed)."
+
+# ── Chipmaking equipment ──────────────────────────────────────────────
+
+[[company]]
+id = "ASML"
+aliases = ["ASML"]
+name = "ASML"
+role = "Only maker of EUV scanners"
+sector = "equipment"
+quote = "ASML"
+note = "The world's only supplier of EUV lithography. No leading-edge chip is made without it."
+
+[[company]]
+id = "AMAT"
+aliases = ["Applied Materials"]
+name = "Applied Materials"
+role = "Deposition and etch tools"
+sector = "equipment"
+quote = "AMAT"
+
+[[company]]
+id = "LRCX"
+aliases = ["Lam Research"]
+name = "Lam Research"
+role = "Etch and deposition tools"
+sector = "equipment"
+quote = "LRCX"
+
+[[company]]
+id = "KLAC"
+aliases = ["KLA"]
+name = "KLA"
+role = "Inspection and metrology"
+sector = "equipment"
+quote = "KLAC"
+
+[[company]]
+id = "TEL"
+aliases = ["Tokyo Electron"]
+name = "Tokyo Electron"
+role = "Coaters, etch, deposition"
+sector = "equipment"
+listing = "8035.T"
+
+[[company]]
+id = "ZEISS"
+aliases = ["Zeiss", "ZEISS"]
+name = "Carl Zeiss SMT"
+role = "EUV mirrors and optics"
+sector = "equipment"
+note = "Private (Zeiss foundation). ASML owns 24.9% of Carl Zeiss SMT."
+
+[[company]]
+id = "TRUMPF"
+aliases = ["Trumpf", "TRUMPF"]
+name = "Trumpf"
+role = "EUV drive lasers"
+sector = "equipment"
+note = "Private, family owned."
+
+# ══ Links: supplier ──▶ customer ══════════════════════════════════════
+
+# ── Who Anthropic depends on ──
+
+[[link]]
+from = "AMZN"
+to = "ANTHROPIC"
+what = "Primary cloud and training partner; Trainium chips in Project Rainier"
+strength = "critical"
+confidence = "announced"
+source = "Anthropic and Amazon announcement; Amazon's investment raised to $8B"
+date = "2024-11"
+
+[[link]]
+from = "GOOGL"
+to = "ANTHROPIC"
+what = "Up to one million TPUs, well over a gigawatt of capacity from 2026"
+strength = "major"
+confidence = "announced"
+source = "Anthropic and Google Cloud announcement"
+date = "2025-10"
+
+[[link]]
+from = "MSFT"
+to = "ANTHROPIC"
+what = "Azure capacity: Anthropic committed to buy $30B of compute"
+strength = "major"
+confidence = "announced"
+source = "Microsoft, NVIDIA and Anthropic joint announcement"
+date = "2025-11"
+
+[[link]]
+from = "NVDA"
+to = "ANTHROPIC"
+what = "Up to 1 GW of Grace Blackwell and Vera Rubin systems; NVIDIA to invest up to $10B"
+strength = "major"
+confidence = "announced"
+source = "Microsoft, NVIDIA and Anthropic joint announcement"
+date = "2025-11"
+
+[[link]]
+from = "FLUIDSTACK"
+to = "ANTHROPIC"
+what = "Builds Anthropic's own data centers in Texas and New York ($50B plan)"
+strength = "major"
+confidence = "announced"
+source = "Anthropic announcement"
+date = "2025-11"
+
+# ── Who depends on Anthropic ──
+
+[[link]]
+from = "ANTHROPIC"
+to = "AMZN"
+what = "Claude models sold to AWS customers through Amazon Bedrock"
+strength = "major"
+confidence = "announced"
+source = "AWS and Anthropic announcements"
+date = "2023-09"
+
+[[link]]
+from = "ANTHROPIC"
+to = "GOOGL"
+what = "Claude models offered on Google Cloud Vertex AI"
+strength = "minor"
+confidence = "announced"
+source = "Google Cloud announcement"
+date = "2024-03"
+
+[[link]]
+from = "ANTHROPIC"
+to = "MSFT"
+what = "Claude models in Microsoft 365 Copilot and Microsoft Foundry"
+strength = "minor"
+confidence = "announced"
+source = "Microsoft announcements"
+date = "2025-11"
+
+# ── Who OpenAI depends on ──
+
+[[link]]
+from = "MSFT"
+to = "OPENAI"
+what = "Azure compute; OpenAI committed a further $250B of Azure. Microsoft holds about 27%"
+strength = "critical"
+confidence = "announced"
+source = "Microsoft and OpenAI announcement on OpenAI's recapitalization"
+date = "2025-10"
+
+[[link]]
+from = "ORCL"
+to = "OPENAI"
+what = "4.5 GW of Stargate data center capacity; press reports put it near $300B over five years"
+strength = "critical"
+confidence = "announced"
+source = "OpenAI announcement (4.5 GW); contract value from press reports"
+date = "2025-07"
+
+[[link]]
+from = "CRWV"
+to = "OPENAI"
+what = "GPU cloud contracts worth up to $22.4B in total"
+strength = "major"
+confidence = "filed"
+source = "CoreWeave 8-K filings and announcements (Mar, May, Sep 2025)"
+date = "2025-09"
+
+[[link]]
+from = "NVDA"
+to = "OPENAI"
+what = "At least 10 GW of NVIDIA systems; NVIDIA to invest up to $100B as each GW is deployed"
+strength = "critical"
+confidence = "announced"
+source = "NVIDIA and OpenAI letter of intent (not a final contract)"
+date = "2025-09"
+
+[[link]]
+from = "AMD"
+to = "OPENAI"
+what = "6 GW of Instinct GPUs from late 2026; OpenAI got a warrant for up to 160M AMD shares"
+strength = "major"
+confidence = "filed"
+source = "AMD 8-K and joint announcement"
+date = "2025-10"
+
+[[link]]
+from = "AVGO"
+to = "OPENAI"
+what = "10 GW of OpenAI-designed custom accelerators, 2026 to 2029"
+strength = "major"
+confidence = "announced"
+source = "Broadcom and OpenAI announcement"
+date = "2025-10"
+
+[[link]]
+from = "AMZN"
+to = "OPENAI"
+what = "$38B of AWS capacity over seven years"
+strength = "major"
+confidence = "announced"
+source = "AWS and OpenAI announcement"
+date = "2025-11"
+
+[[link]]
+from = "SKHYNIX"
+to = "OPENAI"
+what = "Stargate memory: letter of intent for DRAM wafers"
+strength = "minor"
+confidence = "announced"
+source = "OpenAI, Samsung and SK announcement (letters of intent)"
+date = "2025-10"
+
+[[link]]
+from = "SAMSUNG"
+to = "OPENAI"
+what = "Stargate memory: letter of intent for DRAM wafers"
+strength = "minor"
+confidence = "announced"
+source = "OpenAI, Samsung and SK announcement (letters of intent)"
+date = "2025-10"
+
+[[link]]
+from = "OPENAI"
+to = "MSFT"
+what = "OpenAI models in Azure OpenAI and Copilot; Microsoft keeps model rights through 2032"
+strength = "major"
+confidence = "announced"
+source = "Microsoft and OpenAI announcement"
+date = "2025-10"
+
+# ── Who xAI depends on ──
+
+[[link]]
+from = "NVDA"
+to = "XAI"
+what = "Hundreds of thousands of NVIDIA GPUs at Colossus, Memphis"
+strength = "critical"
+confidence = "reported"
+source = "Press reports; NVIDIA has referred to Colossus publicly"
+date = "2024-10"
+
+[[link]]
+from = "DELL"
+to = "XAI"
+what = "Builds GPU server racks for Colossus"
+strength = "major"
+confidence = "reported"
+source = "Press reports and executive posts"
+date = "2024-06"
+
+[[link]]
+from = "SMCI"
+to = "XAI"
+what = "Builds liquid-cooled GPU racks for Colossus"
+strength = "major"
+confidence = "reported"
+source = "Press reports"
+date = "2024-10"
+
+[[link]]
+from = "SEI"
+to = "XAI"
+what = "Mobile gas turbines powering Colossus sites"
+strength = "major"
+confidence = "reported"
+source = "Solaris Energy disclosures and press reports"
+date = "2025-07"
+
+# ── Clouds and their chips ──
+
+[[link]]
+from = "NVDA"
+to = "MSFT"
+what = "Data center GPUs and full rack systems"
+strength = "critical"
+confidence = "reported"
+source = "Widely reported as one of NVIDIA's largest buyers; not named in NVIDIA's 10-K"
+date = "2025-02"
+
+[[link]]
+from = "NVDA"
+to = "META"
+what = "Data center GPUs for training and serving Llama"
+strength = "critical"
+confidence = "reported"
+source = "Meta statements on GPU counts; not named in NVIDIA's 10-K"
+date = "2025-02"
+
+[[link]]
+from = "NVDA"
+to = "AMZN"
+what = "Data center GPUs for AWS instances"
+strength = "major"
+confidence = "announced"
+source = "AWS and NVIDIA product announcements"
+date = "2024-12"
+
+[[link]]
+from = "NVDA"
+to = "GOOGL"
+what = "Data center GPUs for Google Cloud, alongside Google's own TPUs"
+strength = "major"
+confidence = "announced"
+source = "Google Cloud and NVIDIA product announcements"
+date = "2025-04"
+
+[[link]]
+from = "NVDA"
+to = "ORCL"
+what = "GPU superclusters for OCI and Stargate"
+strength = "critical"
+confidence = "announced"
+source = "Oracle and NVIDIA announcements"
+date = "2025-03"
+
+[[link]]
+from = "NVDA"
+to = "CRWV"
+what = "Almost all of CoreWeave's GPUs; NVIDIA is also an investor and a customer"
+strength = "critical"
+confidence = "filed"
+source = "CoreWeave S-1: relies on NVIDIA as its main supplier"
+date = "2025-03"
+
+[[link]]
+from = "NVDA"
+to = "NBIS"
+what = "GPUs for Nebius clusters; NVIDIA is an investor"
+strength = "critical"
+confidence = "filed"
+source = "Nebius annual report (20-F)"
+date = "2025-04"
+
+[[link]]
+from = "AMD"
+to = "ORCL"
+what = "50,000 MI450 GPUs for OCI, from late 2026"
+strength = "minor"
+confidence = "announced"
+source = "Oracle and AMD announcement"
+date = "2025-10"
+
+[[link]]
+from = "AMD"
+to = "META"
+what = "Instinct MI300X GPUs for Llama inference"
+strength = "minor"
+confidence = "announced"
+source = "AMD and Meta statements at AMD's AI event"
+date = "2024-10"
+
+[[link]]
+from = "AMD"
+to = "MSFT"
+what = "Instinct MI300X GPUs for Azure"
+strength = "minor"
+confidence = "announced"
+source = "Microsoft Azure ND MI300X announcement"
+date = "2024-05"
+
+[[link]]
+from = "AVGO"
+to = "GOOGL"
+what = "Co-designs and supplies Google's TPU chips"
+strength = "critical"
+confidence = "reported"
+source = "Widely reported; Broadcom does not name its custom chip customers"
+date = "2025-06"
+
+[[link]]
+from = "AVGO"
+to = "META"
+what = "Co-designs Meta's MTIA accelerators"
+strength = "minor"
+confidence = "reported"
+source = "Press reports"
+date = "2025-03"
+
+[[link]]
+from = "MRVL"
+to = "AMZN"
+what = "Custom AI chip work (Trainium) and networking; five-year agreement"
+strength = "major"
+confidence = "announced"
+source = "Marvell and AWS announcement"
+date = "2024-12"
+
+[[link]]
+from = "ARM"
+to = "AMZN"
+what = "Arm designs under Graviton CPUs"
+strength = "minor"
+confidence = "announced"
+source = "AWS Graviton announcements"
+date = "2024-12"
+
+[[link]]
+from = "INTC"
+to = "DELL"
+what = "Xeon CPUs in PowerEdge servers"
+strength = "major"
+confidence = "inferred"
+source = "Dell product line; volume not disclosed"
+date = "2025-06"
+
+[[link]]
+from = "AMD"
+to = "DELL"
+what = "EPYC CPUs and Instinct GPUs in PowerEdge servers"
+strength = "minor"
+confidence = "inferred"
+source = "Dell product line; volume not disclosed"
+date = "2025-06"
+
+[[link]]
+from = "NVDA"
+to = "DELL"
+what = "GPUs and NVL72 rack designs Dell builds and sells"
+strength = "critical"
+confidence = "announced"
+source = "Dell AI Factory with NVIDIA announcements"
+date = "2025-05"
+
+[[link]]
+from = "NVDA"
+to = "SMCI"
+what = "GPUs and rack designs Supermicro builds and sells"
+strength = "critical"
+confidence = "announced"
+source = "Supermicro and NVIDIA announcements"
+date = "2025-03"
+
+# ── Data center sites and builders ──
+
+[[link]]
+from = "CRWV"
+to = "MSFT"
+what = "GPU cloud capacity for Microsoft (and OpenAI through Microsoft)"
+strength = "critical"
+confidence = "filed"
+source = "CoreWeave S-1"
+share = "62% of CoreWeave's 2024 revenue"
+date = "2025-03"
+
+[[link]]
+from = "CRWV"
+to = "META"
+what = "AI compute contract worth up to $14.2B, through 2031"
+strength = "major"
+confidence = "filed"
+source = "CoreWeave 8-K"
+date = "2025-09"
+
+[[link]]
+from = "NBIS"
+to = "MSFT"
+what = "GPU capacity from Vineland, New Jersey: $17.4B, up to $19.4B"
+strength = "critical"
+confidence = "filed"
+source = "Nebius 6-K"
+date = "2025-09"
+
+[[link]]
+from = "IREN"
+to = "MSFT"
+what = "Five-year, $9.7B AI cloud contract at Childress, Texas"
+strength = "critical"
+confidence = "announced"
+source = "IREN announcement"
+date = "2025-11"
+
+[[link]]
+from = "DELL"
+to = "IREN"
+what = "About $5.8B of GB300 systems for the Microsoft contract"
+strength = "critical"
+confidence = "announced"
+source = "IREN announcement"
+date = "2025-11"
+
+[[link]]
+from = "DELL"
+to = "CRWV"
+what = "First GB300 NVL72 racks delivered; rack builder for CoreWeave"
+strength = "major"
+confidence = "announced"
+source = "Dell and CoreWeave announcement"
+date = "2025-07"
+
+[[link]]
+from = "APLD"
+to = "CRWV"
+what = "Leases 400 MW at Polaris Forge, Ellendale, North Dakota (about $11B over 15 years)"
+strength = "major"
+confidence = "announced"
+source = "Applied Digital announcements"
+date = "2025-08"
+
+[[link]]
+from = "CORZ"
+to = "CRWV"
+what = "Hosts about 590 MW of CoreWeave capacity on 12-year contracts (takeover voted down Oct 2025)"
+strength = "major"
+confidence = "filed"
+source = "Core Scientific 10-K and 8-K filings"
+date = "2025-10"
+
+[[link]]
+from = "GLXY"
+to = "CRWV"
+what = "Leases 800 MW at the Helios campus, Texas"
+strength = "major"
+confidence = "announced"
+source = "Galaxy announcements"
+date = "2025-08"
+
+[[link]]
+from = "CRUSOE"
+to = "ORCL"
+what = "Builds the Stargate campus in Abilene, Texas that Oracle runs for OpenAI"
+strength = "critical"
+confidence = "announced"
+source = "Crusoe and OpenAI announcements"
+date = "2025-07"
+
+[[link]]
+from = "GEV"
+to = "CRUSOE"
+what = "Gas turbines for on-site power at Crusoe campuses"
+strength = "major"
+confidence = "reported"
+source = "Crusoe statements and press reports"
+date = "2025-06"
+
+# ── Power ──
+
+[[link]]
+from = "CEG"
+to = "MSFT"
+what = "20-year deal to restart Three Mile Island Unit 1 (Crane Clean Energy Center), 835 MW"
+strength = "major"
+confidence = "announced"
+source = "Constellation announcement"
+date = "2024-09"
+
+[[link]]
+from = "CEG"
+to = "META"
+what = "20-year deal for the Clinton nuclear plant's output from 2027"
+strength = "major"
+confidence = "announced"
+source = "Constellation announcement"
+date = "2025-06"
+
+[[link]]
+from = "TLN"
+to = "AMZN"
+what = "1.92 GW from the Susquehanna nuclear plant through 2042 (about $18B)"
+strength = "major"
+confidence = "filed"
+source = "Talen 8-K and announcement"
+date = "2025-06"
+
+[[link]]
+from = "NEE"
+to = "GOOGL"
+what = "Restart of the Duane Arnold nuclear plant in Iowa, 25-year deal"
+strength = "major"
+confidence = "announced"
+source = "NextEra and Google announcement"
+date = "2025-10"
+
+[[link]]
+from = "KAIROS"
+to = "GOOGL"
+what = "Small modular reactors, up to 500 MW by 2035"
+strength = "minor"
+confidence = "announced"
+source = "Google and Kairos announcement"
+date = "2024-10"
+
+[[link]]
+from = "VST"
+to = "META"
+what = "Power from Vistra nuclear plants in Ohio and Pennsylvania, 20-year deals"
+strength = "major"
+confidence = "reported"
+source = "Reports of Meta's nuclear agreements"
+date = "2026-01"
+
+[[link]]
+from = "OKLO"
+to = "META"
+what = "Planned power from Oklo reactors in Ohio"
+strength = "minor"
+confidence = "reported"
+source = "Reports of Meta's nuclear agreements"
+date = "2026-01"
+
+[[link]]
+from = "TAIPOWER"
+to = "TSM"
+what = "Grid power: TSMC uses roughly 8 to 9% of Taiwan's electricity"
+strength = "critical"
+confidence = "reported"
+source = "TSMC sustainability report and Taiwan press"
+date = "2025-06"
+
+# ── Inside the AI server ──
+
+[[link]]
+from = "TSM"
+to = "NVDA"
+what = "Makes NVIDIA's data center GPUs and packages them with CoWoS"
+strength = "critical"
+confidence = "filed"
+source = "NVIDIA 10-K: uses foundries such as TSMC and Samsung"
+date = "2025-02"
+
+[[link]]
+from = "SKHYNIX"
+to = "NVDA"
+what = "Main supplier of HBM memory stacked next to the GPU"
+strength = "critical"
+confidence = "reported"
+source = "SK hynix earnings calls and press reports"
+date = "2025-07"
+
+[[link]]
+from = "MU"
+to = "NVDA"
+what = "HBM3E memory for H200 and Blackwell"
+strength = "major"
+confidence = "announced"
+source = "Micron announcements"
+date = "2024-02"
+
+[[link]]
+from = "SAMSUNG"
+to = "NVDA"
+what = "HBM3E after long qualification; small share so far"
+strength = "minor"
+confidence = "reported"
+source = "Press reports"
+date = "2025-10"
+
+[[link]]
+from = "SAMSUNG"
+to = "AMD"
+what = "HBM3E memory for Instinct MI350"
+strength = "major"
+confidence = "announced"
+source = "AMD product disclosures"
+date = "2025-06"
+
+[[link]]
+from = "FOXCONN"
+to = "NVDA"
+what = "Builds GPU boards and GB200 racks"
+strength = "major"
+confidence = "filed"
+source = "NVIDIA 10-K names Hon Hai among its contract manufacturers"
+date = "2025-02"
+
+[[link]]
+from = "ARM"
+to = "NVDA"
+what = "Arm cores licensed for Grace and Vera CPUs"
+strength = "minor"
+confidence = "announced"
+source = "NVIDIA product announcements"
+date = "2024-03"
+
+[[link]]
+from = "INTC"
+to = "NVDA"
+what = "Custom x86 CPUs for NVIDIA AI platforms; NVIDIA invested $5B in Intel"
+strength = "minor"
+confidence = "announced"
+source = "NVIDIA and Intel announcement"
+date = "2025-09"
+
+[[link]]
+from = "TSM"
+to = "AMD"
+what = "Makes substantially all of AMD's leading-edge chips"
+strength = "critical"
+confidence = "filed"
+source = "AMD 10-K"
+date = "2025-02"
+
+[[link]]
+from = "TSM"
+to = "AVGO"
+what = "Makes Broadcom's custom accelerators and networking chips"
+strength = "critical"
+confidence = "filed"
+source = "Broadcom 10-K"
+date = "2024-12"
+
+[[link]]
+from = "TSM"
+to = "MRVL"
+what = "Makes Marvell's advanced chips"
+strength = "critical"
+confidence = "filed"
+source = "Marvell 10-K"
+date = "2025-03"
+
+[[link]]
+from = "TSM"
+to = "INTC"
+what = "Makes compute tiles for Lunar Lake and Arrow Lake CPUs"
+strength = "major"
+confidence = "announced"
+source = "Intel product disclosures"
+date = "2024-09"
+
+[[link]]
+from = "TSM"
+to = "AMZN"
+what = "Makes Trainium and Graviton chips designed by Amazon's Annapurna Labs"
+strength = "critical"
+confidence = "reported"
+source = "Press reports"
+date = "2024-12"
+
+[[link]]
+from = "TSM"
+to = "AAPL"
+what = "Makes all of Apple's A and M series chips"
+strength = "critical"
+confidence = "reported"
+source = "TSMC 20-F lists its largest customer unnamed; widely reported to be Apple"
+share = "about a fifth of TSMC's 2024 revenue (largest customer)"
+date = "2025-04"
+
+# ── The machines that make the chips ──
+
+[[link]]
+from = "ASML"
+to = "TSM"
+what = "EUV lithography scanners, the only ones in the world, for 7nm and below"
+strength = "critical"
+confidence = "announced"
+source = "ASML and TSMC disclosures"
+date = "2025-01"
+
+[[link]]
+from = "ASML"
+to = "SAMSUNG"
+what = "EUV scanners for leading-edge memory and foundry"
+strength = "critical"
+confidence = "announced"
+source = "ASML and Samsung disclosures"
+date = "2025-01"
+
+[[link]]
+from = "ASML"
+to = "INTC"
+what = "EUV scanners, including the first High-NA EUV tools"
+strength = "critical"
+confidence = "announced"
+source = "Intel and ASML announcements"
+date = "2024-04"
+
+[[link]]
+from = "ASML"
+to = "SKHYNIX"
+what = "EUV scanners for advanced DRAM"
+strength = "critical"
+confidence = "announced"
+source = "SK hynix disclosures"
+date = "2024-06"
+
+[[link]]
+from = "ASML"
+to = "MU"
+what = "EUV scanners for Micron's 1-gamma DRAM"
+strength = "critical"
+confidence = "announced"
+source = "Micron announcements"
+date = "2025-02"
+
+[[link]]
+from = "AMAT"
+to = "TSM"
+what = "Deposition, etch and other wafer tools"
+strength = "major"
+confidence = "reported"
+source = "TSMC is among Applied's largest customers"
+date = "2025-01"
+
+[[link]]
+from = "LRCX"
+to = "TSM"
+what = "Etch and deposition tools"
+strength = "major"
+confidence = "reported"
+source = "TSMC is among Lam's largest customers"
+date = "2025-01"
+
+[[link]]
+from = "LRCX"
+to = "SAMSUNG"
+what = "Etch and deposition tools, heavily for memory"
+strength = "major"
+confidence = "reported"
+source = "Samsung is among Lam's largest customers"
+date = "2025-01"
+
+[[link]]
+from = "KLAC"
+to = "TSM"
+what = "Wafer inspection and metrology"
+strength = "major"
+confidence = "reported"
+source = "TSMC is among KLA's largest customers"
+date = "2025-01"
+
+[[link]]
+from = "TEL"
+to = "TSM"
+what = "Coater/developers used with every EUV scanner, plus etch and deposition"
+strength = "major"
+confidence = "reported"
+source = "Industry reports"
+date = "2025-01"
+
+[[link]]
+from = "ZEISS"
+to = "ASML"
+what = "Sole supplier of the mirrors and optics in every EUV scanner"
+strength = "critical"
+confidence = "filed"
+source = "ASML annual report (20-F)"
+date = "2025-02"
+
+[[link]]
+from = "TRUMPF"
+to = "ASML"
+what = "High-power CO2 lasers that create EUV light"
+strength = "critical"
+confidence = "announced"
+source = "ASML and Trumpf disclosures"
+date = "2024-06"

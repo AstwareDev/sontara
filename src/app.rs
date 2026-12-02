@@ -9,6 +9,7 @@ use ratatui::layout::{Position, Rect};
 use crate::candles::ChartStyle;
 use crate::command::{self, Command, Range};
 use crate::config::Config;
+use crate::data::edgar::Filing;
 use crate::data::fundamentals::Fundamentals;
 use crate::data::history::History;
 use crate::data::movers::Movers;
@@ -18,6 +19,7 @@ use crate::keys_form::{FormAction, KeysForm};
 use crate::portfolio::{self, Portfolio};
 use crate::sample;
 use crate::studies::Study;
+use crate::supply::{self, Company, Edge, Graph, Peer, TreeRow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -27,12 +29,15 @@ pub enum Panel {
     Stats,
     News,
     Movers,
+    /// The supply chain map. Takes the place of chart, stats, news and
+    /// movers while it is open.
+    Supply,
 }
 
 impl Panel {
     /// Order used by Tab / Shift+Tab: left to right, top to bottom.
-    pub const ORDER: [Panel; 6] =
-        [Panel::Watchlist, Panel::Portfolio, Panel::Chart, Panel::Stats, Panel::News, Panel::Movers];
+    pub const ORDER: [Panel; 7] =
+        [Panel::Watchlist, Panel::Portfolio, Panel::Chart, Panel::Stats, Panel::News, Panel::Movers, Panel::Supply];
 
     /// The word for this panel on the command line (`sontara news`).
     pub fn key(self) -> &'static str {
@@ -43,6 +48,7 @@ impl Panel {
             Panel::Stats => "stats",
             Panel::News => "news",
             Panel::Movers => "movers",
+            Panel::Supply => "supply",
         }
     }
 
@@ -54,6 +60,7 @@ impl Panel {
             "stats" | "keystats" | "signals" => Some(Panel::Stats),
             "news" | "n" => Some(Panel::News),
             "movers" | "mov" => Some(Panel::Movers),
+            "supply" | "sc" | "chain" | "deps" => Some(Panel::Supply),
             _ => None,
         }
     }
@@ -105,7 +112,40 @@ pub struct App {
     pub portfolio: Portfolio,
     /// Highlighted row in the portfolio panel.
     pub pf_selected: usize,
+    /// The supply chain map, while it is open.
+    pub supply: Option<SupplyView>,
+    /// Quotable parts of each company's latest annual report (SEC EDGAR).
+    pub filings: HashMap<String, Cached<Filing>>,
+    /// Finnhub's supplier and customer lists (paid plans only).
+    pub peers: HashMap<String, Cached<Vec<Peer>>>,
 }
+
+/// Where the supply chain map is looking, and what is highlighted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SupplyView {
+    /// The company in the middle (a key from the map, or a ticker).
+    pub root: String,
+    /// Companies visited before, for Backspace.
+    pub back: Vec<String>,
+    /// Map view: false = the suppliers side, true = the customers side.
+    pub downstream: bool,
+    /// Highlighted row on each side.
+    pub sel: [usize; 2],
+    /// Tree view instead of the map.
+    pub tree: bool,
+    pub tree_sel: usize,
+}
+
+impl SupplyView {
+    fn new(root: String, tree: bool) -> Self {
+        Self { root, back: Vec::new(), downstream: false, sel: [0, 0], tree, tree_sel: 0 }
+    }
+}
+
+/// How many steps the tree view follows the chain.
+pub const TREE_DEPTH: usize = 5;
+/// Most neighbours that get live prices, to stay inside free feed limits.
+const SUPPLY_PRICED: usize = 20;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Load<T> {
@@ -174,6 +214,8 @@ fn chart_fresh_for(range: Range) -> Duration {
 const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 const MOVERS_FRESH_FOR: Duration = Duration::from_secs(2 * 60);
 const FUNDAMENTALS_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+/// Annual reports and supplier lists change a few times a year.
+const FILING_FRESH_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Where a displayed price comes from, so the screen can label it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +262,9 @@ impl App {
             fundamentals: HashMap::new(),
             portfolio: Portfolio::default(),
             pf_selected: 0,
+            supply: None,
+            filings: HashMap::new(),
+            peers: HashMap::new(),
         }
     }
 
@@ -245,6 +290,12 @@ impl App {
             Update::Movers(result) => self.movers = Some(Cached::new(loaded(result))),
             Update::Fundamentals { symbol, result } => {
                 self.fundamentals.insert(symbol, Cached::new(loaded(result)));
+            }
+            Update::Filing { symbol, result } => {
+                self.filings.insert(symbol, Cached::new(loaded(result)));
+            }
+            Update::Peers { symbol, result } => {
+                self.peers.insert(symbol, Cached::new(loaded(result)));
             }
             Update::Feed(feed, state) => {
                 let was_down = matches!(self.feeds.get(&feed), Some(FeedState::Down(_)));
@@ -296,6 +347,7 @@ impl App {
         if due(&mut self.movers, MOVERS_FRESH_FOR) {
             self.outbox.push(Request::Movers);
         }
+        self.request_supply();
         // Company numbers are for stocks; they change slowly.
         if !crypto::is_crypto(&self.ticker)
             && due_in(&mut self.fundamentals, &self.ticker.clone(), FUNDAMENTALS_FRESH_FOR)
@@ -343,7 +395,7 @@ impl App {
     /// Watchlist plus the open ticker: everything that needs a price.
     fn followed(&self) -> Vec<String> {
         let mut list = self.config.watchlist.clone();
-        for s in self.portfolio.symbols().into_iter().chain([self.ticker.clone()]) {
+        for s in self.portfolio.symbols().into_iter().chain([self.ticker.clone()]).chain(self.supply_quotes()) {
             if !list.contains(&s) {
                 list.push(s);
             }
@@ -436,6 +488,7 @@ impl App {
             }
             KeyCode::Tab => self.cycle_focus(1),
             KeyCode::BackTab => self.cycle_focus(-1),
+            _ if self.focus == Panel::Supply && self.supply.is_some() && self.on_supply_key(key) => {}
             KeyCode::Up if self.focus == Panel::News => self.move_news(-1),
             KeyCode::Down if self.focus == Panel::News => self.move_news(1),
             KeyCode::Enter if self.focus == Panel::News => self.open_story(),
@@ -497,6 +550,8 @@ impl App {
                     }
                 }
             }
+            MouseEventKind::ScrollDown if panel == Panel::Supply => self.move_supply(1),
+            MouseEventKind::ScrollUp if panel == Panel::Supply => self.move_supply(-1),
             MouseEventKind::ScrollDown if panel == Panel::News => self.move_news(1),
             MouseEventKind::ScrollUp if panel == Panel::News => self.move_news(-1),
             MouseEventKind::ScrollDown if panel == Panel::Watchlist => self.move_selection(1),
@@ -574,6 +629,7 @@ impl App {
                 }
                 None => self.error(format!("Unknown study \"{s}\". Use box, ma, bb, or off.")),
             },
+            Command::Supply(query, tree) => self.open_supply(query, tree),
             Command::Tab(which) => self.open_tab(which),
             Command::Hold(h) => self.hold(h),
             Command::Keys => self.open_keys(false),
@@ -583,6 +639,11 @@ impl App {
     }
 
     fn open(&mut self, ticker: String) {
+        if self.solo == Some(Panel::Supply) {
+            // A supply-only window: a typed ticker re-centres the map.
+            return self.open_supply(Some(ticker), None);
+        }
+        self.supply = None;
         if let Some(i) = self.config.watchlist.iter().position(|t| t == &ticker) {
             self.selected = i;
         }
@@ -693,6 +754,9 @@ impl App {
 
     /// Shows only `panel`, full screen. Used for windows opened with `tab`.
     pub fn set_solo(&mut self, panel: Panel) {
+        if panel == Panel::Supply && self.supply.is_none() {
+            self.open_supply(Some(self.ticker.clone()), None);
+        }
         self.solo = Some(panel);
         self.focus = panel;
         self.info(format!("{} only · q closes this window", panel_title(panel)));
@@ -704,10 +768,14 @@ impl App {
             None => self.focus,
             Some(Some(p)) => p,
             Some(None) => {
-                return self.error("Which panel? Use watchlist, portfolio, chart, stats, news or movers.");
+                return self.error("Which panel? Use watchlist, portfolio, chart, stats, news, movers or supply.");
             }
         };
-        match crate::launch::open(&[panel.key().to_string(), self.ticker.clone()]) {
+        let subject = match (&self.supply, panel) {
+            (Some(v), Panel::Supply) => v.root.clone(),
+            _ => self.ticker.clone(),
+        };
+        match crate::launch::open(&[panel.key().to_string(), subject]) {
             Ok(place) => self.info(format!("Opened {} in {place}.", panel_title(panel))),
             Err(e) => self.error(e),
         }
@@ -717,9 +785,10 @@ impl App {
         if self.solo.is_some() {
             return;
         }
-        let n = Panel::ORDER.len() as isize;
-        let i = Panel::ORDER.iter().position(|p| *p == self.focus).unwrap_or(0) as isize;
-        self.focus = Panel::ORDER[((i + step).rem_euclid(n)) as usize];
+        let order = self.panels();
+        let n = order.len() as isize;
+        let i = order.iter().position(|p| *p == self.focus).unwrap_or(0) as isize;
+        self.focus = order[((i + step).rem_euclid(n)) as usize];
     }
 
     fn move_selection(&mut self, step: isize) {
@@ -733,6 +802,243 @@ impl App {
     fn shift_range(&mut self, step: isize) {
         let i = Range::ALL.iter().position(|r| *r == self.range).unwrap_or(0) as isize;
         self.range = Range::ALL[(i + step).clamp(0, Range::ALL.len() as isize - 1) as usize];
+    }
+
+    /// The panels on screen, in Tab order. The supply map replaces the
+    /// chart, stats, news and movers while it is open.
+    pub fn panels(&self) -> Vec<Panel> {
+        if let Some(p) = self.solo {
+            return vec![p];
+        }
+        Panel::ORDER
+            .into_iter()
+            .filter(|p| match p {
+                Panel::Watchlist | Panel::Portfolio => true,
+                Panel::Supply => self.supply.is_some(),
+                _ => self.supply.is_none(),
+            })
+            .collect()
+    }
+
+    /// Opens the supply chain map on a company (the open ticker if none
+    /// is named), as a map or a tree.
+    fn open_supply(&mut self, query: Option<String>, tree: Option<bool>) {
+        let graph = Graph::curated();
+        let query = query.or_else(|| self.supply.as_ref().map(|v| v.root.clone())).unwrap_or(self.ticker.clone());
+        let root = match graph.find(&query) {
+            Some(c) => c.id.clone(),
+            None if crypto::is_crypto(&query) => {
+                return self.error(format!("{query} is a coin, so it has no suppliers to map. Try supply NVDA."));
+            }
+            None => query.to_ascii_uppercase(),
+        };
+        let tree = tree.or(self.supply.as_ref().map(|v| v.tree)).unwrap_or(false);
+        match &mut self.supply {
+            Some(v) if v.root == root => v.tree = tree,
+            Some(v) => {
+                let old = std::mem::replace(v, SupplyView::new(root.clone(), tree));
+                v.back = old.back;
+                v.back.push(old.root);
+            }
+            None => self.supply = Some(SupplyView::new(root.clone(), tree)),
+        }
+        self.focus = Panel::Supply;
+        if graph.company(&root).is_some() {
+            self.info(format!(
+                "Supply chain of {}. ↑↓ pick, ←→ suppliers or customers, Enter follow, Backspace back, Space {}.",
+                self.supply_company(&root).name,
+                if tree { "map" } else { "tree" }
+            ));
+        } else {
+            self.info(format!("{root} isn't in the curated map yet. Reading its annual report from SEC EDGAR…"));
+        }
+    }
+
+    /// A company by key: from the curated map, else a bare one from its ticker.
+    pub fn supply_company(&self, id: &str) -> Company {
+        if let Some(c) = Graph::curated().company(id) {
+            return c.clone();
+        }
+        let name = match self.fundamentals.get(id).map(|c| &c.state) {
+            Some(Load::Ready(f)) => f.name.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
+        Company::bare(id, &name, "")
+    }
+
+    /// The US ticker to look a company up by, if it has one.
+    fn quote_of(&self, id: &str) -> Option<String> {
+        match Graph::curated().company(id) {
+            Some(c) => c.quote.clone(),
+            None => Some(id.to_string()),
+        }
+    }
+
+    pub fn filing_of(&self, id: &str) -> Option<&Load<Filing>> {
+        self.quote_of(id).and_then(|q| self.filings.get(&q)).map(|c| &c.state)
+    }
+
+    pub fn peers_of(&self, id: &str) -> Option<&Load<Vec<Peer>>> {
+        self.quote_of(id).and_then(|q| self.peers.get(&q)).map(|c| &c.state)
+    }
+
+    /// Suppliers (upstream) or customers of a company from every source:
+    /// the curated map, its own annual report, then Finnhub.
+    pub fn supply_edges(&self, id: &str, upstream: bool) -> Vec<Edge> {
+        let graph = Graph::curated();
+        let mut edges = graph.edges(id, upstream);
+        if let Some(Load::Ready(f)) = self.filing_of(id) {
+            edges = supply::merge_edges(edges, supply::filing_edges(graph, id, f, upstream));
+        }
+        if let Some(Load::Ready(p)) = self.peers_of(id) {
+            edges = supply::merge(edges, p, id, upstream);
+        }
+        edges
+    }
+
+    /// The tree view's rows: everything upstream, then everything downstream.
+    pub fn supply_tree(&self) -> Vec<(bool, TreeRow)> {
+        let Some(v) = &self.supply else { return Vec::new() };
+        let edges = |id: &str, up: bool| self.supply_edges(id, up);
+        let up = supply::tree(&v.root, true, TREE_DEPTH, &edges).into_iter().map(|r| (true, r));
+        let down = supply::tree(&v.root, false, TREE_DEPTH, &edges).into_iter().map(|r| (false, r));
+        up.chain(down).collect()
+    }
+
+    /// The highlighted link, in either view.
+    pub fn supply_selected(&self) -> Option<(bool, Edge)> {
+        let v = self.supply.as_ref()?;
+        if v.tree {
+            let rows = self.supply_tree();
+            let (up, r) = rows.into_iter().nth(v.tree_sel)?;
+            Some((up, r.edge))
+        } else {
+            let up = !v.downstream;
+            let list = self.supply_edges(&v.root, up);
+            let i = v.sel[usize::from(v.downstream)].min(list.len().saturating_sub(1));
+            list.into_iter().nth(i).map(|e| (up, e))
+        }
+    }
+
+    /// Asks for the centre company's annual report and Finnhub lists.
+    fn request_supply(&mut self) {
+        let Some(root) = self.supply.as_ref().map(|v| v.root.clone()) else { return };
+        let Some(q) = self.quote_of(&root) else { return };
+        if due_in(&mut self.filings, &q, FILING_FRESH_FOR) {
+            self.outbox.push(Request::Filing { symbol: q.clone(), contact: self.config.sec_contact.clone() });
+        }
+        if due_in(&mut self.peers, &q, FILING_FRESH_FOR) {
+            self.outbox.push(Request::Peers { symbol: q.clone() });
+        }
+        // Not curated: get its name from the company profile too.
+        if Graph::curated().company(&root).is_none() && due_in(&mut self.fundamentals, &q, FUNDAMENTALS_FRESH_FOR) {
+            self.outbox.push(Request::Fundamentals { symbol: q });
+        }
+    }
+
+    /// US tickers on the open map, centre first, for live prices.
+    fn supply_quotes(&self) -> Vec<String> {
+        let Some(v) = &self.supply else { return Vec::new() };
+        let mut ids = vec![v.root.clone()];
+        for up in [true, false] {
+            ids.extend(self.supply_edges(&v.root, up).into_iter().map(|e| e.other.id));
+        }
+        let mut out: Vec<String> = Vec::new();
+        for id in ids {
+            if let Some(q) = self.supply_company(&id).quote
+                && !out.contains(&q)
+            {
+                out.push(q);
+            }
+        }
+        out.truncate(SUPPLY_PRICED);
+        out
+    }
+
+    /// Keys for the supply map. Returns false for keys it doesn't use.
+    fn on_supply_key(&mut self, key: KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Up => self.move_supply(-1),
+            KeyCode::Down => self.move_supply(1),
+            KeyCode::PageUp => self.move_supply(-10),
+            KeyCode::PageDown => self.move_supply(10),
+            KeyCode::Left | KeyCode::Right => {
+                if let Some(v) = &mut self.supply
+                    && !v.tree
+                {
+                    v.downstream = key.code == KeyCode::Right;
+                }
+            }
+            KeyCode::Char(' ') => {
+                if let Some(v) = &mut self.supply {
+                    v.tree = !v.tree;
+                }
+            }
+            KeyCode::Enter => {
+                if let Some((_, e)) = self.supply_selected() {
+                    self.open_supply(Some(e.other.id), None);
+                }
+            }
+            KeyCode::Backspace => {
+                let prev = self.supply.as_mut().and_then(|v| v.back.pop());
+                match prev {
+                    Some(p) => {
+                        let tree = self.supply.as_ref().is_some_and(|v| v.tree);
+                        let back = self.supply.as_ref().map(|v| v.back.clone()).unwrap_or_default();
+                        let mut v = SupplyView::new(p, tree);
+                        v.back = back;
+                        self.supply = Some(v);
+                        let name = self.supply.as_ref().map(|v| self.supply_company(&v.root).name).unwrap_or_default();
+                        self.info(format!("Back to {name}."));
+                    }
+                    None => self.info("This is where you started. Esc closes the map."),
+                }
+            }
+            KeyCode::Char('o') if ctrl => self.open_filings(),
+            KeyCode::Esc if self.solo.is_none() => {
+                self.supply = None;
+                self.focus = Panel::Chart;
+                self.info("Closed the supply chain map.");
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn move_supply(&mut self, step: isize) {
+        self.focus = Panel::Supply;
+        let len = match &self.supply {
+            Some(v) if v.tree => self.supply_tree().len(),
+            Some(v) => self.supply_edges(&v.root, !v.downstream).len(),
+            None => return,
+        };
+        let last = len.saturating_sub(1) as isize;
+        if let Some(v) = &mut self.supply {
+            let slot = if v.tree { &mut v.tree_sel } else { &mut v.sel[usize::from(v.downstream)] };
+            *slot = (*slot as isize + step).clamp(0, last) as usize;
+        }
+    }
+
+    /// Opens the highlighted company's SEC filings (or the centre
+    /// company's latest annual report) in the browser, to check a link.
+    fn open_filings(&mut self) {
+        let Some(v) = &self.supply else { return };
+        let url = match self.supply_selected() {
+            Some((_, e)) if e.link.confidence == supply::Confidence::Extracted => match self.filing_of(&v.root) {
+                Some(Load::Ready(f)) => Some(f.url.clone()),
+                _ => None,
+            },
+            Some((_, e)) => e.other.filings_url(),
+            None => self.supply_company(&v.root).filings_url(),
+        };
+        match url {
+            None => self.error("This company doesn't file with the SEC; its source is named on screen."),
+            Some(u) => match crate::launch::open_url(&u) {
+                Ok(()) => self.info("Opened the SEC filings in your browser."),
+                Err(e) => self.error(e),
+            },
+        }
     }
 
     fn save_config(&mut self, ok: String) {
@@ -777,6 +1083,7 @@ fn panel_title(p: Panel) -> &'static str {
         Panel::Stats => "Key stats",
         Panel::News => "News",
         Panel::Movers => "Movers",
+        Panel::Supply => "Supply chain",
     }
 }
 
