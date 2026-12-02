@@ -61,9 +61,24 @@ right corner shows the state of the crypto feed.
 ## Prices not showing?
 
 Run `sontara --check-feeds` (or `cargo run -- --check-feeds`). It connects to
-the feeds without the full screen and prints what happens, in plain words.
+the feeds without the full screen, tests your stored API keys, and prints
+what happens, in plain words.
 Binance refuses connections from some countries; Sontara then switches to
 Coinbase by itself.
+
+## API keys
+
+Stock prices and news need two free accounts: **Alpaca** (the Paper Trading
+account is enough) and **Finnhub**. Crypto works without any keys.
+
+On first launch Sontara opens the key screen. Paste each key and press Enter:
+it is saved to your system keyring and tested straight away, so a typo shows
+up immediately. Open the screen again any time with the `keys` command.
+
+Prefer environment variables? `ALPACA_KEY_ID`, `ALPACA_SECRET` and
+`FINNHUB_KEY` take priority over the keyring (Alpaca's own `APCA_API_KEY_ID`
+and `APCA_API_SECRET_KEY` work too). On Linux without a keyring service
+(no GNOME Keyring, KWallet or KeePassXC), use these.
 
 ## Settings
 
@@ -73,9 +88,8 @@ something:
 - Linux: `~/.config/sontara/config.toml`
 - Windows: `%APPDATA%\sontara\config\config.toml`
 
-API keys will **not** be stored there. They will go in your operating
-system's keyring (Secret Service or KWallet on Linux, Credential Manager on
-Windows).
+API keys are never stored there. They live in your operating system's
+keyring (Secret Service on Linux, Credential Manager on Windows).
 
 ## How the code is organised
 
@@ -86,9 +100,12 @@ src/
 ├── ui.rs       Draws the screen; picks the layout from the window width
 ├── command.rs  The command language: parsing, aliases, autocomplete, typo hints
 ├── config.rs   Loads and saves config.toml
+├── secrets.rs  Reads and writes API keys in the system keyring
+├── keys_form.rs The key screen: typing, pasting, saving, test results
 ├── data/       Live feeds, run in the background
 │   ├── mod.rs      The Hub: starts the feeds, passes updates to the UI
 │   ├── crypto.rs   Fallback loop: Binance, then Coinbase, then retry
+│   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
 └── sample.rs   Fake prices and headlines, removed once live data lands
