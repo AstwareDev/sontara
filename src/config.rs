@@ -21,6 +21,10 @@ pub struct Config {
     pub theme: String,
     /// True once the first-run key setup was shown and closed.
     pub setup_done: bool,
+    /// "candles" or "line".
+    pub chart_style: String,
+    /// Overlays drawn on the chart: any of "box", "ma", "bb".
+    pub studies: Vec<String>,
 }
 
 impl Default for Config {
@@ -29,6 +33,8 @@ impl Default for Config {
             watchlist: ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "SPY", "BTC", "ETH"].map(String::from).to_vec(),
             theme: "dark".into(),
             setup_done: false,
+            chart_style: "candles".into(),
+            studies: vec!["box".into(), "ma".into()],
         }
     }
 }

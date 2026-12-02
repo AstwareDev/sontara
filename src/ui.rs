@@ -4,15 +4,17 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
-use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Axis, Block, BorderType, Chart, Clear, Dataset, GraphType, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
 use crate::app::{App, Badge, ChartState, Load, Panel};
+use crate::candles::{self, ChartStyle};
 use crate::command::{self, Range};
+use crate::data::history::Candle;
 use crate::data::{Feed, FeedState};
 use crate::keys_form::{FieldStatus, KeysForm};
 use crate::secrets::{self, KeyName, Origin};
+use crate::studies::{self, Study, Tone};
 
 /// Colours for one theme. Everything reads its colours from here.
 struct Theme {
@@ -24,6 +26,14 @@ struct Theme {
     up: Color,
     down: Color,
     accent: Color,
+    /// Darvas boxes, moving averages and Bollinger bands on the chart.
+    boxes: Color,
+    ma_fast: Color,
+    ma_slow: Color,
+    band: Color,
+    /// Faint chart grid lines and the inside of Darvas boxes.
+    grid: Color,
+    box_fill: Color,
 }
 
 fn theme(name: &str) -> Theme {
@@ -36,17 +46,31 @@ fn theme(name: &str) -> Theme {
             focus: Color::Red,
             up: Color::Green,
             down: Color::Red,
-            accent: Color::Magenta,
+            accent: Color::Rgb(196, 98, 0),
+            boxes: Color::Rgb(196, 98, 0),
+            ma_fast: Color::Rgb(30, 90, 200),
+            ma_slow: Color::Rgb(140, 50, 170),
+            band: Color::Rgb(150, 150, 170),
+            grid: Color::Rgb(225, 225, 225),
+            box_fill: Color::Rgb(255, 241, 220),
         },
+        // Amber on charcoal: warm, easy on the eyes, and the colour people
+        // expect from a market terminal.
         _ => Theme {
-            text: Color::Gray,
-            dim: Color::DarkGray,
-            title: Color::Cyan,
-            border: Color::DarkGray,
-            focus: Color::LightRed,
-            up: Color::LightGreen,
-            down: Color::LightRed,
-            accent: Color::Yellow,
+            text: Color::Rgb(218, 218, 212),
+            dim: Color::Rgb(118, 118, 118),
+            title: Color::Rgb(255, 170, 0),
+            border: Color::Rgb(68, 68, 68),
+            focus: Color::Rgb(255, 170, 0),
+            up: Color::Rgb(38, 208, 124),
+            down: Color::Rgb(255, 84, 84),
+            accent: Color::Rgb(255, 170, 0),
+            boxes: Color::Rgb(255, 170, 0),
+            ma_fast: Color::Rgb(92, 166, 255),
+            ma_slow: Color::Rgb(196, 128, 255),
+            band: Color::Rgb(96, 96, 120),
+            grid: Color::Rgb(44, 44, 44),
+            box_fill: Color::Rgb(38, 30, 12),
         },
     }
 }
@@ -356,56 +380,83 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let [head, plot] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
     let (arrow, color) = if q.change_pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
     let mut spans = vec![
-        Span::styled(format_price(q.price), Style::new().fg(Color::White).bold()),
+        Span::styled(format_price(q.price), Style::new().fg(t.text).bold()),
         Span::styled(format!("  {arrow} {:+.2}%", q.change_pct), color),
         Span::styled(format!("   {}", badge_text(q.badge)), t.dim),
     ];
 
-    let history = match app.chart(app.range) {
-        Some(ChartState::Ready(h)) => h,
-        other => {
-            let msg = match other {
-                Some(ChartState::Failed(e)) => Line::styled(e.clone(), Style::new().fg(t.down)),
-                _ => Line::styled(format!("Loading {} chart…", app.range.label()), t.dim),
-            };
-            f.render_widget(Line::from(spans), head);
-            f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), plot);
-            return;
-        }
+    let Some(candles) = shown_candles(app, app.range) else {
+        let msg = match app.chart(app.range) {
+            Some(ChartState::Failed(e)) => Line::styled(e.clone(), Style::new().fg(t.down)),
+            _ => Line::styled(format!("Loading {} chart…", app.range.label()), t.dim),
+        };
+        f.render_widget(Line::from(spans), head);
+        f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), plot);
+        return;
     };
-    spans.push(Span::styled(format!("  · chart: {}", history.source.name()), t.dim));
+    if let Some(ChartState::Ready(h)) = app.chart(app.range) {
+        spans.push(Span::styled(format!("  · chart: {}", h.source.name()), t.dim));
+    }
+    let style = app.chart_style();
+    let per = candles::per_column(candles.len(), plot.width.saturating_sub(candles::AXIS_W));
+    if per > 1 && style == ChartStyle::Candles {
+        spans.push(Span::styled(format!(" · ≈{per} bars per candle"), t.dim));
+    }
+    let legend = |on: bool, text: &'static str, color: Color| on.then(|| Span::styled(text, Style::new().fg(color)));
+    spans.extend(
+        [
+            legend(app.study_on(Study::Averages), "  ━ 50", t.ma_fast),
+            legend(app.study_on(Study::Averages), " ━ 200", t.ma_slow),
+            legend(app.study_on(Study::Bands), "  ━ bands", t.band),
+            legend(app.study_on(Study::Boxes), "  ▢ box", t.boxes),
+        ]
+        .into_iter()
+        .flatten(),
+    );
     f.render_widget(Line::from(spans), head);
 
-    // Points are placed by index, not time, so nights and weekends don't
-    // leave flat gaps. The live price is added as the newest point.
-    let mut data: Vec<(f64, f64)> = history.points.iter().enumerate().map(|(i, p)| (i as f64, p.1)).collect();
-    if matches!(q.badge, Badge::Live(_)) {
-        data.push((data.len() as f64, q.price));
-    }
-    let (lo, hi) = data.iter().fold((f64::MAX, f64::MIN), |(lo, hi), (_, y)| (lo.min(*y), hi.max(*y)));
-    let pad = ((hi - lo) * 0.08).max(hi.abs() * 0.001);
-    let rising = data.last().map(|p| p.1) >= data.first().map(|p| p.1);
-    let first = history.points.first().map(|p| p.0).unwrap_or_default();
-    let last = history.points.last().map(|p| p.0).unwrap_or_default();
+    let ma = app.study_on(Study::Averages);
+    let fast = ma.then(|| studies::sma(&candles, studies::FAST));
+    let slow = ma.then(|| studies::sma(&candles, studies::SLOW));
+    let bands = app.study_on(Study::Bands).then(|| studies::bollinger(&candles));
+    let boxes = if app.study_on(Study::Boxes) { studies::darvas(&candles) } else { Vec::new() };
+    let n = candles.len();
+    let x_labels = [0, n / 2, n - 1].into_iter().map(|i| (i, time_label(candles[i].t, app.range))).collect();
+    let data = candles::ChartData {
+        candles: &candles,
+        style,
+        ma_fast: fast.as_deref(),
+        ma_slow: slow.as_deref(),
+        bands: bands.as_deref(),
+        boxes: &boxes,
+        x_labels,
+        price_label: format_price,
+    };
+    let colors = candles::Colors {
+        up: t.up,
+        down: t.down,
+        axis: t.dim,
+        grid: t.grid,
+        boxes: t.boxes,
+        box_fill: t.box_fill,
+        ma_fast: t.ma_fast,
+        ma_slow: t.ma_slow,
+        band: t.band,
+    };
+    candles::render(&data, &colors, plot, f.buffer_mut());
+}
 
-    let dataset = Dataset::default()
-        .marker(Marker::Braille)
-        .graph_type(GraphType::Line)
-        .style(Style::new().fg(if rising { t.up } else { t.down }))
-        .data(&data);
-    let chart = Chart::new(vec![dataset])
-        .x_axis(
-            Axis::default()
-                .style(Style::new().fg(t.dim))
-                .bounds([0.0, (data.len().max(2) - 1) as f64])
-                .labels([time_label(first, app.range), time_label(last, app.range)]),
-        )
-        .y_axis(Axis::default().style(Style::new().fg(t.dim)).bounds([lo - pad, hi + pad]).labels([
-            format_price(lo),
-            format_price((lo + hi) / 2.0),
-            format_price(hi),
-        ]));
-    f.render_widget(chart, plot);
+/// The candles for a range, with the live price folded into the newest one.
+fn shown_candles(app: &App, range: Range) -> Option<Vec<Candle>> {
+    let Some(ChartState::Ready(h)) = app.chart(range) else { return None };
+    let mut candles = h.candles.clone();
+    let q = app.price(&app.ticker);
+    if let (Some(last), Badge::Live(_)) = (candles.last_mut(), q.badge) {
+        last.c = q.price;
+        last.h = last.h.max(q.price);
+        last.l = last.l.min(q.price);
+    }
+    (!candles.is_empty()).then_some(candles)
 }
 
 /// Axis dates in the computer's own time zone.
@@ -421,22 +472,25 @@ fn time_label(unix: i64, range: Range) -> String {
     local.format(fmt).to_string()
 }
 
+/// Today's numbers on the left, and what each investing framework says
+/// about the chart on the right (or below, when narrow).
 fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let q = app.price(&app.ticker);
     let dash = || "—".to_string();
-    let (open, high, low, src) = match app.chart(Range::Day1) {
-        Some(ChartState::Ready(h)) if !h.points.is_empty() => {
-            let open = h.points[0].1;
-            let mut prices: Vec<f64> = h.points.iter().map(|p| p.1).collect();
-            if matches!(q.badge, Badge::Live(_)) {
-                prices.push(q.price);
-            }
-            let hi = prices.iter().copied().fold(f64::MIN, f64::max);
-            let lo = prices.iter().copied().fold(f64::MAX, f64::min);
-            (format_price(open), format_price(hi), format_price(lo), h.source.name().to_string())
+    let (open, high, low, src) = match shown_candles(app, Range::Day1) {
+        Some(c) => {
+            let hi = c.iter().map(|k| k.h).fold(f64::MIN, f64::max);
+            let lo = c.iter().map(|k| k.l).fold(f64::MAX, f64::min);
+            let src = match app.chart(Range::Day1) {
+                Some(ChartState::Ready(h)) => h.source.name().to_string(),
+                _ => String::new(),
+            };
+            (format_price(c[0].o), format_price(hi), format_price(lo), src)
         }
-        Some(ChartState::Failed(_)) => (dash(), dash(), dash(), "unavailable".into()),
-        _ => (dash(), dash(), dash(), "loading…".into()),
+        None if matches!(app.chart(Range::Day1), Some(ChartState::Failed(_))) => {
+            (dash(), dash(), dash(), "unavailable".into())
+        }
+        None => (dash(), dash(), dash(), "loading…".into()),
     };
     let pairs = [
         ("Open", open),
@@ -446,11 +500,41 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         ("Price", badge_text(q.badge)),
         ("Day data", src),
     ];
-    let lines: Vec<Line> = pairs
+    let left: Vec<Line> = pairs
         .into_iter()
         .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<9}"), t.dim), Span::styled(v, t.text)]))
         .collect();
-    f.render_widget(Paragraph::new(lines), area);
+
+    let mut right =
+        vec![Line::styled(format!("Signals · {} chart", app.range.label()), Style::new().fg(t.title).bold())];
+    match shown_candles(app, app.range) {
+        Some(c) => {
+            let when = |i: usize| time_label(c[i].t, app.range);
+            for s in studies::signals(&c, when) {
+                let color = match s.tone {
+                    Tone::Good => t.up,
+                    Tone::Bad => t.down,
+                    Tone::Neutral => t.text,
+                };
+                right.push(Line::from(vec![
+                    Span::styled(format!("{:<10}", s.name), t.dim),
+                    Span::styled(s.text, Style::new().fg(color)),
+                ]));
+            }
+        }
+        None => right.push(Line::styled("waiting for the chart…", t.dim)),
+    }
+
+    if area.width >= 70 {
+        let [l, r] = Layout::horizontal([Constraint::Length(26), Constraint::Min(20)]).areas(area);
+        f.render_widget(Paragraph::new(left), l);
+        f.render_widget(Paragraph::new(right).wrap(Wrap { trim: true }), r);
+    } else {
+        let mut lines = left;
+        lines.push(Line::raw(""));
+        lines.extend(right);
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+    }
 }
 
 fn draw_tape(f: &mut Frame, app: &App, t: &Theme, area: Rect) {

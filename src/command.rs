@@ -47,6 +47,10 @@ pub enum Command {
     Crypto(String),
     Movers,
     Theme(String),
+    /// "candles" or "line"; checked by the app.
+    View(String),
+    /// Toggle an overlay ("box", "ma", "bb"), or "off" to clear them all.
+    Study(String),
     Keys,
     Help,
     Quit,
@@ -68,6 +72,13 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "compare", alias: "cmp", usage: "compare AAPL MSFT", about: "Overlay two or more charts" },
     Spec { name: "crypto", alias: "c", usage: "crypto BTC", about: "Open a crypto pair" },
     Spec { name: "movers", alias: "mov", usage: "movers", about: "Top gainers and losers" },
+    Spec { name: "view", alias: "v", usage: "view line", about: "Chart as candles or a line" },
+    Spec {
+        name: "study",
+        alias: "st",
+        usage: "study bb",
+        about: "Toggle box (Darvas), ma (50/200), bb (Bollinger), or off",
+    },
     Spec { name: "theme", alias: "", usage: "theme dark", about: "Switch colour theme (dark, light)" },
     Spec { name: "keys", alias: "", usage: "keys", about: "Add or update API keys" },
     Spec { name: "help", alias: "?", usage: "help", about: "Show every command and key" },
@@ -121,6 +132,14 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some("theme") => {
             Ok(Command::Theme(args.first().map(|s| s.to_ascii_lowercase()).unwrap_or_else(|| "dark".into())))
         }
+        Some("view") => match args.first() {
+            Some(v) => Ok(Command::View(v.to_ascii_lowercase())),
+            None => Err(ParseError("Try: view candles, or view line".into())),
+        },
+        Some("study") => match args.first() {
+            Some(v) => Ok(Command::Study(v.to_ascii_lowercase())),
+            None => Err(ParseError("Try: study box, study ma, study bb, or study off".into())),
+        },
         Some("keys") => Ok(Command::Keys),
         Some("help") => Ok(Command::Help),
         Some("quit") => Ok(Command::Quit),
