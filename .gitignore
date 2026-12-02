@@ -1,1 +1,4 @@
 /target
+
+# graphify knowledge graph (rebuilt locally at session start)
+graphify-out/
