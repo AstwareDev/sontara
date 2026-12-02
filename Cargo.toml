@@ -1,0 +1,16 @@
+[package]
+name = "sontara"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+directories = "6.0.0"
+ratatui = "0.30.2"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

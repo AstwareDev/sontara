@@ -1,0 +1,71 @@
+//! Settings that live in a readable `config.toml`.
+//!
+//! Linux:   ~/.config/sontara/config.toml
+//! Windows: %APPDATA%\sontara\config\config.toml
+//!
+//! API keys are deliberately NOT stored here. They go in the operating
+//! system keyring (added in Step 3), so this file is safe to share.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    /// Tickers shown in the watchlist and ticker tape, in order.
+    pub watchlist: Vec<String>,
+    /// "dark" or "light".
+    pub theme: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            watchlist: ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "SPY", "BTC", "ETH"].map(String::from).to_vec(),
+            theme: "dark".into(),
+        }
+    }
+}
+
+impl Config {
+    pub fn path() -> Option<PathBuf> {
+        ProjectDirs::from("", "", "sontara").map(|d| d.config_dir().join("config.toml"))
+    }
+
+    /// Loads the config, or the defaults on first run. A broken file is
+    /// reported instead of silently replaced, so hand edits are never lost.
+    pub fn load() -> Result<Self> {
+        let Some(path) = Self::path() else { return Ok(Self::default()) };
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let text = std::fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("{} has a mistake in it", path.display()))
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let Some(path) = Self::path() else { return Ok(()) };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, toml::to_string_pretty(self)?)
+            .with_context(|| format!("could not write {}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_fills_missing_fields() {
+        let c = Config::default();
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), c);
+        let partial: Config = toml::from_str("theme = \"light\"").unwrap();
+        assert_eq!(partial.watchlist, Config::default().watchlist);
+    }
+}
