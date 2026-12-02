@@ -6,9 +6,9 @@ Sontara aims to have the power and the keyboard-driven feel of a professional
 market terminal without the learning curve. Commands are plain words, the keys
 that work right now are always shown at the bottom, and the mouse works too.
 
-> **Status:** early skeleton. The screens, the command bar and the layout work,
-> but prices are **sample data** for now. Live data from Alpaca, Finnhub,
-> Binance and Coinbase is the next milestone.
+> **Status:** early. Crypto prices are **live** (Binance, with Coinbase as the
+> backup). Stock prices, charts and news are still **sample data**, marked
+> with `·`, until the Alpaca and Finnhub feeds land.
 
 ## Try it
 
@@ -54,6 +54,17 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 
 Typos get a suggestion: `nws aapl` answers *Did you mean "news"?*
 
+The dot in front of each watchlist row says where its price comes from:
+`●` live, `◌` stale (no update for a minute), `·` sample data. The bottom
+right corner shows the state of the crypto feed.
+
+## Prices not showing?
+
+Run `sontara --check-feeds` (or `cargo run -- --check-feeds`). It connects to
+the feeds without the full screen and prints what happens, in plain words.
+Binance refuses connections from some countries; Sontara then switches to
+Coinbase by itself.
+
 ## Settings
 
 Settings live in a readable `config.toml`, created the first time you change
@@ -75,6 +86,11 @@ src/
 ├── ui.rs       Draws the screen; picks the layout from the window width
 ├── command.rs  The command language: parsing, aliases, autocomplete, typo hints
 ├── config.rs   Loads and saves config.toml
+├── data/       Live feeds, run in the background
+│   ├── mod.rs      The Hub: starts the feeds, passes updates to the UI
+│   ├── crypto.rs   Fallback loop: Binance, then Coinbase, then retry
+│   ├── binance.rs  Binance stream address and message format
+│   └── coinbase.rs Coinbase stream address and message format
 └── sample.rs   Fake prices and headlines, removed once live data lands
 ```
 
@@ -84,6 +100,10 @@ architecture"):
 1. **State** lives in one `App` struct (`app.rs`).
 2. **Events** (key presses, mouse clicks) change the state in `App::on_key` and `App::on_mouse`. They never draw anything.
 3. **Drawing** (`ui::draw`) reads the state and paints the whole screen, about 4 times a second or after every key. It never changes state, apart from remembering where each panel is for the mouse.
+
+Live data runs on a separate background thread. It sends small `Update`
+messages over a channel, and the main loop applies them before each frame.
+The screen never waits on the network, so a slow feed can't freeze it.
 
 Because drawing is separate from logic, the tests can render the screen into
 memory at different window sizes and check it, with no real terminal needed:
@@ -99,7 +119,8 @@ differences between Linux terminals and Windows Terminal.
 ## Roadmap
 
 - [x] Layout, command bar, help, mouse, themes, Linux and Windows builds
-- [ ] Live data with automatic fallback between providers, API keys in the keyring
+- [x] Live crypto prices with automatic fallback (Binance, Coinbase)
+- [ ] Live stocks, history and news (Alpaca, Finnhub, Yahoo), API keys in the keyring
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 

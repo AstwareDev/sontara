@@ -6,6 +6,7 @@
 mod app;
 mod command;
 mod config;
+mod data;
 mod sample;
 mod ui;
 
@@ -24,6 +25,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    if std::env::args().any(|a| a == "--check-feeds") {
+        return check_feeds();
+    }
+
     // Read the config before taking over the screen, so a mistake in it
     // prints as a normal readable error.
     let config = Config::load()?;
@@ -32,14 +37,45 @@ fn main() -> Result<()> {
     // that restores the terminal if anything goes wrong.
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableMouseCapture)?;
-    let result = run(&mut terminal, App::new(config));
+    let app = App::new(config);
+    let hub = data::Hub::start(app.crypto_symbols());
+    let result = match hub {
+        Ok(hub) => run(&mut terminal, app, &hub),
+        Err(e) => Err(e),
+    };
     let _ = execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> Result<()> {
+/// `sontara --check-feeds`: connects to the data feeds without the full
+/// screen and prints what happens. Handy when prices don't show up.
+fn check_feeds() -> Result<()> {
+    let symbols = vec!["BTC".to_string(), "ETH".to_string()];
+    println!("Checking the crypto feed with {symbols:?} for up to 30 seconds...");
+    let hub = data::Hub::start(symbols)?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut quotes = 0;
+    while std::time::Instant::now() < deadline && quotes < 5 {
+        match hub.updates.recv_timeout(Duration::from_millis(500)) {
+            Ok(data::Update::Quote { symbol, price, change_pct, source }) => {
+                quotes += 1;
+                println!("  {symbol:<5} {price:>12.2}  {change_pct:+.2}%  from {}", source.name());
+            }
+            Ok(data::Update::Crypto(state)) => println!("  feed: {state:?}"),
+            Err(_) => {}
+        }
+    }
+    println!("{}", if quotes > 0 { "Crypto feed works." } else { "No crypto prices arrived. See the messages above." });
+    Ok(())
+}
+
+fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -> Result<()> {
     while !app.should_quit {
+        // Take every update that arrived since the last frame.
+        while let Ok(u) = hub.updates.try_recv() {
+            app.on_update(u);
+        }
         terminal.draw(|f| ui::draw(f, &mut app))?;
         // Wake at least 4 times a second so live data (Step 3) can redraw.
         if event::poll(Duration::from_millis(250))? {
@@ -49,6 +85,8 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> Result<()> {
                 Event::Mouse(m) => app.on_mouse(m),
                 _ => {}
             }
+            // The watchlist or open ticker may have changed.
+            hub.set_crypto_symbols(app.crypto_symbols());
         }
     }
     Ok(())
@@ -76,6 +114,23 @@ mod tests {
             println!("--- {w}x{h} ---\n{screen}");
             assert!(screen.contains("Sontara"), "command bar missing at {w}x{h}");
         }
+    }
+
+    #[test]
+    fn live_quote_replaces_sample_price() {
+        use crate::app::Badge;
+        use crate::data::{Source, Update};
+        let mut app = App::new(Config::default());
+        assert_eq!(app.price("BTC").badge, Badge::Sample);
+        app.on_update(Update::Quote {
+            symbol: "BTC".into(),
+            price: 101_000.0,
+            change_pct: 2.5,
+            source: Source::Coinbase,
+        });
+        let p = app.price("BTC");
+        assert_eq!((p.price, p.badge), (101_000.0, Badge::Live(Source::Coinbase)));
+        assert_eq!(app.crypto_symbols(), ["BTC", "ETH"]);
     }
 
     #[test]
