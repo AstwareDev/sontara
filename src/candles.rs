@@ -300,7 +300,9 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
 /// 12_300_000 → "12.3M".
 pub fn short_number(v: f64) -> String {
     let a = v.abs();
-    if a >= 1e9 {
+    if a >= 1e12 {
+        format!("{:.2}T", v / 1e12)
+    } else if a >= 1e9 {
         format!("{:.1}B", v / 1e9)
     } else if a >= 1e6 {
         format!("{:.1}M", v / 1e6)

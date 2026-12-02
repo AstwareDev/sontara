@@ -245,7 +245,14 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
     let focused = app.focus == p;
     let title = match p {
         Panel::Chart => chart_title(app, t),
-        Panel::Stats => Line::from(format!(" Key stats · {} ", app.ticker)),
+        Panel::Stats => match app.ticker_fundamentals() {
+            Some(Load::Ready(f)) if f.name.is_some() => {
+                let name = f.name.clone().unwrap_or_default();
+                let industry = f.industry.as_deref().map(|i| format!(" · {i}")).unwrap_or_default();
+                Line::from(format!(" Key stats · {} · {name}{industry} ", app.ticker))
+            }
+            _ => Line::from(format!(" Key stats · {} ", app.ticker)),
+        },
         Panel::News => match app.ticker_news() {
             Some(Load::Ready(n)) => Line::from(format!(" News · {} · {} ", app.ticker, n.source.name())),
             _ => Line::from(format!(" News · {} ", app.ticker)),
@@ -546,33 +553,54 @@ fn time_label(unix: i64, range: Range) -> String {
 fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let q = app.price(&app.ticker);
     let dash = || "—".to_string();
-    let (open, high, low, src) = match shown_candles(app, Range::Day1) {
+    let (open, high, low) = match shown_candles(app, Range::Day1) {
         Some(c) => {
             let hi = c.iter().map(|k| k.h).fold(f64::MIN, f64::max);
             let lo = c.iter().map(|k| k.l).fold(f64::MAX, f64::min);
-            let src = match app.chart(Range::Day1) {
-                Some(ChartState::Ready(h)) => h.source.name().to_string(),
-                _ => String::new(),
-            };
-            (format_price(c[0].o), format_price(hi), format_price(lo), src)
+            (format_price(c[0].o), format_price(hi), format_price(lo))
         }
-        None if matches!(app.chart(Range::Day1), Some(ChartState::Failed(_))) => {
-            (dash(), dash(), dash(), "unavailable".into())
-        }
-        None => (dash(), dash(), dash(), "loading…".into()),
+        None => (dash(), dash(), dash()),
     };
-    let pairs = [
-        ("Open", open),
-        ("High", high),
-        ("Low", low),
-        ("Change", format!("{:+.2}%", q.change_pct)),
-        ("Price", badge_text(q.badge)),
-        ("Day data", src),
-    ];
-    let left: Vec<Line> = pairs
+    let mut pairs = vec![("Open", open), ("High", high), ("Low", low)];
+    let fundamentals = match app.ticker_fundamentals() {
+        Some(Load::Ready(f)) => Some(f),
+        _ => None,
+    };
+    // 52-week range: Finnhub's when there is one, otherwise from daily bars.
+    let week52 = fundamentals.and_then(|f| f.week52).or_else(|| {
+        let c = shown_candles(app, Range::Year1)?;
+        let from = history::display_start(&c, Range::Year1);
+        let year = &c[from..];
+        Some((year.iter().map(|k| k.l).fold(f64::MAX, f64::min), year.iter().map(|k| k.h).fold(f64::MIN, f64::max)))
+    });
+    pairs.push((
+        "52 weeks",
+        week52.map(|(lo, hi)| format!("{} – {}", format_price(lo), format_price(hi))).unwrap_or_else(dash),
+    ));
+    let is_stock = !crate::data::crypto::is_crypto(&app.ticker);
+    if is_stock {
+        let f = fundamentals;
+        let opt = |v: Option<String>| v.unwrap_or_else(dash);
+        pairs.push(("Mkt cap", opt(f.and_then(|f| f.market_cap).map(|c| format!("${}", candles::short_number(c))))));
+        pairs.push(("P/E", opt(f.and_then(|f| f.pe).map(|p| format!("{p:.1}")))));
+        pairs.push(("Div yield", opt(f.and_then(|f| f.dividend_yield).map(|d| format!("{d:.2}%")))));
+        let earnings = match f {
+            Some(f) => match &f.earnings {
+                Some(e) => format!("{} {}", e.date.format("%b %d"), e.when()).trim_end().to_string(),
+                None => "none in the next 4 months".into(),
+            },
+            None => dash(),
+        };
+        pairs.push(("Earnings", earnings));
+    }
+    pairs.push(("Price", badge_text(q.badge)));
+    let mut left: Vec<Line> = pairs
         .into_iter()
-        .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<9}"), t.dim), Span::styled(v, t.text)]))
+        .map(|(k, v)| Line::from(vec![Span::styled(format!("{k:<10}"), t.dim), Span::styled(v, t.text)]))
         .collect();
+    if is_stock && let Some(Load::Failed(e)) = app.ticker_fundamentals() {
+        left.push(Line::styled(e.clone(), t.dim));
+    }
 
     // Signals always read daily bars (the 1y chart and its warm-up), as
     // Darvas and the 50/200 averages are meant to, whatever chart is shown.
@@ -596,8 +624,8 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     }
 
     if area.width >= 70 {
-        let [l, r] = Layout::horizontal([Constraint::Length(26), Constraint::Min(20)]).areas(area);
-        f.render_widget(Paragraph::new(left), l);
+        let [l, r] = Layout::horizontal([Constraint::Length(34), Constraint::Min(20)]).areas(area);
+        f.render_widget(Paragraph::new(left).wrap(Wrap { trim: true }), l);
         f.render_widget(Paragraph::new(right).wrap(Wrap { trim: true }), r);
     } else {
         let mut lines = left;

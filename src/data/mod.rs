@@ -13,6 +13,7 @@ pub mod binance;
 pub mod coinbase;
 pub mod crypto;
 pub mod finnhub;
+pub mod fundamentals;
 pub mod history;
 pub mod keycheck;
 pub mod movers;
@@ -99,6 +100,10 @@ pub enum Update {
         result: Result<news::News, String>,
     },
     Movers(Result<movers::Movers, String>),
+    Fundamentals {
+        symbol: String,
+        result: Result<fundamentals::Fundamentals, String>,
+    },
 }
 
 /// Work the UI asks the background side to do.
@@ -124,6 +129,10 @@ pub enum Request {
     },
     /// The market's top gainers and losers.
     Movers,
+    /// Company numbers for Key stats.
+    Fundamentals {
+        symbol: String,
+    },
 }
 
 /// A price as the UI keeps it.
@@ -216,6 +225,10 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                     Update::News { symbol, result }
                 }
                 Request::Movers => Update::Movers(movers::fetch(&client, keys().await.alpaca).await),
+                Request::Fundamentals { symbol } => {
+                    let result = fundamentals::fetch(&client, &symbol, keys().await.finnhub).await;
+                    Update::Fundamentals { symbol, result }
+                }
                 Request::ReloadKeys => return,
             };
             let _ = send(&tx, update);

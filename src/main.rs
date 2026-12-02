@@ -129,7 +129,8 @@ fn check_feeds() -> Result<()> {
         pending += 1;
     }
     hub.request(data::Request::Movers);
-    pending += 1;
+    hub.request(data::Request::Fundamentals { symbol: "AAPL".into() });
+    pending += 2;
 
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut quotes = 0;
@@ -173,6 +174,18 @@ fn check_feeds() -> Result<()> {
                         n.items[0].title
                     ),
                     Err(e) => println!("  {symbol} news: {e}"),
+                }
+            }
+            Ok(data::Update::Fundamentals { symbol, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(f) => println!(
+                        "  {symbol} fundamentals: P/E {:?}, market cap {:?}, next earnings {:?}",
+                        f.pe,
+                        f.market_cap,
+                        f.earnings.map(|e| e.date)
+                    ),
+                    Err(e) => println!("  {symbol} fundamentals: {e}"),
                 }
             }
             Ok(data::Update::Movers(result)) => {
@@ -324,9 +337,32 @@ mod tests {
         }
         let screen = render(170, 45, &mut app);
         println!("{screen}");
-        assert!(screen.contains("chart: Yahoo") && screen.contains("Day data Yahoo"));
-        assert!(screen.contains("Open     180.00"), "stats should use the first 1-day candle");
+        assert!(screen.contains("chart: Yahoo"));
+        assert!(screen.contains("Open      180.00"), "stats should use the first 1-day candle");
         assert!(screen.contains("Signals · daily bars") && screen.contains("Darvas"));
+        assert!(screen.contains("52 weeks"), "52-week range from daily bars without a key");
+
+        // With Finnhub numbers, Key stats shows them and the company name.
+        use crate::data::fundamentals::{Earnings, Fundamentals};
+        let f = Fundamentals {
+            name: Some("Apple Inc".into()),
+            industry: Some("Technology".into()),
+            market_cap: Some(3.5e12),
+            pe: Some(35.42),
+            dividend_yield: Some(0.42),
+            beta: Some(1.2),
+            week52: Some((169.21, 260.1)),
+            earnings: Some(Earnings {
+                date: chrono::NaiveDate::from_ymd_opt(2027, 1, 28).unwrap(),
+                hour: "amc".into(),
+            }),
+        };
+        app.on_update(crate::data::Update::Fundamentals { symbol: "AAPL".into(), result: Ok(f) });
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        for want in ["Apple Inc · Technology", "$3.50T", "35.4", "Jan 28 after the close", "169.21 – 260.10"] {
+            assert!(screen.contains(want), "missing {want}");
+        }
         assert!(screen.contains("━ 200") && screen.contains("Vol "));
     }
 
