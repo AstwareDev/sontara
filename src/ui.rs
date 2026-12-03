@@ -88,6 +88,12 @@ fn theme(name: &str) -> Theme {
     }
 }
 
+/// The terminal background each theme expects. Pictures sent as Sixel are
+/// painted onto it, since Sixel has no soft transparency.
+pub fn background(theme_name: &str) -> (u8, u8, u8) {
+    if theme_name == "light" { (255, 255, 255) } else { (20, 20, 20) }
+}
+
 pub fn draw(f: &mut Frame, app: &mut App) {
     let t = theme(&app.config.theme);
     app.panel_rects.clear();
@@ -100,6 +106,19 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Constraint::Length(1),
     ])
     .areas(f.area());
+
+    // Popups drawn this frame. Panels underneath fall back to text, since
+    // a picture would cover the popup.
+    app.gfx.avoid.clear();
+    if app.typing {
+        app.gfx.avoid.extend(suggestions_rect(app, f.area(), cmd));
+    }
+    if app.show_help {
+        app.gfx.avoid.push(centered(f.area(), 84, 32));
+    }
+    if app.keys_form.is_some() {
+        app.gfx.avoid.push(centered(f.area(), 84, 22));
+    }
 
     draw_command_bar(f, app, &t, cmd);
     draw_tape(f, app, &t, tape);
@@ -657,7 +676,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         vol_up: t.vol_up,
         vol_down: t.vol_down,
     };
-    candles::render(&data, &colors, plot, f.buffer_mut());
+    candles::render(&data, &colors, plot, f.buffer_mut(), Some(&app.gfx));
 }
 
 /// The candles for a range, with the live price folded into the newest one.
@@ -814,14 +833,23 @@ fn draw_command_bar(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
 }
 
 /// Autocomplete list under the command bar. Empty input shows every command.
-fn draw_suggestions(f: &mut Frame, app: &App, t: &Theme, cmd: Rect) {
-    let list: Vec<&command::Spec> =
-        if app.input.trim().is_empty() { command::SPECS.iter().collect() } else { command::suggestions(&app.input) };
-    if list.is_empty() {
-        return;
+fn suggestion_list(app: &App) -> Vec<&'static command::Spec> {
+    if app.input.trim().is_empty() { command::SPECS.iter().collect() } else { command::suggestions(&app.input) }
+}
+
+/// Where the autocomplete list goes, if it has anything to show.
+fn suggestions_rect(app: &App, screen: Rect, cmd: Rect) -> Option<Rect> {
+    let n = suggestion_list(app).len() as u16;
+    if n == 0 {
+        return None;
     }
-    let height = (list.len() as u16 + 2).min(f.area().height.saturating_sub(cmd.bottom()));
-    let area = Rect { x: cmd.x + 2, y: cmd.bottom(), width: cmd.width.saturating_sub(4).min(72), height };
+    let height = (n + 2).min(screen.height.saturating_sub(cmd.bottom()));
+    Some(Rect { x: cmd.x + 2, y: cmd.bottom(), width: cmd.width.saturating_sub(4).min(72), height })
+}
+
+fn draw_suggestions(f: &mut Frame, app: &App, t: &Theme, cmd: Rect) {
+    let list = suggestion_list(app);
+    let Some(area) = suggestions_rect(app, f.area(), cmd) else { return };
     let lines: Vec<Line> = list
         .iter()
         .map(|s| {

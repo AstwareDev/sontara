@@ -132,6 +132,34 @@ stocks the panel shows the best bid and ask and says so, rather than
 drawing a ladder it can't fill. `sontara book BTC` or `tab book` opens the
 panel on its own, full height, in its own terminal.
 
+## Pictures in the terminal
+
+Terminals that can show images get real pictures instead of characters:
+the chart (candles, volume, averages, bands and Darvas boxes) is drawn
+with smooth anti-aliased lines and true candle widths, and the supply map's
+links become curves coloured by business. Prices, dates and all other text
+stay as text, so they're as sharp as the rest of the screen.
+
+| Terminal | How |
+| --- | --- |
+| kitty, Ghostty, WezTerm with `enable_kitty_graphics = true` | Kitty graphics |
+| WezTerm (default), foot, mlterm | Sixel |
+| anything else, or inside tmux | text, as before |
+
+Sontara picks one by itself. To choose, set `graphics = "kitty"`,
+`"sixel"`, `"text"` or `"auto"` in config.toml, or the `SONTARA_GRAPHICS`
+environment variable. `sontara --graphics` prints what it would use and the
+cell size the terminal reports. When a popup covers a chart, that chart
+switches to text until the popup closes.
+
+### The Sontara device
+
+[`device/wezterm.lua`](device/wezterm.lua) sets WezTerm up as a kiosk: one
+fullscreen window running Sontara (restarted if it quits), no tab bar or
+title bar, amber on charcoal, Kitty graphics on. `tab news` opens a pane
+beside Sontara; Ctrl+Shift+arrows move between panes, Ctrl+Shift+W closes
+one, Ctrl+Shift+Enter opens a maintenance shell.
+
 ## Portfolio
 
 The Portfolio panel (under the watchlist) values what you own at live
@@ -206,7 +234,8 @@ sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, s
 ```
 
 Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
-tab on Windows, a new tmux window inside tmux, or a new window of your
+tab on Windows, a new tmux window inside tmux, a new tab inside WezTerm
+(a split pane when `SONTARA_WEZTERM_SPLIT=1`), or a new window of your
 terminal on Linux (`$TERMINAL` first, then GNOME Terminal, Ptyxis, Konsole,
 kitty, WezTerm, Alacritty, foot, Xfce Terminal or xterm).
 

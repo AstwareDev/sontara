@@ -12,6 +12,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
 use super::{Theme, clip, format_price};
 use crate::app::{App, Badge, Load, Panel};
+use crate::graphics::{Slot, rgba};
 use crate::supply::{Company, Confidence, Edge, Graph, Sector, Strength};
 
 pub fn title(app: &App, t: &Theme) -> Line<'static> {
@@ -228,12 +229,14 @@ fn draw_map(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let downs = app.supply_edges(&v.root, false);
 
     let card_w = (area.width / 4).clamp(24, 34).min(area.width);
-    let side_w = area.width.saturating_sub(card_w + 8) / 2;
+    // Drawn as pictures, the links are curves and get a little more room.
+    let conn_w = if app.gfx.enabled() && area.width >= 90 { 8 } else { 4 };
+    let side_w = area.width.saturating_sub(card_w + conn_w * 2) / 2;
     let [left, lconn, mid, rconn, right] = Layout::horizontal([
         Constraint::Length(side_w),
-        Constraint::Length(4),
+        Constraint::Length(conn_w),
         Constraint::Length(card_w),
-        Constraint::Length(4),
+        Constraint::Length(conn_w),
         Constraint::Min(0),
     ])
     .areas(area);
@@ -270,7 +273,11 @@ fn draw_map(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         let sel = v.sel[usize::from(side)].min(edges.len().saturating_sub(1));
         let active = side == v.downstream;
         let anchors = draw_side(f, app, t, edges, sel, active && focused, rows_area);
-        draw_trunk(f, t, &anchors, sel, center_row, side, Rect { x: conn.x, width: conn.width, ..rows });
+        let conn = Rect { x: conn.x, width: conn.width, ..rows };
+        let colors: Vec<Color> = edges.iter().map(|e| sector_color(e.other.sector, t)).collect();
+        if !draw_links_px(f, app, t, &anchors, &colors, sel, center_row, side, conn) {
+            draw_trunk(f, t, &anchors, sel, center_row, side, conn);
+        }
         if edges.is_empty() {
             let msg = if side { "No customers on record" } else { "No suppliers on record" };
             let y = rows.y + rows.height / 2;
@@ -469,6 +476,47 @@ fn draw_trunk(
         };
         f.render_widget(Line::from(spans), Rect { y, height: 1, ..area });
     }
+}
+
+/// The links as a picture: a smooth curve from each company to the card,
+/// in the colour of that company's business, with the highlighted one in
+/// amber. Arrows point the way goods flow. Returns false when pictures
+/// are off here, so the caller draws the text version.
+#[allow(clippy::too_many_arguments)]
+fn draw_links_px(
+    f: &mut Frame,
+    app: &App,
+    t: &Theme,
+    anchors: &[(usize, u16)],
+    colors: &[Color],
+    sel: usize,
+    center: u16,
+    right_side: bool,
+    area: Rect,
+) -> bool {
+    if anchors.is_empty() {
+        return false;
+    }
+    let Some(mut cv) = app.gfx.canvas(area) else { return false };
+    let row_h = cv.height() / area.height as f32;
+    let y_of = |row: u16| (row.saturating_sub(area.y) as f32 + 0.5) * row_h;
+    let (w, cy) = (cv.width(), y_of(center));
+    let pad = 2.0 * cv.scale;
+    // The highlighted link last, so it sits on top.
+    let mut order: Vec<&(usize, u16)> = anchors.iter().collect();
+    order.sort_by_key(|a| a.0 == sel);
+    for &&(i, row) in &order {
+        let hot = i == sel;
+        let color = if hot { rgba(t.accent, 1.0) } else { rgba(colors.get(i).copied().unwrap_or(t.dim), 0.6) };
+        let width = if hot { 2.2 } else { 1.2 };
+        let (a, b) = if right_side { ((pad, cy), (w - pad, y_of(row))) } else { ((pad, y_of(row)), (w - pad, cy)) };
+        // On the left every curve ends at the card, so only one arrow is drawn.
+        let arrow = right_side || hot || anchors.len() == 1;
+        cv.curve(a, b, width, color, arrow);
+    }
+    let slot = if right_side { Slot::SupplyRight } else { Slot::SupplyLeft };
+    app.gfx.show(slot, area, cv, f.buffer_mut());
+    true
 }
 
 /// Tree view: the root, then everything upstream, then downstream.

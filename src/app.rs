@@ -1,5 +1,6 @@
 //! App state and input handling. Drawing lives in `ui.rs`.
 
+use crate::graphics::Gfx;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -135,6 +136,9 @@ pub struct App {
     pub flow: OrderFlow,
     /// State of the crypto order book connection.
     pub book_feed: Option<FeedState>,
+    /// Pictures in the terminal (charts, the supply map), when it can show
+    /// them. Text only until main.rs finds out what the terminal supports.
+    pub gfx: Gfx,
 }
 
 /// Most trades kept for the time and sales list and the buy/sell balance.
@@ -321,6 +325,7 @@ impl App {
             supply: None,
             filings: HashMap::new(),
             peers: HashMap::new(),
+            gfx: Gfx::text(),
             flow: OrderFlow::default(),
             book_feed: None,
         }
