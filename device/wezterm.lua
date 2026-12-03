@@ -86,15 +86,15 @@ config.freetype_load_target = 'Light'
 local violet = '#9a86ff'
 config.colors = {
   foreground = '#e0deee',
-  background = '#0b0a12',
+  background = '#040407',
   cursor_bg = violet,
-  cursor_fg = '#0b0a12',
+  cursor_fg = '#040407',
   cursor_border = violet,
   selection_bg = '#2e2660',
   selection_fg = '#ffffff',
-  split = '#3c3854',
-  visual_bell = '#1e1c2e',
-  ansi = { '#0b0a12', '#ff5c66', '#26d07c', '#f0b050', '#5ca6ff', violet, '#c4b8ff', '#e0deee' },
+  split = '#2a283c',
+  visual_bell = '#16151f',
+  ansi = { '#040407', '#ff5c66', '#26d07c', '#f0b050', '#5ca6ff', violet, '#c4b8ff', '#e0deee' },
   brights = { '#74708a', '#ff7f88', '#5ee0a0', '#ffc870', '#8cc0ff', '#bcaeff', '#ddd6ff', '#ffffff' },
 }
 -- Panes that aren't focused dim slightly, so it's clear where keys go.
