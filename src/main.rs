@@ -3,6 +3,7 @@
 //! main.rs only sets the terminal up, runs the event loop, and puts the
 //! terminal back the way it was, even after a crash.
 
+mod anim;
 mod app;
 mod candles;
 mod command;
@@ -14,6 +15,7 @@ mod launch;
 mod portfolio;
 mod sample;
 mod secrets;
+mod setup;
 mod studies;
 mod supply;
 mod ui;
@@ -54,8 +56,34 @@ fn main() -> Result<()> {
         print!("{USAGE}");
         return Ok(());
     }
-    // `sontara news`, `sontara chart TSLA`: one panel in this window.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `sontara setup`: a Sontara icon that opens WezTerm straight into Sontara.
+    if args.first().is_some_and(|a| a == "setup" || a == "--setup") {
+        let kiosk = args.iter().any(|a| a == "--kiosk");
+        return match setup::run(kiosk) {
+            Ok(done) => {
+                print!("{}", setup::report(&done));
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+        };
+    }
+    // Windows: sontara.exe double-clicked in Explorer. Make the Sontara
+    // icon (once) and open in WezTerm instead of the plain console. If
+    // WezTerm isn't installed, carry on here as before.
+    if args.is_empty()
+        && setup::double_clicked()
+        && std::env::var_os("WEZTERM_PANE").is_none()
+        && std::env::var_os("WT_SESSION").is_none()
+        && let Ok(done) = setup::run(false)
+        && setup::open_in_wezterm(&done).is_ok()
+    {
+        return Ok(());
+    }
+    // `sontara news`, `sontara chart TSLA`: one panel in this window.
     let solo = match args.first() {
         None => None,
         Some(a) => match app::Panel::parse(a) {
@@ -86,10 +114,16 @@ fn main() -> Result<()> {
     // Pictures, if this terminal can show them (WezTerm can).
     app.gfx = graphics::Gfx::new(graphics::detect(&app.config.graphics, cfg!(windows), |k| std::env::var(k).ok()));
     app.gfx.refresh_cell_size();
+    app.anim = anim::Anim::new(anim::Anim::wanted(app.config.animations, std::env::var("SONTARA_ANIMATIONS").ok()));
     if let Some(p) = solo {
         app.set_solo(p);
-    } else if first_run {
-        app.open_keys(true);
+    } else {
+        // The wordmark while the feeds connect. Panels opened with `tab`
+        // skip it.
+        app.anim.show_splash();
+        if first_run {
+            app.open_keys(true);
+        }
     }
     let hub = data::Hub::start(app.crypto_symbols(), app.stock_symbols());
     let result = match hub {
@@ -107,6 +141,8 @@ Usage: sontara [PANEL] [TICKER]
   sontara               the full terminal
   sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
                         or supply (sontara supply ANTHROPIC)
+  sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
+                        (--kiosk on the device: restart if it quits, start at login)
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --graphics    show whether charts are drawn as pictures here, and how
   sontara --version
@@ -329,9 +365,18 @@ fn run_loop(
         if screen.present(app.gfx.take(), size, &mut std::io::stdout().lock())? {
             terminal.clear()?;
         }
-        // Wake at least 4 times a second so live prices can redraw, and 10
-        // times a second while the order book is on screen.
-        if event::poll(Duration::from_millis(if fast { 100 } else { 250 }))? {
+        // Wake at least 4 times a second so live prices can redraw, 10 times
+        // a second while the order book or the scrolling tape is on screen,
+        // and about 30 times a second while something animates.
+        let now = std::time::Instant::now();
+        let wait = if app.anim.busy(now) || app.flow_animating(now) {
+            33
+        } else if fast || app.anim.idle_motion() {
+            100
+        } else {
+            250
+        };
+        if event::poll(Duration::from_millis(wait))? {
             match event::read()? {
                 // Windows reports key presses and releases; only act on presses.
                 Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
@@ -361,6 +406,18 @@ mod tests {
         if let Ok(dir) = std::env::var("SONTARA_SNAPSHOT") {
             let name = std::thread::current().name().unwrap_or("screen").replace("::", "_");
             let _ = std::fs::write(format!("{dir}/{name}-{w}x{h}.html"), snapshot_html(&buf, &pictures));
+        }
+        (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect()
+    }
+
+    /// Like `render`, but the snapshot file gets `name`.
+    fn render_named(name: &str, w: u16, h: u16, app: &mut App) -> String {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| ui::draw(f, app)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let pictures = app.gfx.take();
+        if let Ok(dir) = std::env::var("SONTARA_SNAPSHOT") {
+            let _ = std::fs::write(format!("{dir}/{name}.html"), snapshot_html(&buf, &pictures));
         }
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect()
     }
@@ -421,7 +478,82 @@ mod tests {
             let mut app = App::new(Config::default());
             let screen = render(w, h, &mut app);
             println!("--- {w}x{h} ---\n{screen}");
-            assert!(screen.contains("Sontara"), "command bar missing at {w}x{h}");
+            assert!(screen.contains("SONTARA"), "command bar missing at {w}x{h}");
+        }
+    }
+
+    /// Frames of the animations as HTML, for a preview:
+    /// `SONTARA_SNAPSHOT=dir cargo test motion_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn motion_preview() {
+        use crate::data::{Source, Update};
+        use std::time::Duration;
+        let mut app = App::new(Config::default());
+        app.anim = anim::Anim::new(true);
+        for (i, p) in [0.05f32, 0.15, 0.25, 0.35, 0.45, 0.6, 0.8, 0.98].into_iter().enumerate() {
+            app.anim.set_splash(p);
+            let _ = render_named(&format!("f{i:02}"), 170, 45, &mut app);
+        }
+        app.anim.skip_splash();
+        feed_btc_book(&mut app);
+        app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+        app.gfx.cell = (9, 17);
+        for (sym, a, b) in [("BTC", 96410.0, 96420.15), ("NVDA", 181.2, 180.9), ("AAPL", 230.0, 230.6)] {
+            for p in [a, b] {
+                let change_pct = 1.2;
+                app.on_update(Update::Quote { symbol: sym.into(), price: p, change_pct, source: Source::Yahoo });
+            }
+        }
+        let _ = render_named("f08", 170, 45, &mut app);
+        for (i, ms) in [0u64, 60, 120, 180, 240, 320, 420, 560, 760, 1000].into_iter().enumerate() {
+            // Each frame is 100 ms after the ticks; the chart sweeps in on its own clock.
+            let ago = Duration::from_millis(i as u64 * 100);
+            let at = std::time::Instant::now() - ago;
+            app.anim.set_reveal(Duration::from_millis(ms));
+            app.anim.set_tick_age(ago);
+            app.flow.changed.values_mut().for_each(|(t, _)| *t = at);
+            app.flow.fresh = app.flow.fresh.map(|(_, n)| (at, n));
+            let _ = render_named(&format!("f{:02}", 9 + i), 170, 45, &mut app);
+        }
+    }
+
+    #[test]
+    fn start_up_screen_shows_then_any_key_skips_it() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = App::new(Config::default());
+        app.anim = anim::Anim::new(true);
+        app.anim.show_splash();
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("M A R K E T   T E R M I N A L") || screen.contains("any key skips"), "{screen}");
+        assert!(!screen.contains("Watchlist"), "panels wait behind the start-up screen");
+        app.on_key(KeyEvent::from(KeyCode::Char('x')));
+        assert!(!app.typing, "the key that skips the screen does nothing else");
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Watchlist"), "{screen}");
+    }
+
+    #[test]
+    fn a_price_tick_glows_in_the_watchlist() {
+        use crate::data::{Source, Update};
+        use ratatui::style::Color;
+        let mut app = App::new(Config::default());
+        app.anim = anim::Anim::new(true);
+        let quote = |price| Update::Quote { symbol: "AAPL".into(), price, change_pct: 1.0, source: Source::Yahoo };
+        app.on_update(quote(230.00));
+        app.on_update(quote(230.55));
+        let mut term = Terminal::new(TestBackend::new(170, 45)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer().clone();
+        // Find "230.55" in the watchlist (left column) and check its background.
+        let found = (0..45u16).find_map(|y| {
+            let row: String = (0..40u16).map(|x| buf[(x, y)].symbol().to_string()).collect();
+            row.find("230.55").map(|i| (row[..i].chars().count() as u16, y))
+        });
+        let (x, y) = found.expect("AAPL price in the watchlist");
+        match buf[(x, y)].bg {
+            Color::Rgb(r, g, b) => assert!(g > r && g > b, "green glow after an uptick, got {r},{g},{b}"),
+            other => panic!("expected a glow behind the price, got {other:?}"),
         }
     }
 

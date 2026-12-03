@@ -6,6 +6,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+use std::time::Instant;
 
 use crate::app::{App, Badge, ChartState, Load, Panel, format_money, signed_money};
 use crate::candles::{self, ChartStyle};
@@ -43,6 +44,16 @@ struct Theme {
     box_fill: Color,
     vol_up: Color,
     vol_down: Color,
+    /// The window background (what the terminal is set to).
+    bg: Color,
+    /// Titles of panels that don't have focus.
+    subtitle: Color,
+    /// Key hints in the footer: the key's chip.
+    chip_fg: Color,
+    chip_bg: Color,
+    /// Behind a price for a moment after it ticks up or down.
+    flash_up: Color,
+    flash_down: Color,
 }
 
 fn theme(name: &str) -> Theme {
@@ -64,6 +75,12 @@ fn theme(name: &str) -> Theme {
             box_fill: Color::Rgb(255, 241, 220),
             vol_up: Color::Rgb(160, 210, 180),
             vol_down: Color::Rgb(230, 170, 170),
+            bg: Color::Rgb(255, 255, 255),
+            subtitle: Color::Rgb(70, 70, 70),
+            chip_fg: Color::Rgb(120, 60, 0),
+            chip_bg: Color::Rgb(246, 228, 196),
+            flash_up: Color::Rgb(190, 238, 208),
+            flash_down: Color::Rgb(250, 200, 200),
         },
         // Amber on charcoal: warm, easy on the eyes, and the colour people
         // expect from a market terminal.
@@ -84,8 +101,64 @@ fn theme(name: &str) -> Theme {
             box_fill: Color::Rgb(38, 30, 12),
             vol_up: Color::Rgb(34, 96, 66),
             vol_down: Color::Rgb(118, 46, 46),
+            bg: Color::Rgb(20, 20, 20),
+            subtitle: Color::Rgb(176, 172, 160),
+            chip_fg: Color::Rgb(255, 190, 70),
+            chip_bg: Color::Rgb(56, 42, 12),
+            flash_up: Color::Rgb(18, 104, 62),
+            flash_down: Color::Rgb(128, 34, 34),
         },
     }
+}
+
+/// A colour part way from `a` to `b` (0 is `a`, 1 is `b`). Named colours
+/// can't be blended, so they switch half way.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    match (a, b) {
+        (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => {
+            let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+            Color::Rgb(m(r1, r2), m(g1, g2), m(b1, b2))
+        }
+        _ if t < 0.5 => a,
+        _ => b,
+    }
+}
+
+/// The style of a price that may have just ticked: a green or red glow
+/// behind it that fades, and the text brightened while it glows.
+fn price_style(app: &App, t: &Theme, symbol: &str, base: Style, now: Instant) -> Style {
+    match app.anim.flash(symbol, now) {
+        Some((up, s)) => {
+            let glow = if up { t.flash_up } else { t.flash_down };
+            let fg = if up { t.up } else { t.down };
+            base.bg(mix(t.bg, glow, s)).fg(mix(base.fg.unwrap_or(t.text), mix(fg, Color::White, 0.35), s))
+        }
+        None => base,
+    }
+}
+
+/// Gives the price in span `i` of a watchlist-style row its glow, on the
+/// digits and a space either side only, so the glow reads as a chip.
+fn glow_price(line: &mut Line<'static>, i: usize, app: &App, t: &Theme, symbol: &str, now: Instant) {
+    let base = line.spans[i].style;
+    let style = price_style(app, t, symbol, base, now);
+    if style == base {
+        return;
+    }
+    let text = line.spans[i].content.to_string();
+    let digits = text.trim_start().to_string();
+    let pad = text.len() - digits.len();
+    // The space after the digits comes out of the next column's padding.
+    let next_pads = line.spans.get(i + 1).is_some_and(|n| n.content.starts_with(' '));
+    if pad == 0 || !next_pads {
+        line.spans[i].style = style;
+        return;
+    }
+    let next = line.spans[i + 1].content.to_string();
+    line.spans[i + 1].content = next[1..].to_string().into();
+    line.spans[i] = Span::styled(format!(" {digits} "), style);
+    line.spans.insert(i, Span::styled(" ".repeat(pad - 1), base));
 }
 
 /// The terminal background each theme expects. Pictures sent as Sixel are
@@ -97,6 +170,14 @@ pub fn background(theme_name: &str) -> (u8, u8, u8) {
 pub fn draw(f: &mut Frame, app: &mut App) {
     let t = theme(&app.config.theme);
     app.panel_rects.clear();
+    let now = Instant::now();
+    if let Some(p) = app.anim.splash(now) {
+        return draw_splash(f, &t, p);
+    }
+    app.anim.note_focus(panel_name(app.focus));
+    if let Some(ChartState::Ready(_)) = app.chart(app.range) {
+        app.anim.note_chart((app.ticker.clone(), app.range.label(), app.chart_style().key()));
+    }
 
     let [cmd, tape, body, status, footer] = Layout::vertical([
         Constraint::Length(3),
@@ -323,10 +404,13 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Book => book_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
+    // The focused panel's border fades in to amber; the others stay quiet,
+    // with lighter titles, so the eye lands on the one taking keys.
+    let border = if focused { mix(t.border, t.focus, app.anim.focus(Instant::now())) } else { t.border };
     let block = Block::bordered()
         .border_type(if focused { BorderType::Thick } else { BorderType::Rounded })
-        .border_style(Style::new().fg(if focused { t.focus } else { t.border }))
-        .title(title.fg(t.title).bold());
+        .border_style(Style::new().fg(border))
+        .title(title.fg(if focused { t.title } else { t.subtitle }).bold());
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -352,7 +436,10 @@ fn draw_news(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
             let msg = Line::styled(e.clone(), Style::new().fg(t.down));
             return f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), area);
         }
-        _ => return f.render_widget(Line::styled(format!("Loading news for {}…", app.ticker), t.dim), area),
+        _ => {
+            let spin = app.anim.spinner(Instant::now());
+            return f.render_widget(Line::styled(format!("{spin}Loading news for {}…", app.ticker), t.dim), area);
+        }
     };
     let sel = app.news_selected.min(n.items.len() - 1);
     let focused = app.focus == Panel::News;
@@ -431,7 +518,11 @@ fn draw_movers(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                 let mut lines: Vec<Line> = list
                     .iter()
                     .take(area.height.saturating_sub(1).max(1) as usize)
-                    .map(|(sym, pct)| row(w, sym, &format_price(app.price(sym).price), *pct, t))
+                    .map(|(sym, pct)| {
+                        let mut line = row(w, sym, &format_price(app.price(sym).price), *pct, t);
+                        glow_price(&mut line, 1, app, t, sym, Instant::now());
+                        line
+                    })
                     .collect();
                 lines.push(Line::styled("Add Alpaca keys for whole-market movers.", t.dim));
                 lines
@@ -472,6 +563,7 @@ fn row(width: u16, sym: &str, price: &str, pct: f64, t: &Theme) -> Line<'static>
 }
 
 fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    let now = Instant::now();
     let lines: Vec<Line> = app
         .config
         .watchlist
@@ -481,6 +573,7 @@ fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
             let q = app.price(sym);
             let (mark, mark_style) = badge_mark(q.badge, t);
             let mut line = row(area.width.saturating_sub(2), sym, &format_price(q.price), q.change_pct, t);
+            glow_price(&mut line, 1, app, t, sym, now);
             line.spans.insert(0, Span::styled(format!("{mark} "), mark_style));
             if i == app.selected { line.patch_style(Style::new().add_modifier(Modifier::REVERSED)) } else { line }
         })
@@ -591,7 +684,10 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let [head, plot] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
     let (arrow, color) = if q.change_pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
     let mut spans = vec![
-        Span::styled(format_price(q.price), Style::new().fg(t.text).bold()),
+        Span::styled(
+            format!(" {} ", format_price(q.price)),
+            price_style(app, t, &app.ticker, Style::new().fg(t.text).bold(), Instant::now()),
+        ),
         Span::styled(format!("  {arrow} {:+.2}%", q.change_pct), color),
         Span::styled(format!("   {}", badge_text(q.badge)), t.dim),
     ];
@@ -599,7 +695,9 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let Some(all) = shown_candles(app, app.range) else {
         let msg = match app.chart(app.range) {
             Some(ChartState::Failed(e)) => Line::styled(e.clone(), Style::new().fg(t.down)),
-            _ => Line::styled(format!("Loading {} chart…", app.range.label()), t.dim),
+            _ => {
+                Line::styled(format!("{}Loading {} chart…", app.anim.spinner(Instant::now()), app.range.label()), t.dim)
+            }
         };
         f.render_widget(Line::from(spans), head);
         f.render_widget(Paragraph::new(msg).wrap(Wrap { trim: true }), plot);
@@ -662,6 +760,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         boxes: &boxes,
         x_labels,
         price_label: format_price,
+        reveal: app.anim.reveal(Instant::now()),
     };
     let colors = candles::Colors {
         up: t.up,
@@ -792,28 +891,62 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     }
 }
 
+/// The ticker tape: "AAPL 231.42 ▲0.84%  │  MSFT …". Prices glow when
+/// they tick. When it is wider than the window it scrolls slowly, like the
+/// tape on a trading floor; otherwise it stands still.
 fn draw_tape(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let spans: Vec<Span> = app
-        .config
-        .watchlist
-        .iter()
-        .flat_map(|sym| {
-            let q = app.price(sym);
-            let (arrow, color) = if q.change_pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
-            [
-                Span::styled(format!(" {sym} "), t.text),
-                Span::styled(format!("{} {arrow}  ", format_price(q.price)), color),
-            ]
-        })
-        .collect();
-    f.render_widget(Line::from(spans), area);
+    let now = Instant::now();
+    let mut spans: Vec<Span> = Vec::new();
+    for (i, sym) in app.config.watchlist.iter().enumerate() {
+        let q = app.price(sym);
+        let (arrow, color) = if q.change_pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
+        if i > 0 {
+            spans.push(Span::styled(" │ ", t.border));
+        }
+        spans.push(Span::styled(format!(" {sym} "), Style::new().fg(t.text).bold()));
+        spans.push(Span::styled(
+            format!("{} ", format_price(q.price)),
+            price_style(app, t, sym, Style::new().fg(t.text), now),
+        ));
+        spans.push(Span::styled(format!("{arrow}{:.2}% ", q.change_pct.abs()), color));
+    }
+    let line = Line::from(spans);
+    let width = line.width();
+    let scrolls = app.anim.on && width > area.width as usize;
+    app.anim.tape_scrolls.set(scrolls);
+    if !scrolls {
+        return f.render_widget(line, area);
+    }
+    // Lay the tape out twice, end to end, and show a moving window of it.
+    let gap = Span::styled("   ◆   ", t.accent);
+    let mut cells: Vec<(String, Style)> = Vec::new();
+    for s in line.spans.iter().chain(std::iter::once(&gap)) {
+        for ch in s.content.chars() {
+            cells.push((ch.to_string(), s.style));
+        }
+    }
+    let len = cells.len();
+    let offset = (app.anim.clock(now) * crate::anim::TAPE_SPEED) as usize % len.max(1);
+    let buf = f.buffer_mut();
+    for x in 0..area.width as usize {
+        let (sym, style) = &cells[(offset + x) % len];
+        buf[(area.x + x as u16, area.y)].set_symbol(sym).set_style(*style);
+    }
 }
 
 fn draw_command_bar(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let block = Block::bordered()
+    let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(if app.typing { t.accent } else { t.border }))
-        .title(" Sontara ".fg(t.title).bold());
+        .title(Line::from(vec![
+            Span::styled(" ◆ ", t.accent),
+            Span::styled("SONTARA ", Style::new().fg(t.title).bold()),
+        ]));
+    // The local time on the right, when there's room for it.
+    if area.width >= 60 {
+        let clock = chrono::Local::now().format(" %a %d %b  %H:%M:%S ").to_string();
+        block = block.title(Line::styled(clock, t.dim).right_aligned());
+    }
     let inner = block.inner(area);
     f.render_widget(block, area);
     let line = if app.typing {
@@ -950,8 +1083,8 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         .filter(|(k, _)| !(app.solo.is_some() && !app.typing && *k == "Tab"))
         .flat_map(|(k, v)| {
             [
-                Span::styled(format!(" {k} "), Style::new().fg(Color::Black).bg(t.dim)),
-                Span::styled(format!(" {v}  "), t.text),
+                Span::styled(format!(" {k} "), Style::new().fg(t.chip_fg).bg(t.chip_bg).bold()),
+                Span::styled(format!(" {v}  "), t.subtitle),
             ]
         })
         .collect();
@@ -997,6 +1130,62 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         ),
         area,
     );
+}
+
+/// The start-up screen: the SONTARA wordmark sweeps in letter by letter
+/// in amber, with a thin bar filling underneath while the feeds connect.
+fn draw_splash(f: &mut Frame, t: &Theme, p: f32) {
+    use crate::anim::ease_out_cubic;
+    let area = f.area();
+    f.render_widget(Block::new().style(Style::new().bg(t.bg)), area);
+    // Five rows per letter, drawn with half blocks so they look smooth.
+    const WORD: [&str; 5] = [
+        "▄▀▀▀▀ ▄▀▀▀▄ █▄  █ ▀▀█▀▀ ▄▀▀▀▄ █▀▀▀▄ ▄▀▀▀▄",
+        "█     █   █ █▀▄ █   █   █   █ █   █ █   █",
+        " ▀▀▀▄ █   █ █ ▀▄█   █   █▀▀▀█ █▀▀▀▄ █▀▀▀█",
+        "    █ █   █ █  ▀█   █   █   █ █  ▀▄ █   █",
+        "▀▀▀▀   ▀▀▀  ▀   ▀   ▀   ▀   ▀ ▀   ▀ ▀   ▀",
+    ];
+    let w = WORD[0].chars().count() as u16;
+    let h = WORD.len() as u16 + 6;
+    if area.width < w + 2 || area.height < h {
+        let line = Line::styled("SONTARA", Style::new().fg(t.title).bold()).centered();
+        return f.render_widget(line, Rect { y: area.y + area.height / 2, height: 1, ..area });
+    }
+    let x0 = area.x + (area.width - w) / 2;
+    let y0 = area.y + (area.height - h) / 2;
+    // A bright edge sweeps across; letters behind it settle to amber.
+    let sweep = ease_out_cubic((p / 0.6).min(1.0)) * (w as f32 + 8.0);
+    let bright = mix(t.title, Color::Rgb(255, 236, 190), 0.8);
+    let buf = f.buffer_mut();
+    for (row, text) in WORD.iter().enumerate() {
+        for (col, ch) in text.chars().enumerate() {
+            if ch == ' ' {
+                continue;
+            }
+            let d = sweep - col as f32;
+            if d < 0.0 {
+                continue;
+            }
+            let color = mix(bright, t.title, (d / 8.0).min(1.0));
+            let color = mix(t.bg, color, (d / 2.0).min(1.0));
+            buf[(x0 + col as u16, y0 + row as u16)].set_char(ch).set_fg(color);
+        }
+    }
+    let fade_in = ((p - 0.35) / 0.3).clamp(0.0, 1.0);
+    let tag = "M A R K E T   T E R M I N A L";
+    let tag_x = x0 + (w.saturating_sub(tag.chars().count() as u16)) / 2;
+    buf.set_string(tag_x, y0 + 6, tag, Style::new().fg(mix(t.bg, t.subtitle, fade_in)));
+    // The loading bar, in thin half-cell steps.
+    let bar_w = w as usize;
+    let halves = (ease_out_cubic(p) * bar_w as f32 * 2.0) as usize;
+    let filled = "━".repeat(halves / 2) + if halves % 2 == 1 { "╸" } else { "" };
+    let rest = "─".repeat(bar_w.saturating_sub(filled.chars().count()));
+    buf.set_string(x0, y0 + 8, &filled, Style::new().fg(t.accent));
+    buf.set_string(x0 + filled.chars().count() as u16, y0 + 8, rest, Style::new().fg(t.grid));
+    let hint = "connecting to live prices · any key skips";
+    let hint_x = x0 + (w.saturating_sub(hint.chars().count() as u16)) / 2;
+    buf.set_string(hint_x, y0 + 10, hint, Style::new().fg(mix(t.bg, t.dim, fade_in)));
 }
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {

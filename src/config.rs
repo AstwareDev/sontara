@@ -32,6 +32,9 @@ pub struct Config {
     /// can show them), "kitty", "sixel", or "text". The SONTARA_GRAPHICS
     /// environment variable overrides it.
     pub graphics: String,
+    /// Price flashes, chart sweeps and the start-up screen. The
+    /// SONTARA_ANIMATIONS environment variable (0 or 1) overrides it.
+    pub animations: bool,
 }
 
 impl Default for Config {
@@ -44,6 +47,7 @@ impl Default for Config {
             studies: vec!["box".into(), "ma".into()],
             sec_contact: String::new(),
             graphics: "auto".into(),
+            animations: true,
         }
     }
 }
