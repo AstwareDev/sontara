@@ -87,7 +87,7 @@ pub enum Command {
     /// to show it as a tree.
     Supply(Option<String>, Option<bool>),
     /// Sales, profits and plans for a company (or the open one).
-    Company(Option<String>),
+    Company(Option<String>, Option<crate::app::CompanyPage>),
     Hold(Hold),
     /// The email sent to the SEC when reading filings.
     SecContact(String),
@@ -148,7 +148,7 @@ pub const SPECS: &[Spec] = &[
         name: "company",
         alias: "co",
         usage: "company NVDA",
-        about: "Sales, profit and margins by quarter, revenue by product and region, outlook and plans",
+        about: "Sales, profit, cash, buybacks, valuation, analysts and insiders (add cash or market for a page)",
     },
     Spec {
         name: "tab",
@@ -258,7 +258,18 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             let query = (!words.is_empty()).then(|| words.join(" "));
             Ok(Command::Supply(query, tree))
         }
-        Some("company") => Ok(Command::Company(args.first().map(|t| t.to_ascii_uppercase()))),
+        Some("company") => {
+            // `company NVDA cash` opens a page; the page word can come alone too.
+            let mut ticker = None;
+            let mut page = None;
+            for w in args {
+                match crate::app::CompanyPage::parse(w) {
+                    Some(p) if page.is_none() => page = Some(p),
+                    _ => ticker = ticker.or(Some(w.to_ascii_uppercase())),
+                }
+            }
+            Ok(Command::Company(ticker, page))
+        }
         Some("tab") => parse_tab(args).map(Command::Tab),
         Some("close") => Ok(Command::CloseTab),
         Some("reopen") => Ok(Command::Reopen),

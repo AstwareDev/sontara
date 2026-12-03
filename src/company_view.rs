@@ -22,7 +22,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::{Theme, clip, mix};
-use crate::app::{App, Badge, FeedSection, Load, Panel};
+use crate::app::{App, Badge, CompanyPage, FeedSection, Load, Panel};
 use crate::candles::short_number;
 use crate::data::financials::{Breakdown, Financials, NextReport, Period, growth};
 use crate::graphics::{Slot, rgba};
@@ -121,70 +121,93 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         let msg = Line::styled("This company's reports have no quarterly figures Sontara can read.", t.dim);
         return f.render_widget(Paragraph::new(msg), area);
     }
+    let page = app.company.as_ref().map(|v| v.page).unwrap_or_default();
 
-    let [head, body] = Layout::vertical([Constraint::Length(2), Constraint::Min(4)]).areas(area);
+    let [head, pages, _, body] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Min(4)])
+            .areas(area);
     draw_head(f, fin, t, head);
+    draw_pages(f, fin, t, page, pages);
 
-    if body.width >= 150 {
-        // Wide: charts | numbers and the revenue split | what's next.
-        let [left, _, mid, _, right] = Layout::horizontal([
-            Constraint::Percentage(44),
-            Constraint::Length(2),
-            Constraint::Percentage(29),
-            Constraint::Length(2),
-            Constraint::Fill(1),
-        ])
-        .areas(body);
-        let [bars, _, margins] =
-            Layout::vertical([Constraint::Fill(3), Constraint::Length(1), Constraint::Fill(2)]).areas(left);
-        draw_bars(f, app, t, fin, bars);
-        draw_margins(f, app, t, fin, margins);
-        let [numbers, split] = Layout::vertical([Constraint::Length(9), Constraint::Fill(1)]).areas(mid);
-        draw_numbers(f, app, t, fin, numbers);
-        draw_split(f, app, t, fin, split);
-        draw_feed(f, app, t, fin, right);
-    } else if body.width >= 96 {
-        let [left, _, right] =
-            Layout::horizontal([Constraint::Percentage(55), Constraint::Length(2), Constraint::Fill(1)]).areas(body);
-        let [bars, _, margins] =
-            Layout::vertical([Constraint::Fill(3), Constraint::Length(1), Constraint::Fill(2)]).areas(left);
-        draw_bars(f, app, t, fin, bars);
-        draw_margins(f, app, t, fin, margins);
-        let split_h = split_height(app, right.height);
-        let [numbers, split, feed] =
-            Layout::vertical([Constraint::Length(9), Constraint::Length(split_h), Constraint::Fill(1)]).areas(right);
-        draw_numbers(f, app, t, fin, numbers);
-        draw_split(f, app, t, fin, split);
-        draw_feed(f, app, t, fin, feed);
-    } else {
-        // One column: the chart first, then as much of the rest as fits.
-        let h = body.height;
-        let bars_h = (h * 9 / 20).clamp(6, 14).min(h);
-        let numbers_h = 9.min(h - bars_h);
-        let split_h = split_height(app, h).min(h - bars_h - numbers_h);
-        let [bars, numbers, split, feed] = Layout::vertical([
-            Constraint::Length(bars_h),
-            Constraint::Length(numbers_h),
-            Constraint::Length(split_h),
-            Constraint::Fill(1),
-        ])
-        .areas(body);
-        draw_bars(f, app, t, fin, bars);
-        draw_numbers(f, app, t, fin, numbers);
-        draw_split(f, app, t, fin, split);
-        draw_feed(f, app, t, fin, feed);
-    }
+    let blocks: Vec<Block> = match page {
+        CompanyPage::Overview => overview(app, t, fin),
+        CompanyPage::Cash => cash_page(app, t, fin),
+        CompanyPage::Market => market_page(app, t, fin),
+    };
+    lay_out(f, body, blocks);
 }
 
-/// Room for the revenue split: its rows, but at most a third of the column.
-fn split_height(app: &App, column: u16) -> u16 {
-    let rows = match app.ticker_breakdown() {
-        Some(Load::Ready(b)) if !b.groups.is_empty() => {
-            1 + b.groups.iter().take(2).map(|g| g.slices.len() as u16 + 1).sum::<u16>() + 1
-        }
-        _ => 3,
+/// One part of a page: which column it goes in (0, 1 or 2), how much of
+/// the column's height it wants, and how to draw it.
+type DrawFn<'a> = Box<dyn Fn(&mut Frame, Rect) + 'a>;
+
+struct Block<'a> {
+    col: usize,
+    height: Constraint,
+    draw: DrawFn<'a>,
+}
+
+fn block<'a>(col: usize, height: Constraint, draw: impl Fn(&mut Frame, Rect) + 'a) -> Block<'a> {
+    Block { col, height, draw: Box::new(draw) }
+}
+
+/// Three columns on a wide window, two on a medium one, one on a narrow
+/// one: blocks meant for a column that isn't there join the last one.
+fn lay_out(f: &mut Frame, body: Rect, blocks: Vec<Block>) {
+    let cols: Vec<Rect> = if body.width >= 150 {
+        let [a, _, b, _, c] = Layout::horizontal([
+            Constraint::Percentage(43),
+            Constraint::Length(3),
+            Constraint::Percentage(30),
+            Constraint::Length(3),
+            Constraint::Fill(1),
+        ])
+        .areas(body);
+        vec![a, b, c]
+    } else if body.width >= 96 {
+        let [a, _, b] =
+            Layout::horizontal([Constraint::Percentage(55), Constraint::Length(3), Constraint::Fill(1)]).areas(body);
+        vec![a, b]
+    } else {
+        vec![body]
     };
-    rows.min(column * 2 / 5).max(3)
+    for (i, col) in cols.iter().enumerate() {
+        let last = i == cols.len() - 1;
+        // On a short window the blocks that don't fit leave out, last first:
+        // charts need about 8 rows to read.
+        let need = |b: &Block| match b.height {
+            Constraint::Length(n) | Constraint::Min(n) => n,
+            _ => 8,
+        };
+        let mut room = col.height;
+        let mine: Vec<&Block> = blocks
+            .iter()
+            .filter(|b| b.col == i || (last && b.col > i))
+            .enumerate()
+            .take_while(|(k, b)| {
+                let want = need(b) + u16::from(*k > 0);
+                let fits = want <= room || *k == 0;
+                room = room.saturating_sub(want);
+                fits
+            })
+            .map(|(_, b)| b)
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        // A blank row between blocks, so sections read apart.
+        let mut constraints = Vec::new();
+        for (k, b) in mine.iter().enumerate() {
+            if k > 0 {
+                constraints.push(Constraint::Length(1));
+            }
+            constraints.push(b.height);
+        }
+        let areas = Layout::vertical(constraints).split(*col);
+        for (k, b) in mine.iter().enumerate() {
+            (b.draw)(f, areas[k * 2]);
+        }
+    }
 }
 
 fn draw_head(f: &mut Frame, fin: &Financials, t: &Theme, area: Rect) {
@@ -203,134 +226,510 @@ fn draw_head(f: &mut Frame, fin: &Financials, t: &Theme, area: Rect) {
         spans.push(Span::styled(money(n, &fin.currency), Style::new().fg(tone(t, n)).bold()));
     }
     if let Some(m) = last.margin(last.gross) {
-        spans.push(Span::styled(format!("   gross margin {m:.1}%"), t.text));
+        spans.push(Span::styled("   gross margin ", t.dim));
+        spans.push(Span::styled(format!("{m:.1}%"), Style::new().fg(t.text).bold()));
     }
     let month = chrono::Month::try_from(fin.fy_end_month as u8).map(|m| m.name()).unwrap_or("December");
-    let sub = format!(
-        "Quarter ended {} · fiscal year ends in {month} · figures from the company's SEC filings{}",
-        last.end.format("%b %-d, %Y"),
-        if fin.currency != "USD" { format!(" · reported in {}", fin.currency) } else { String::new() }
-    );
-    f.render_widget(Paragraph::new(vec![Line::from(spans), Line::styled(sub, t.dim)]), area);
+    spans.push(Span::styled(
+        format!(
+            "   quarter ended {} · fiscal year ends in {month} · from SEC filings{}",
+            last.end.format("%b %-d, %Y"),
+            if fin.currency != "USD" { format!(" · in {}", fin.currency) } else { String::new() }
+        ),
+        t.dim,
+    ));
+    f.render_widget(Line::from(spans), area);
 }
 
-/// The quarters shown on both charts, oldest first, with their index in
-/// `fin.quarters` (for growth against a year before).
-fn shown(fin: &Financials, plot_width: u16) -> Vec<(usize, &Period)> {
-    let fit = (plot_width / 5).max(1) as usize;
-    let n = fin.quarters.len().min(QUARTERS).min(fit);
-    let from = fin.quarters.len() - n;
-    fin.quarters.iter().enumerate().skip(from).collect()
+/// The page tabs: "Overview  Cash & shareholders  Valuation & Wall Street".
+fn draw_pages(f: &mut Frame, fin: &Financials, t: &Theme, page: CompanyPage, area: Rect) {
+    let mut spans = Vec::new();
+    for p in CompanyPage::ALL {
+        if p == page {
+            spans.push(Span::styled(format!(" {} ", p.name()), Style::new().fg(t.chip_fg).bg(t.chip_bg).bold()));
+        } else {
+            spans.push(Span::styled(format!(" {} ", p.name()), t.subtitle));
+        }
+        spans.push(Span::raw(" "));
+    }
+    spans.push(Span::styled("  ← → turns the page", t.dim));
+    if fin.quarters.iter().rev().take(QUARTERS).any(|q| q.derived) {
+        spans.push(Span::styled(" · Q4 = full year minus 9 months", t.dim));
+    }
+    f.render_widget(Line::from(spans), area);
 }
 
 fn section_head(title: &str, t: &Theme) -> Span<'static> {
     Span::styled(title.to_string(), Style::new().fg(t.title).bold())
 }
 
-fn draw_bars(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rect) {
-    if area.height < 5 {
+/// A section's first line: its title, and a quiet note after it.
+fn heading(title: &str, note: &str, t: &Theme) -> Line<'static> {
+    Line::from(vec![section_head(title, t), Span::styled(format!("   {note}"), t.dim)])
+}
+
+/// The latest quarters (up to 12), oldest first, with their index in
+/// `fin.quarters` for growth against a year before.
+fn recent(fin: &Financials) -> Vec<(usize, &Period)> {
+    let from = fin.quarters.len().saturating_sub(QUARTERS);
+    fin.quarters.iter().enumerate().skip(from).collect()
+}
+
+fn quarter_labels(fin: &Financials, q: &[(usize, &Period)]) -> Vec<String> {
+    q.iter().map(|(_, p)| fin.quarter_label(p.end)).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Pages
+
+fn overview<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'a>> {
+    let q = recent(fin);
+    let labels = quarter_labels(fin, &q);
+    let cur = fin.currency.clone();
+    let sales = Chart {
+        title: "Sales and profit by quarter",
+        kind: Kind::Bars,
+        series: vec![
+            Series { name: "sales", color: t.accent, values: q.iter().map(|(_, p)| p.revenue).collect() },
+            Series { name: "profit", color: t.up, values: q.iter().map(|(_, p)| p.net).collect() },
+        ],
+        labels: labels.clone(),
+        above: Some(q.iter().map(|(i, _)| fin.yoy(*i, |p| p.revenue)).collect()),
+        above_name: "sales y/y",
+        down_is_good: false,
+        fmt: Box::new(move |v| money(v, &cur)),
+        slot: Slot::CompanyBars,
+        reference: None,
+    };
+    let margins = Chart {
+        title: "Margins",
+        kind: Kind::Lines,
+        series: vec![
+            Series { name: "gross", color: t.accent, values: q.iter().map(|(_, p)| p.margin(p.gross)).collect() },
+            Series {
+                name: "operating",
+                color: t.ma_fast,
+                values: q.iter().map(|(_, p)| p.margin(p.operating)).collect(),
+            },
+            Series { name: "net", color: t.up, values: q.iter().map(|(_, p)| p.margin(p.net)).collect() },
+        ],
+        labels,
+        above: None,
+        above_name: "",
+        down_is_good: false,
+        fmt: Box::new(|v| format!("{v:.0}%")),
+        slot: Slot::CompanyMargins,
+        reference: None,
+    };
+    vec![
+        block(0, Constraint::Fill(3), move |f, a| draw_chart(f, app, t, &sales, a)),
+        block(0, Constraint::Fill(2), move |f, a| draw_chart(f, app, t, &margins, a)),
+        block(1, Constraint::Length(9), move |f, a| draw_numbers(f, app, t, fin, a)),
+        block(1, Constraint::Fill(1), move |f, a| draw_split(f, app, t, fin, a)),
+        block(2, Constraint::Fill(1), move |f, a| draw_feed(f, app, t, fin, a)),
+    ]
+}
+
+fn cash_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'a>> {
+    let q = recent(fin);
+    let labels = quarter_labels(fin, &q);
+    let cur = fin.currency.clone();
+    let money_fmt = move |c: String| -> Box<dyn Fn(f64) -> String> { Box::new(move |v| money(v, &c)) };
+    let flow = Chart {
+        title: "Cash flow by quarter",
+        kind: Kind::Bars,
+        series: vec![
+            Series { name: "from operations", color: t.accent, values: q.iter().map(|(_, p)| p.cash_ops).collect() },
+            Series { name: "free cash", color: t.up, values: q.iter().map(|(_, p)| p.free_cash()).collect() },
+        ],
+        labels: labels.clone(),
+        above: None,
+        above_name: "",
+        down_is_good: false,
+        fmt: money_fmt(cur.clone()),
+        slot: Slot::CompanyBars,
+        reference: None,
+    };
+    let balance = Chart {
+        title: "Cash and debt",
+        kind: Kind::Lines,
+        series: vec![
+            Series { name: "cash", color: t.up, values: q.iter().map(|(_, p)| p.cash).collect() },
+            Series { name: "debt", color: t.down, values: q.iter().map(|(_, p)| p.debt).collect() },
+        ],
+        labels: labels.clone(),
+        above: None,
+        above_name: "",
+        down_is_good: false,
+        fmt: money_fmt(cur.clone()),
+        slot: Slot::CompanyMargins,
+        reference: None,
+    };
+    let returned = Chart {
+        title: "Paid to shareholders",
+        kind: Kind::Bars,
+        series: vec![
+            Series { name: "buybacks", color: t.accent, values: q.iter().map(|(_, p)| p.buybacks).collect() },
+            Series { name: "dividends", color: t.ma_slow, values: q.iter().map(|(_, p)| p.dividends).collect() },
+        ],
+        labels: labels.clone(),
+        above: None,
+        above_name: "",
+        down_is_good: false,
+        fmt: money_fmt(cur.clone()),
+        slot: Slot::CompanyThird,
+        reference: None,
+    };
+    let shares = Chart {
+        title: "Share count",
+        kind: Kind::Lines,
+        series: vec![Series { name: "diluted", color: t.ma_fast, values: q.iter().map(|(_, p)| p.shares).collect() }],
+        labels,
+        above: Some(q.iter().map(|(i, _)| fin.yoy(*i, |p| p.shares)).collect()),
+        above_name: "y/y",
+        down_is_good: true,
+        fmt: Box::new(short_number),
+        slot: Slot::CompanyFourth,
+        reference: None,
+    };
+    vec![
+        block(0, Constraint::Fill(3), move |f, a| draw_chart(f, app, t, &flow, a)),
+        block(0, Constraint::Fill(2), move |f, a| draw_chart(f, app, t, &balance, a)),
+        block(1, Constraint::Fill(3), move |f, a| draw_chart(f, app, t, &returned, a)),
+        block(1, Constraint::Fill(2), move |f, a| draw_chart(f, app, t, &shares, a)),
+        block(2, Constraint::Fill(1), move |f, a| draw_cash_summary(f, t, fin, a)),
+    ]
+}
+
+fn market_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'a>> {
+    let v = valuation(app, fin);
+    let median = |xs: &[Option<f64>]| {
+        let mut h: Vec<f64> = xs.iter().take(xs.len().saturating_sub(1)).flatten().copied().collect();
+        h.sort_by(f64::total_cmp);
+        (!h.is_empty()).then(|| h[h.len() / 2])
+    };
+    let ps_median = median(&v.ps);
+    let pe_median = median(&v.pe);
+    let times = |x: f64| format!("{x:.1}×");
+    let ps = Chart {
+        title: "Price to sales, against its own history",
+        kind: Kind::Lines,
+        series: vec![Series { name: "P/S", color: t.accent, values: v.ps.clone() }],
+        labels: v.labels.clone(),
+        above: None,
+        above_name: "",
+        down_is_good: false,
+        fmt: Box::new(times),
+        slot: Slot::CompanyBars,
+        reference: ps_median.map(|m| (m, format!("median {m:.1}×"))),
+    };
+    let pe = Chart {
+        title: "Price to earnings",
+        kind: Kind::Lines,
+        series: vec![Series { name: "P/E", color: t.ma_fast, values: v.pe.clone() }],
+        labels: v.labels.clone(),
+        above: None,
+        above_name: "",
+        down_is_good: false,
+        fmt: Box::new(times),
+        slot: Slot::CompanyMargins,
+        reference: pe_median.map(|m| (m, format!("median {m:.1}×"))),
+    };
+    let sign = currency_sign(&fin.currency).to_string();
+    let eps = Chart {
+        title: "Earnings per share against forecasts",
+        kind: Kind::Bars,
+        series: vec![
+            Series {
+                name: "forecast",
+                color: t.band,
+                values: fin.surprises.iter().map(|s| Some(s.estimate)).collect(),
+            },
+            Series { name: "actual", color: t.up, values: fin.surprises.iter().map(|s| Some(s.actual)).collect() },
+        ],
+        labels: fin.surprises.iter().map(|s| fin.quarter_label(s.period)).collect(),
+        above: Some(fin.surprises.iter().map(|s| growth(s.actual, s.estimate)).collect()),
+        above_name: "beat",
+        down_is_good: false,
+        fmt: Box::new(move |v| format!("{sign}{v:.2}")),
+        slot: Slot::CompanyThird,
+        reference: None,
+    };
+    let has_eps = !fin.surprises.is_empty();
+    let has_history = v.ps.iter().flatten().count() >= 2;
+    let mut blocks = Vec::new();
+    if has_history {
+        blocks.push(block(0, Constraint::Fill(1), move |f, a| draw_chart(f, app, t, &ps, a)));
+        blocks.push(block(0, Constraint::Fill(1), move |f, a| draw_chart(f, app, t, &pe, a)));
+    } else {
+        blocks.push(block(0, Constraint::Fill(1), move |f, a| {
+            let spin = app.anim.spinner(Instant::now());
+            let lines = vec![
+                heading("Price to sales, against its own history", "", t),
+                Line::styled(
+                    match app.chart(crate::command::Range::Year5) {
+                        Some(Load::Failed(e)) => format!("Couldn't load price history: {e}"),
+                        _ if fin.currency != "USD" => "Reports in another currency, so the ratios are left out.".into(),
+                        _ => format!("{spin}Loading five years of prices…"),
+                    },
+                    t.dim,
+                ),
+            ];
+            f.render_widget(Paragraph::new(lines), a);
+        }));
+    }
+    if has_eps {
+        blocks.push(block(1, Constraint::Fill(1), move |f, a| draw_chart(f, app, t, &eps, a)));
+    }
+    blocks.push(block(1, Constraint::Fill(1), move |f, a| draw_ratings(f, t, fin, a)));
+    blocks.push(block(2, Constraint::Length(9), move |f, a| draw_value_summary(f, app, t, fin, a)));
+    blocks.push(block(2, Constraint::Fill(1), move |f, a| draw_insiders(f, app, t, fin, a)));
+    blocks
+}
+
+// ---------------------------------------------------------------------------
+// Charts
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Bars,
+    Lines,
+}
+
+struct Series {
+    name: &'static str,
+    color: Color,
+    values: Vec<Option<f64>>,
+}
+
+/// A chart over a row of periods: grouped bars or lines, a value axis on
+/// the left, period names underneath, and optionally a % change row above
+/// and a dashed reference line (a median).
+struct Chart {
+    title: &'static str,
+    kind: Kind,
+    series: Vec<Series>,
+    labels: Vec<String>,
+    /// A % shown above each period (growth, or a beat), and what it means.
+    above: Option<Vec<Option<f64>>>,
+    above_name: &'static str,
+    /// True when a fall is the good direction (fewer shares).
+    down_is_good: bool,
+    fmt: Box<dyn Fn(f64) -> String>,
+    slot: Slot,
+    reference: Option<(f64, String)>,
+}
+
+fn draw_chart(f: &mut Frame, app: &App, t: &Theme, c: &Chart, area: Rect) {
+    if area.height < 4 || area.width < AXIS + 8 {
         return;
     }
-    let net_color = t.up;
-    let derived = fin.quarters.iter().rev().take(QUARTERS).any(|q| q.derived);
-    let mut head = vec![
-        section_head("Sales and profit by quarter", t),
-        Span::styled("  ━ ", Style::new().fg(t.accent)),
-        Span::styled("sales", t.dim),
-        Span::styled(" ━ ", Style::new().fg(net_color)),
-        Span::styled("profit", t.dim),
-    ];
-    let used: usize = head.iter().map(|s| s.content.chars().count()).sum();
-    let note = "  · Q4 = full year minus 9 months";
-    if derived && used + note.len() <= area.width as usize {
-        head.push(Span::styled(note, t.dim));
+    // Title, then a legend: each series with its latest value. The legend
+    // moves to its own line when it doesn't fit beside the title.
+    let mut legend: Vec<Span> = Vec::new();
+    for s in &c.series {
+        let latest = s.values.iter().rev().flatten().next().map(|v| (c.fmt)(*v)).unwrap_or_default();
+        legend.push(Span::styled(format!("   ━ {} ", s.name), Style::new().fg(s.color)));
+        legend.push(Span::styled(latest, Style::new().fg(t.text).bold()));
     }
-    let [title, growth_row, plot_row, labels] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(2), Constraint::Length(1)])
-            .areas(area);
+    if let Some((_, name)) = &c.reference {
+        legend.push(Span::styled(format!("   ┄ {name}"), t.dim));
+    }
+    let legend_w: usize = legend.iter().map(|s| s.content.chars().count()).sum();
+    let beside = c.title.chars().count() + legend_w <= area.width as usize;
+    let own_line = !beside && area.height >= 8;
+    let has_above = c.above.is_some() && area.height >= 6;
+    let [title, legend_row, above_row, plot_row, labels_row] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(u16::from(own_line)),
+        Constraint::Length(u16::from(has_above)),
+        Constraint::Min(2),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    let mut head = vec![section_head(c.title, t)];
+    if beside {
+        head.extend(legend);
+    } else if own_line {
+        if let Some(first) = legend.first_mut() {
+            first.content = first.content.trim_start().to_string().into();
+        }
+        f.render_widget(Line::from(legend), legend_row);
+    }
     f.render_widget(Line::from(head), title);
     let [axis, plot] = Layout::horizontal([Constraint::Length(AXIS), Constraint::Min(4)]).areas(plot_row);
-    let quarters = shown(fin, plot.width);
-    let n = quarters.len();
+
+    // As many periods as fit, newest last.
+    let total = c.labels.len();
+    if total == 0 {
+        return;
+    }
+    let n = total.min((plot.width / 5).max(1) as usize);
+    let from = total - n;
+    let vals = |s: &Series| s.values.iter().skip(from).copied().collect::<Vec<Option<f64>>>();
+    let series: Vec<(Color, Vec<Option<f64>>)> = c.series.iter().map(|s| (s.color, vals(s))).collect();
+
+    let mut all: Vec<f64> = series.iter().flat_map(|(_, v)| v.iter().flatten().copied()).collect();
+    if let Some((r, _)) = c.reference {
+        all.push(r);
+    }
+    if all.is_empty() {
+        let msg = Line::styled("Not in this company's reports.", t.dim);
+        return f.render_widget(Paragraph::new(msg), plot_row);
+    }
+    let (mut lo, mut hi) = all.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    if c.kind == Kind::Bars {
+        lo = lo.min(0.0);
+        hi = hi.max(0.0);
+    }
+    let span = (hi - lo).max(hi.abs().max(1e-9) * 0.1);
+    hi += span * 0.08;
+    if c.kind == Kind::Lines || lo < 0.0 {
+        lo -= span * 0.08;
+    }
+    let last = n - 1;
     let slot = plot.width as f32 / n as f32;
 
-    let rev: Vec<f64> = quarters.iter().map(|(_, p)| p.revenue.unwrap_or(0.0)).collect();
-    let net: Vec<Option<f64>> = quarters.iter().map(|(_, p)| p.net).collect();
-    let top = rev.iter().copied().chain(net.iter().flatten().copied()).fold(0.0, f64::max).max(1.0) * 1.08;
-    let bottom = net.iter().flatten().copied().fold(0.0, f64::min) * 1.15;
-
-    // Axis: top, middle and zero; "vs a year before" beside the growth row.
+    // Axis values: top, bottom, and zero when it's inside.
     let buf = f.buffer_mut();
-    buf.set_string(axis.x, growth_row.y, format!("{:>w$} ", "y/y", w = (AXIS - 1) as usize), Style::new().fg(t.dim));
+    let axis_at = |buf: &mut Buffer, y: u16, v: f64| {
+        let s = (c.fmt)(v);
+        buf.set_string(axis.x, y, format!("{s:>w$} ", w = (AXIS - 1) as usize), Style::new().fg(t.dim));
+    };
     let row_of = |v: f64| -> u16 {
-        let frac = (v - bottom) / (top - bottom);
+        let frac = (v - lo) / (hi - lo);
         plot.bottom() - 1 - ((frac * (plot.height - 1) as f64).round() as u16).min(plot.height - 1)
     };
-    for v in [top / 1.08, top / 2.16, 0.0] {
-        let s = money(v, &fin.currency);
-        let y = row_of(v);
-        buf.set_string(axis.x, y, format!("{s:>w$} ", w = (AXIS - 1) as usize), Style::new().fg(t.dim));
+    axis_at(buf, plot.y, hi);
+    axis_at(buf, plot.bottom() - 1, lo);
+    if lo < 0.0 && hi > 0.0 {
+        let y = row_of(0.0);
+        if y > plot.y + 1 && y + 2 < plot.bottom() {
+            axis_at(buf, y, 0.0);
+        }
+    }
+    if has_above {
+        buf.set_string(axis.x, above_row.y, format!("{:>w$} ", c.above_name, w = (AXIS - 1) as usize), t.dim);
     }
 
-    // Growth over the bars, quarter names under them.
-    let last = n - 1;
-    for (k, (i, p)) in quarters.iter().enumerate() {
+    // Changes above, period names below.
+    for k in 0..n {
         let x0 = plot.x + (k as f32 * slot) as u16;
         let w = slot as u16;
         let centre = |s: &str| x0 + w.saturating_sub(s.chars().count() as u16) / 2;
-        if let Some(g) = fin.yoy(*i, |p| p.revenue) {
-            let s = if w >= 6 { pct(g) } else { format!("{g:+.0}") };
-            buf.set_string(centre(&s), growth_row.y, &s, Style::new().fg(tone(t, g)));
+        if has_above && let Some(Some(g)) = c.above.as_ref().and_then(|a| a.get(from + k)) {
+            let s = if w >= 6 {
+                pct(*g)
+            } else if g.abs() >= 10.0 {
+                format!("{g:+.0}")
+            } else {
+                format!("{g:+.1}")
+            };
+            buf.set_string(centre(&s), above_row.y, &s, Style::new().fg(tone(t, if c.down_is_good { -g } else { *g })));
         }
-        // Every other name when they'd touch; always the latest.
         if w < 7 && (last - k) % 2 == 1 {
             continue;
         }
-        let full = fin.quarter_label(p.end);
-        let s = if w as usize > full.len() { full } else { short_label(&full) };
+        let full = &c.labels[from + k];
+        let s = if (w as usize) > full.chars().count() { full.clone() } else { short_label(full) };
         let style = if k == last { Style::new().fg(t.text).bold() } else { Style::new().fg(t.dim) };
-        buf.set_string(centre(&s), labels.y, clip(&s, w as usize), style);
+        buf.set_string(centre(&s), labels_row.y, clip(&s, w as usize), style);
     }
 
     if let Some(mut cv) = app.gfx.canvas(plot) {
         let (w, h) = (cv.width(), cv.height());
-        let y = |v: f64| (h as f64 * (1.0 - (v - bottom) / (top - bottom))) as f32;
-        let zero = y(0.0);
-        // Faint guides at the axis values.
-        for v in [top / 1.08, top / 2.16] {
-            cv.line((0.0, y(v)), (w, y(v)), 1.0, rgba(t.grid, 1.0), Some((3.0, 4.0)));
+        let pad = if c.kind == Kind::Lines { 4.0 * cv.scale } else { 0.0 };
+        let y = |v: f64| pad + ((hi - v) / (hi - lo)) as f32 * (h - 2.0 * pad);
+        cv.line((0.0, y(hi)), (w, y(hi)), 1.0, rgba(t.grid, 1.0), Some((3.0, 4.0)));
+        cv.line((0.0, y((hi + lo) / 2.0)), (w, y((hi + lo) / 2.0)), 1.0, rgba(t.grid, 1.0), Some((3.0, 4.0)));
+        if lo < 0.0 && hi > 0.0 || c.kind == Kind::Bars {
+            cv.line((0.0, y(0.0)), (w, y(0.0)), 1.0, rgba(t.dim, 0.8), None);
+        }
+        if let Some((r, _)) = c.reference {
+            cv.line((0.0, y(r)), (w, y(r)), 1.5, rgba(t.subtitle, 0.8), Some((6.0, 5.0)));
         }
         let sw = w / n as f32;
-        for k in 0..n {
-            let fade = if k == last { 1.0 } else { 0.62 };
-            let x = k as f32 * sw;
-            let rw = (sw * 0.42).max(2.0);
-            let gap = (sw * 0.06).max(1.0);
-            let left = x + (sw - rw * 1.7 - gap) / 2.0;
-            let r = rev[k];
-            cv.rect(left, y(r), rw, zero - y(r), rgba(t.accent, fade));
-            if let Some(nv) = net[k] {
-                let color = if nv >= 0.0 { net_color } else { t.down };
-                let (top_y, bottom_y) = if nv >= 0.0 { (y(nv), zero) } else { (zero, y(nv)) };
-                cv.rect(left + rw + gap, top_y, rw * 0.7, bottom_y - top_y, rgba(color, fade));
+        match c.kind {
+            Kind::Bars => {
+                let k = series.len().max(1) as f32;
+                let group = sw * 0.74;
+                let bw = group / k;
+                for i in 0..n {
+                    let fade = if i == last { 1.0 } else { 0.62 };
+                    let left = i as f32 * sw + (sw - group) / 2.0;
+                    for (j, (color, values)) in series.iter().enumerate() {
+                        let Some(v) = values[i] else { continue };
+                        let color = if v < 0.0 { t.down } else { *color };
+                        let (top, bottom) = if v >= 0.0 { (y(v), y(0.0)) } else { (y(0.0), y(v)) };
+                        let x = left + j as f32 * bw;
+                        cv.rect(x, top, (bw * 0.86).max(2.0), (bottom - top).max(1.0), rgba(color, fade));
+                    }
+                }
+            }
+            Kind::Lines => {
+                for (color, values) in &series {
+                    let pts: Vec<(f32, f32)> = values
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, v)| Some((k as f32 * sw + sw / 2.0, y((*v)?))))
+                        .collect();
+                    // A soft wash under a lone line makes it read as an area.
+                    if series.len() == 1 && pts.len() >= 2 {
+                        let floor: Vec<(f32, f32)> = pts.iter().map(|p| (p.0, h)).collect();
+                        cv.fill_between(&pts, &floor, rgba(*color, 0.12));
+                    }
+                    cv.polyline(&pts, 2.0, rgba(*color, 0.95), None);
+                    for p in &pts {
+                        let r = 2.0 * cv.scale;
+                        cv.rect(p.0 - r, p.1 - r, 2.0 * r, 2.0 * r, rgba(*color, 1.0));
+                    }
+                }
             }
         }
-        cv.line((0.0, zero), (w, zero), 1.0, rgba(t.dim, 0.8), None);
-        app.gfx.show(Slot::CompanyBars, plot, cv, buf);
+        app.gfx.show(c.slot, plot, cv, buf);
         return;
     }
 
-    // Text: thin strokes with half-cell ends, like the candles.
-    let halves = plot.height as f64 * 2.0;
-    let pos = |v: f64| ((v - bottom) / (top - bottom) * halves).round() as i32;
-    for k in 0..n {
-        let x0 = plot.x + (k as f32 * slot) as u16;
-        let mid = x0 + (slot as u16).saturating_sub(1) / 2;
-        let dim_old = |c: Color| if k == last { c } else { mix(c, t.bg, 0.35) };
-        stroke(buf, plot, mid, pos(0.0), pos(rev[k]), dim_old(t.accent));
-        if let Some(nv) = net[k] {
-            let c = if nv >= 0.0 { net_color } else { t.down };
-            stroke(buf, plot, mid + 1, pos(0.0), pos(nv), dim_old(c));
+    // Text: thin strokes for bars, Braille for lines.
+    if let Some((r, _)) = c.reference {
+        let y = row_of(r);
+        for x in plot.left()..plot.right() {
+            buf[(x, y)].set_symbol("┄").set_fg(t.dim);
+        }
+    }
+    match c.kind {
+        Kind::Bars => {
+            let halves = plot.height as f64 * 2.0;
+            let pos = |v: f64| ((v - lo) / (hi - lo) * halves).round() as i32;
+            for i in 0..n {
+                let x0 = plot.x + (i as f32 * slot) as u16;
+                let mid = x0 + (slot as u16).saturating_sub(series.len() as u16) / 2;
+                for (j, (color, values)) in series.iter().enumerate() {
+                    let Some(v) = values[i] else { continue };
+                    let color = if v < 0.0 { t.down } else { *color };
+                    let color = if i == last { color } else { mix(color, t.bg, 0.35) };
+                    stroke(buf, plot, mid + j as u16, pos(0.0), pos(v), color);
+                }
+            }
+        }
+        Kind::Lines => {
+            let mut dots = Dots::new(plot);
+            let dh = plot.height as i32 * 4;
+            let dy = |v: f64| ((hi - v) / (hi - lo) * (dh - 1) as f64).round() as i32;
+            for (color, values) in &series {
+                let pts: Vec<(i32, i32)> = values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, v)| Some((((k as f32 + 0.5) * slot * 2.0) as i32, dy((*v)?))))
+                    .collect();
+                for w in pts.windows(2) {
+                    dots.line(w[0], w[1], *color);
+                }
+                if pts.len() == 1 {
+                    dots.set(pts[0].0, pts[0].1, *color);
+                }
+            }
+            dots.draw(buf);
         }
     }
 }
@@ -354,97 +753,6 @@ fn stroke(buf: &mut Buffer, plot: Rect, x: u16, a: i32, b: i32, color: Color) {
         let y = plot.bottom() - 1 - r as u16;
         buf[(x, y)].set_symbol(ch).set_fg(color);
     }
-}
-
-fn draw_margins(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rect) {
-    if area.height < 4 {
-        return;
-    }
-    let [title, plot_row] = Layout::vertical([Constraint::Length(1), Constraint::Min(2)]).areas(area);
-    let [axis, plot] = Layout::horizontal([Constraint::Length(AXIS), Constraint::Min(4)]).areas(plot_row);
-    let quarters = shown(fin, plot.width);
-    let n = quarters.len();
-    let lines: [(&str, Color, Vec<Option<f64>>); 3] = [
-        ("gross", t.accent, quarters.iter().map(|(_, p)| p.margin(p.gross)).collect()),
-        ("operating", t.ma_fast, quarters.iter().map(|(_, p)| p.margin(p.operating)).collect()),
-        ("net", t.up, quarters.iter().map(|(_, p)| p.margin(p.net)).collect()),
-    ];
-    let mut head = vec![section_head("Margins", t)];
-    for (name, color, values) in &lines {
-        if let Some(v) = values.last().copied().flatten() {
-            head.push(Span::styled(format!("  ━ {name} "), Style::new().fg(*color)));
-            head.push(Span::styled(format!("{v:.1}%"), Style::new().fg(t.text).bold()));
-            // Against the same quarter a year before (four back).
-            if let Some(before) = values.len().checked_sub(5).and_then(|i| values[i]) {
-                let d = v - before;
-                head.push(Span::styled(format!(" {d:+.1}"), tone(t, d)));
-            }
-        }
-    }
-    f.render_widget(Line::from(head), title);
-
-    let all: Vec<f64> = lines.iter().flat_map(|l| l.2.iter().flatten().copied()).collect();
-    if all.is_empty() {
-        let msg = Line::styled("No profit lines in the reports to work margins out from.", t.dim);
-        return f.render_widget(Paragraph::new(msg), plot);
-    }
-    let hi = (all.iter().copied().fold(f64::MIN, f64::max).clamp(-100.0, 100.0) / 10.0).ceil() * 10.0;
-    let lo = (all.iter().copied().fold(f64::MAX, f64::min).clamp(-100.0, 100.0).min(0.0) / 10.0).floor() * 10.0;
-    let hi = if hi <= lo { lo + 10.0 } else { hi };
-    let buf = f.buffer_mut();
-    for v in [hi, lo] {
-        let y = if v == hi { plot.y } else { plot.bottom() - 1 };
-        buf.set_string(axis.x, y, format!("{:>w$} ", format!("{v:.0}%"), w = (AXIS - 1) as usize), t.dim);
-    }
-    if lo < 0.0 {
-        let frac = hi / (hi - lo);
-        let y = plot.y + ((plot.height - 1) as f64 * frac).round() as u16;
-        if y > plot.y && y < plot.bottom() - 1 {
-            buf.set_string(axis.x, y, format!("{:>w$} ", "0%", w = (AXIS - 1) as usize), t.dim);
-        }
-    }
-    let slot = plot.width as f32 / n as f32;
-
-    if let Some(mut cv) = app.gfx.canvas(plot) {
-        let (w, h) = (cv.width(), cv.height());
-        let pad = 4.0 * cv.scale;
-        let y = |v: f64| pad + ((hi - v) / (hi - lo)) as f32 * (h - 2.0 * pad);
-        let sw = w / n as f32;
-        if lo < 0.0 {
-            cv.line((0.0, y(0.0)), (w, y(0.0)), 1.0, rgba(t.dim, 0.7), Some((3.0, 4.0)));
-        }
-        cv.line((0.0, y(hi)), (w, y(hi)), 1.0, rgba(t.grid, 1.0), Some((3.0, 4.0)));
-        for (_, color, values) in &lines {
-            let pts: Vec<(f32, f32)> =
-                values.iter().enumerate().filter_map(|(k, v)| Some((k as f32 * sw + sw / 2.0, y((*v)?)))).collect();
-            cv.polyline(&pts, 2.0, rgba(*color, 0.95), None);
-            for p in &pts {
-                cv.rect(p.0 - 2.0 * cv.scale, p.1 - 2.0 * cv.scale, 4.0 * cv.scale, 4.0 * cv.scale, rgba(*color, 1.0));
-            }
-        }
-        app.gfx.show(Slot::CompanyMargins, plot, cv, buf);
-        return;
-    }
-
-    // Text: Braille lines through each quarter's centre.
-    let mut dots = Dots::new(plot);
-    let (dw, dh) = (plot.width as i32 * 2, plot.height as i32 * 4);
-    let dy = |v: f64| ((hi - v) / (hi - lo) * (dh - 1) as f64).round() as i32;
-    for (_, color, values) in &lines {
-        let pts: Vec<(i32, i32)> = values
-            .iter()
-            .enumerate()
-            .filter_map(|(k, v)| Some((((k as f32 + 0.5) * slot * 2.0) as i32, dy((*v)?))))
-            .collect();
-        for w in pts.windows(2) {
-            dots.line(w[0], w[1], *color);
-        }
-        if pts.len() == 1 {
-            dots.set(pts[0].0, pts[0].1, *color);
-        }
-    }
-    let _ = dw;
-    dots.draw(buf);
 }
 
 /// A small Braille canvas: each cell is 2 dots wide and 4 tall.
@@ -851,6 +1159,302 @@ fn no_outlook(b: &Breakdown) -> String {
         "The latest earnings release gives no figures for the months ahead (many companies only do so on the call)."
             .into()
     }
+}
+
+// ---------------------------------------------------------------------------
+// Cash and shareholders
+
+fn draw_cash_summary(f: &mut Frame, t: &Theme, fin: &Financials, area: Rect) {
+    let cur = fin.currency.as_str();
+    let last = fin.quarters.last().expect("checked by draw");
+    let width = area.width as usize;
+    let mut lines = vec![heading("In plain words", "the last 12 months", t), Line::raw("")];
+    let say = |lines: &mut Vec<Line<'static>>, label: &str, value: String, color: Color, text: String| {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{label:<14}"), t.dim),
+            Span::styled(value, Style::new().fg(color).bold()),
+        ]));
+        for l in wrap(&text, width.saturating_sub(2), 3) {
+            lines.push(Line::styled(format!("  {l}"), t.subtitle));
+        }
+        lines.push(Line::raw(""));
+    };
+
+    let sales = fin.ttm(|p| p.revenue);
+    let free = fin.ttm(|p| p.free_cash());
+    if let Some(fc) = free {
+        let margin = sales.filter(|s| *s > 0.0).map(|s| fc / s * 100.0);
+        let text = match margin {
+            Some(m) if fc > 0.0 => {
+                format!("Kept {} of every 100 in sales as cash after paying for buildings and equipment.", m.round())
+            }
+            _ if fc <= 0.0 => "Spent more cash than the business brought in.".into(),
+            _ => String::new(),
+        };
+        say(&mut lines, "Free cash", money(fc, cur), tone(t, fc), text);
+    }
+    if let (Some(c), Some(d)) = (last.cash, last.debt) {
+        let net = c - d;
+        let text = if net >= 0.0 {
+            format!("Holds {} cash and investments, more than its {} of debt.", money(c, cur), money(d, cur))
+        } else {
+            format!("Owes {} in debt against {} of cash and investments.", money(d, cur), money(c, cur))
+        };
+        say(&mut lines, if net >= 0.0 { "Net cash" } else { "Net debt" }, money(net.abs(), cur), tone(t, net), text);
+    } else if let Some(c) = last.cash {
+        say(&mut lines, "Cash", money(c, cur), t.text, "Cash and short-term investments; no debt reported.".into());
+    }
+    let buybacks = fin.ttm(|p| Some(p.buybacks.unwrap_or(0.0))).filter(|v| *v > 0.0);
+    let dividends = fin.ttm(|p| Some(p.dividends.unwrap_or(0.0))).filter(|v| *v > 0.0);
+    let paid = buybacks.unwrap_or(0.0) + dividends.unwrap_or(0.0);
+    if paid > 0.0 {
+        let mut text = match (buybacks, dividends) {
+            (Some(b), Some(d)) => format!("{} buying back shares and {} in dividends.", money(b, cur), money(d, cur)),
+            (Some(b), None) => format!("{} buying back its own shares.", money(b, cur)),
+            (None, Some(d)) => format!("{} in dividends.", money(d, cur)),
+            _ => String::new(),
+        };
+        if let Some(fc) = free.filter(|v| *v > 0.0) {
+            text.push_str(&format!(" That is {:.0}% of its free cash.", paid / fc * 100.0));
+        }
+        say(&mut lines, "Paid out", money(paid, cur), t.accent, text);
+    } else {
+        say(&mut lines, "Paid out", "nothing".into(), t.dim, "No buybacks or dividends in the last year.".into());
+    }
+    let q = fin.quarters.len();
+    if let Some(g) = fin.yoy(q - 1, |p| p.shares) {
+        let text = if g > 0.5 {
+            "More shares than a year ago, so each share owns a little less of the company (often stock pay for staff)."
+        } else if g < -0.5 {
+            "Fewer shares than a year ago, so each share owns a little more of the company."
+        } else {
+            "About the same number of shares as a year ago."
+        };
+        let color = if g > 0.5 {
+            t.down
+        } else if g < -0.5 {
+            t.up
+        } else {
+            t.text
+        };
+        say(&mut lines, "Share count", pct(g), color, text.into());
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+// ---------------------------------------------------------------------------
+// Valuation and Wall Street
+
+/// Price to sales and price to earnings at each quarter's end, from the
+/// five-year price history and that quarter's diluted share count, then
+/// one more point for now, from the live price.
+struct Valuation {
+    labels: Vec<String>,
+    ps: Vec<Option<f64>>,
+    pe: Vec<Option<f64>>,
+}
+
+fn valuation(app: &App, fin: &Financials) -> Valuation {
+    let mut v = Valuation { labels: vec![], ps: vec![], pe: vec![] };
+    if fin.currency != "USD" {
+        return v;
+    }
+    let Some(Load::Ready(history)) = app.chart(crate::command::Range::Year5) else {
+        return v;
+    };
+    let candles = &history.candles;
+    let close_on = |d: NaiveDate| -> Option<f64> {
+        let t = d.and_hms_opt(23, 59, 59)?.and_utc().timestamp();
+        let i = candles.partition_point(|c| c.t <= t);
+        let c = candles.get(i.checked_sub(1)?)?;
+        // A gap of more than two weeks means the history doesn't reach back.
+        (t - c.t < 14 * 86_400).then_some(c.c)
+    };
+    let ttm_at = |i: usize, pick: fn(&Period) -> Option<f64>| -> Option<f64> {
+        (i >= 3).then(|| fin.quarters[i - 3..=i].iter().map(pick).sum::<Option<f64>>()).flatten()
+    };
+    let ratio = |cap: f64, den: Option<f64>| den.filter(|d| *d > 0.0).map(|d| cap / d);
+    for (i, p) in recent(fin) {
+        let cap = close_on(p.end).zip(p.shares).map(|(c, s)| c * s);
+        v.labels.push(fin.quarter_label(p.end));
+        v.ps.push(cap.and_then(|c| ratio(c, ttm_at(i, |p| p.revenue))));
+        v.pe.push(cap.and_then(|c| ratio(c, ttm_at(i, |p| p.net))));
+    }
+    let price = app.price(&app.ticker);
+    let shares = fin.shares.map(|s| s.0).or(fin.quarters.last().and_then(|p| p.shares));
+    if price.badge != Badge::Sample
+        && let Some(s) = shares
+    {
+        let cap = price.price * s;
+        v.labels.push("now".into());
+        v.ps.push(ratio(cap, fin.ttm(|p| p.revenue)));
+        v.pe.push(ratio(cap, fin.ttm(|p| p.net)));
+    }
+    v
+}
+
+fn draw_value_summary(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rect) {
+    let v = valuation(app, fin);
+    let mut lines = vec![heading("Cheap or dear?", "against its own past", t), Line::raw("")];
+    let width = area.width as usize;
+    let mut judge = |name: &str, xs: &[Option<f64>]| {
+        let Some(Some(now)) = xs.last() else { return };
+        let mut past: Vec<f64> = xs[..xs.len() - 1].iter().flatten().copied().collect();
+        if past.len() < 3 {
+            return;
+        }
+        past.sort_by(f64::total_cmp);
+        let median = past[past.len() / 2];
+        let diff = (now / median - 1.0) * 100.0;
+        let word = if diff > 15.0 {
+            "above"
+        } else if diff < -15.0 {
+            "below"
+        } else {
+            "near"
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{name:<19}"), t.dim),
+            Span::styled(format!("{now:.1}×"), Style::new().fg(t.text).bold()),
+        ]));
+        lines.push(Line::styled(
+            format!("  {word} its usual {median:.1}×"),
+            Style::new().fg(if word == "near" { t.subtitle } else { tone(t, -diff) }),
+        ));
+    };
+    judge("Price to sales", &v.ps);
+    judge("Price to earnings", &v.pe);
+    if lines.len() == 2 {
+        lines.push(Line::styled("Needs a live price and a few years of reports.", t.dim));
+    }
+    lines.push(Line::raw(""));
+    for l in wrap(
+        "Usual = the median over the last three years. Peers, price targets and fund ownership need paid data, so they're left out.",
+        width,
+        4,
+    ) {
+        lines.push(Line::styled(l, t.dim));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// What analysts say, month by month: a bar split into strong buy, buy,
+/// hold, sell and strong sell.
+fn draw_ratings(f: &mut Frame, t: &Theme, fin: &Financials, area: Rect) {
+    let mut lines = Vec::new();
+    let Some(latest) = fin.ratings.last() else {
+        lines.push(heading("What analysts say", "", t));
+        lines.push(Line::styled(
+            if fin.surprises.is_empty() {
+                "Add a free Finnhub key (keys command) to see analyst ratings."
+            } else {
+                "No analyst ratings for this company."
+            },
+            t.dim,
+        ));
+        return f.render_widget(Paragraph::new(lines), area);
+    };
+    lines.push(heading(
+        "What analysts say",
+        &format!("{} analysts, {:.0}% say buy", latest.total(), latest.buy_share() * 100.0),
+        t,
+    ));
+    let colors = [t.up, mix(t.up, t.bg, 0.45), t.dim, mix(t.down, t.bg, 0.45), t.down];
+    lines.push(Line::from(
+        ["strong buy", "buy", "hold", "sell", "strong sell"]
+            .iter()
+            .zip(colors)
+            .flat_map(|(n, c)| [Span::styled("■", Style::new().fg(c)), Span::styled(format!("{n} "), t.dim)])
+            .collect::<Vec<_>>(),
+    ));
+    let bar_w = (area.width as usize).saturating_sub(12).max(10);
+    let room = (area.height as usize).saturating_sub(3);
+    let most = fin.ratings.iter().map(|r| r.total()).max().unwrap_or(1).max(1);
+    for r in fin.ratings.iter().rev().take(room).rev() {
+        let mut spans = vec![Span::styled(format!("{:<7} ", r.month.format("%b %y")), t.dim)];
+        let width = (bar_w as f64 * r.total() as f64 / most as f64).round() as usize;
+        let counts = [r.strong_buy, r.buy, r.hold, r.sell, r.strong_sell];
+        let mut used = 0usize;
+        let mut acc = 0u32;
+        for (n, c) in counts.iter().zip(colors) {
+            acc += n;
+            let end = (width as f64 * acc as f64 / r.total().max(1) as f64).round() as usize;
+            if end > used {
+                spans.push(Span::styled("█".repeat(end - used), Style::new().fg(c)));
+                used = end;
+            }
+        }
+        spans.push(Span::styled(format!(" {}", r.total()), t.dim));
+        lines.push(Line::from(spans));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_insiders(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rect) {
+    let _ = app;
+    let cur = fin.currency.as_str();
+    let width = area.width as usize;
+    let mut lines = Vec::new();
+    if fin.insiders.is_empty() {
+        lines.push(heading("Insider trades", "last 6 months", t));
+        lines.push(Line::styled(
+            if fin.surprises.is_empty() && fin.ratings.is_empty() {
+                "Add a free Finnhub key (keys command) to see insider trades."
+            } else {
+                "No open-market buys or sales by insiders in six months."
+            },
+            t.dim,
+        ));
+        return f.render_widget(Paragraph::new(lines), area);
+    }
+    let (bought, sold) = fin.insiders.iter().fold((0.0, 0.0), |(b, s), x| match x.value() {
+        Some(v) if v > 0.0 => (b + v, s),
+        Some(v) => (b, s - v),
+        None => (b, s),
+    });
+    lines.push(heading("Insider trades", "last 6 months", t));
+    lines.push(Line::from(vec![
+        Span::styled("bought ", t.dim),
+        Span::styled(money(bought, cur), Style::new().fg(t.up).bold()),
+        Span::styled("   sold ", t.dim),
+        Span::styled(money(sold, cur), Style::new().fg(t.down).bold()),
+    ]));
+    for l in wrap("Sales are often pre-planned or for taxes; buys with their own money say more.", width, 3) {
+        lines.push(Line::styled(l, t.dim));
+    }
+    lines.push(Line::raw(""));
+    let name_w = width.saturating_sub(23).clamp(8, 28);
+    for x in &fin.insiders {
+        let (word, color) = if x.shares > 0.0 { ("bought", t.up) } else { ("sold  ", t.down) };
+        let mut spans = vec![
+            Span::styled(format!("{} ", x.date.format("%b %d")), t.dim),
+            Span::styled(format!("{:<w$} ", clip(&tidy_person(&x.name), name_w), w = name_w), t.text),
+            Span::styled(format!("{word} "), Style::new().fg(color)),
+        ];
+        spans.push(Span::styled(
+            x.value().map(|v| money(v.abs(), cur)).unwrap_or_else(|| short_number(x.shares.abs())),
+            Style::new().fg(color).bold(),
+        ));
+        lines.push(Line::from(spans));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// "HUANG JEN HSUN" → "Huang Jen Hsun"; names already in mixed case stay.
+fn tidy_person(name: &str) -> String {
+    if name.chars().any(|c| c.is_lowercase()) {
+        return name.to_string();
+    }
+    name.split_whitespace()
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(first) => first.to_uppercase().chain(c.flat_map(|c| c.to_lowercase())).collect(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
 }
 
 #[cfg(test)]
