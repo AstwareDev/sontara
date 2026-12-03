@@ -315,22 +315,42 @@ company is doing and what it says is next:
   headlines from the news, not share-price chatter), and **recent filings**
   in plain words ("Signed a major agreement", "Leadership change").
 
+← → turns to the view's other two pages (or open one straight away with
+`company NVDA cash` or `company NVDA market`):
+
+- **Cash & shareholders**: cash from operations and free cash by quarter,
+  cash against debt, what was paid to shareholders (buybacks and
+  dividends), and the diluted share count with its change on a year ago.
+  A short "In plain words" column sums it up: free cash and how much of
+  each 100 in sales it is, net cash or net debt, the share of free cash
+  paid out, and whether the share count is shrinking or growing.
+- **Valuation & Wall Street**: price to sales and price to earnings at the
+  end of each quarter (five years of prices times that quarter's shares),
+  with a dashed median and a live "now" point, and a plain answer to
+  "cheap or dear against its own past". Next to it: earnings per share
+  against forecasts, what analysts rate it month by month (strong buy to
+  strong sell), and insiders' open-market buys and sales over six months.
+  Analyst ratings and insider trades need the free Finnhub key. Price
+  targets, peer comparisons and fund ownership need paid data, so they're
+  left out and the page says so.
+
 ↑ ↓ pick a line in "What's next", Enter opens its source (the filing or
 the story), Ctrl+O opens the company's SEC filing list, Esc closes the
 view. Typing another ticker keeps the view open on that company.
 `sontara company NVDA` or `tab company` opens it in its own window. On
-WezTerm the bars and margin lines are drawn as pictures; elsewhere they
+WezTerm every chart is drawn as a picture; elsewhere they
 use the same thin strokes and Braille as the price chart.
 
 Where the numbers come from, all free:
 
 | What | Source |
 | --- | --- |
-| Quarterly and yearly sales, profit, EPS, R&D, cash flow, shares | SEC EDGAR company facts (every figure the company tagged in its 10-Q and 10-K reports) |
+| Quarterly and yearly sales, profit, EPS, R&D, cash flow, buybacks, dividends, shares, cash and debt | SEC EDGAR company facts (every figure the company tagged in its 10-Q and 10-K reports) |
 | Revenue by product, segment and region | The tagged figures inside the latest 10-Q or 10-K, with the filing's own names for each part |
 | Outlook, launches and plans | The latest earnings press release (8-K, exhibit 99), quoted word for word |
 | Recent events, rough next results date | The SEC filing list |
-| Analysts' estimates, beats and misses | Finnhub (free key) |
+| Analysts' estimates, beats and misses, ratings, insider trades | Finnhub (free key) |
+| Price history for valuation | Your price source (five years of prices) |
 | Product headlines | Your news source (Finnhub, Alpaca or Yahoo) |
 
 Things to know: companies report the fourth quarter only inside the full
