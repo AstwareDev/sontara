@@ -150,7 +150,7 @@ fn check_feeds() -> Result<()> {
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     let mut quotes = 0;
     let mut seen = std::collections::HashSet::new();
-    while std::time::Instant::now() < deadline && (seen.len() < 4 || pending > 0 || !book_seen) {
+    while std::time::Instant::now() < deadline && (seen.len() < 4 || pending > 0 || !book_seen || prints_seen == 0) {
         match hub.updates.recv_timeout(Duration::from_millis(500)) {
             Ok(data::Update::Quote { symbol, price, change_pct, source }) => {
                 quotes += 1;
