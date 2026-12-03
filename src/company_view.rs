@@ -258,7 +258,6 @@ fn draw_bars(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rect) 
     let net: Vec<Option<f64>> = quarters.iter().map(|(_, p)| p.net).collect();
     let top = rev.iter().copied().chain(net.iter().flatten().copied()).fold(0.0, f64::max).max(1.0) * 1.08;
     let bottom = net.iter().flatten().copied().fold(0.0, f64::min) * 1.15;
-    let reveal = app.anim.reveal(Instant::now()) as f64;
 
     // Axis: top, middle and zero; "vs a year before" beside the growth row.
     let buf = f.buffer_mut();
@@ -308,10 +307,9 @@ fn draw_bars(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rect) 
             let rw = (sw * 0.42).max(2.0);
             let gap = (sw * 0.06).max(1.0);
             let left = x + (sw - rw * 1.7 - gap) / 2.0;
-            let r = rev[k] * reveal;
+            let r = rev[k];
             cv.rect(left, y(r), rw, zero - y(r), rgba(t.accent, fade));
             if let Some(nv) = net[k] {
-                let nv = nv * reveal;
                 let color = if nv >= 0.0 { net_color } else { t.down };
                 let (top_y, bottom_y) = if nv >= 0.0 { (y(nv), zero) } else { (zero, y(nv)) };
                 cv.rect(left + rw + gap, top_y, rw * 0.7, bottom_y - top_y, rgba(color, fade));
@@ -329,10 +327,10 @@ fn draw_bars(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rect) 
         let x0 = plot.x + (k as f32 * slot) as u16;
         let mid = x0 + (slot as u16).saturating_sub(1) / 2;
         let dim_old = |c: Color| if k == last { c } else { mix(c, t.bg, 0.35) };
-        stroke(buf, plot, mid, pos(0.0), pos(rev[k] * reveal), dim_old(t.accent));
+        stroke(buf, plot, mid, pos(0.0), pos(rev[k]), dim_old(t.accent));
         if let Some(nv) = net[k] {
             let c = if nv >= 0.0 { net_color } else { t.down };
-            stroke(buf, plot, mid + 1, pos(0.0), pos(nv * reveal), dim_old(c));
+            stroke(buf, plot, mid + 1, pos(0.0), pos(nv), dim_old(c));
         }
     }
 }
@@ -406,8 +404,6 @@ fn draw_margins(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rec
         }
     }
     let slot = plot.width as f32 / n as f32;
-    let reveal = app.anim.reveal(Instant::now());
-    let shown_n = ((n as f32 * reveal).ceil() as usize).clamp(1, n);
 
     if let Some(mut cv) = app.gfx.canvas(plot) {
         let (w, h) = (cv.width(), cv.height());
@@ -419,12 +415,8 @@ fn draw_margins(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rec
         }
         cv.line((0.0, y(hi)), (w, y(hi)), 1.0, rgba(t.grid, 1.0), Some((3.0, 4.0)));
         for (_, color, values) in &lines {
-            let pts: Vec<(f32, f32)> = values
-                .iter()
-                .enumerate()
-                .take(shown_n)
-                .filter_map(|(k, v)| Some((k as f32 * sw + sw / 2.0, y((*v)?))))
-                .collect();
+            let pts: Vec<(f32, f32)> =
+                values.iter().enumerate().filter_map(|(k, v)| Some((k as f32 * sw + sw / 2.0, y((*v)?)))).collect();
             cv.polyline(&pts, 2.0, rgba(*color, 0.95), None);
             for p in &pts {
                 cv.rect(p.0 - 2.0 * cv.scale, p.1 - 2.0 * cv.scale, 4.0 * cv.scale, 4.0 * cv.scale, rgba(*color, 1.0));
@@ -442,7 +434,6 @@ fn draw_margins(f: &mut Frame, app: &App, t: &Theme, fin: &Financials, area: Rec
         let pts: Vec<(i32, i32)> = values
             .iter()
             .enumerate()
-            .take(shown_n)
             .filter_map(|(k, v)| Some((((k as f32 + 0.5) * slot * 2.0) as i32, dy((*v)?))))
             .collect();
         for w in pts.windows(2) {
