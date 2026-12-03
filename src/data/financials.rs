@@ -45,6 +45,15 @@ pub struct Period {
     /// Cash from operations, and spending on property and equipment.
     pub cash_ops: Option<f64>,
     pub capex: Option<f64>,
+    /// Paid out to shareholders: shares bought back, and dividends.
+    pub buybacks: Option<f64>,
+    pub dividends: Option<f64>,
+    /// Diluted share count used for earnings per share.
+    pub shares: Option<f64>,
+    /// On the balance sheet at the quarter's end: cash and short-term
+    /// investments, and borrowings (short and long term).
+    pub cash: Option<f64>,
+    pub debt: Option<f64>,
     /// True when a number had to be worked out (a fourth quarter from the
     /// full year), not read straight from a report.
     pub derived: bool,
@@ -80,6 +89,44 @@ pub struct Estimate {
     pub revenue: Option<f64>,
 }
 
+/// How many analysts say what, in one month (Finnhub).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Ratings {
+    pub month: NaiveDate,
+    pub strong_buy: u32,
+    pub buy: u32,
+    pub hold: u32,
+    pub sell: u32,
+    pub strong_sell: u32,
+}
+
+impl Ratings {
+    pub fn total(&self) -> u32 {
+        self.strong_buy + self.buy + self.hold + self.sell + self.strong_sell
+    }
+
+    /// Share of analysts saying buy or strong buy, 0 to 1.
+    pub fn buy_share(&self) -> f64 {
+        (self.strong_buy + self.buy) as f64 / self.total().max(1) as f64
+    }
+}
+
+/// An insider's open-market trade (Finnhub, from SEC Form 4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InsiderTrade {
+    pub name: String,
+    pub date: NaiveDate,
+    /// Shares bought (positive) or sold (negative).
+    pub shares: f64,
+    pub price: Option<f64>,
+}
+
+impl InsiderTrade {
+    pub fn value(&self) -> Option<f64> {
+        Some(self.shares * self.price?)
+    }
+}
+
 /// One past quarter's earnings per share against the estimate (Finnhub).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Surprise {
@@ -109,6 +156,10 @@ pub struct Financials {
     /// year after the matching report last year.
     pub next_report: Option<NextReport>,
     pub surprises: Vec<Surprise>,
+    /// Analysts' buy, hold and sell counts by month, oldest first (Finnhub).
+    pub ratings: Vec<Ratings>,
+    /// Insiders' trades of the last six months, newest first (Finnhub).
+    pub insiders: Vec<InsiderTrade>,
     /// Link to the company's filing list on sec.gov.
     pub filings_url: String,
     /// Why some part is missing (no Finnhub key, …), to show quietly.
@@ -222,6 +273,19 @@ const NET: &[&str] = &["NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent"
 const EPS: &[&str] = &["EarningsPerShareDiluted", "DilutedEarningsLossPerShare", "EarningsPerShareBasicAndDiluted"];
 const RND: &[&str] = &["ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"];
 const CASH_OPS: &[&str] = &["NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"];
+const BUYBACKS: &[&str] = &["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity"];
+const DIVIDENDS: &[&str] = &["PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "DividendsPaid"];
+const DILUTED: &[&str] = &["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"];
+const CASH: &[&str] = &[
+    "CashAndCashEquivalentsAtCarryingValue",
+    "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+    "CashAndCashEquivalents",
+];
+const INVESTMENTS: &[&str] =
+    &["ShortTermInvestments", "MarketableSecuritiesCurrent", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"];
+const LONG_DEBT: &[&str] = &["LongTermDebt", "LongTermDebtAndCapitalLeaseObligations"];
+const LONG_DEBT_PARTS: &[&str] = &["LongTermDebtNoncurrent", "LongTermDebtCurrent"];
+const SHORT_DEBT: &[&str] = &["CommercialPaper", "ShortTermBorrowings"];
 const CAPEX: &[&str] = &[
     "PaymentsToAcquirePropertyPlantAndEquipment",
     "PaymentsToAcquireProductiveAssets",
@@ -286,6 +350,33 @@ fn spans(facts: &HashMap<String, HashMap<String, &RawValue>>, names: &[&str], un
         }
     }
     out.into_iter().map(|((start, end), (_, val))| Span { start, end, val }).collect()
+}
+
+/// Balance sheet values (no start date) of the first of `names` that has
+/// each date, the most recently filed winning.
+fn instants(facts: &HashMap<String, HashMap<String, &RawValue>>, names: &[&str], unit: &str) -> BTreeMap<NaiveDate, f64> {
+    let mut out: BTreeMap<NaiveDate, f64> = BTreeMap::new();
+    for name in names {
+        let mut mine: BTreeMap<NaiveDate, (String, f64)> = BTreeMap::new();
+        for ns in ["us-gaap", "ifrs-full"] {
+            let Some(raw) = facts.get(ns).and_then(|m| m.get(*name)) else { continue };
+            let Ok(c) = serde_json::from_str::<Concept>(raw.get()) else { continue };
+            for f in c.units.get(unit).into_iter().flatten() {
+                if f.start.is_some() {
+                    continue;
+                }
+                let Some(e) = date(&f.end) else { continue };
+                let slot = mine.entry(e).or_insert_with(|| (f.filed.clone(), f.val));
+                if f.filed > slot.0 {
+                    *slot = (f.filed.clone(), f.val);
+                }
+            }
+        }
+        for (k, (_, v)) in mine {
+            out.entry(k).or_insert(v);
+        }
+    }
+    out
 }
 
 fn days(s: &Span) -> i64 {
@@ -381,7 +472,7 @@ pub fn parse_facts(text: &str) -> Result<Financials, String> {
             "This company doesn't report revenue in a form Sontara can read (funds and trusts often don't).".into()
         );
     }
-    let lines: [(&[&str], bool); 9] = [
+    let lines: [(&[&str], bool); 12] = [
         (REVENUE, true),
         (COST, true),
         (GROSS, true),
@@ -391,11 +482,20 @@ pub fn parse_facts(text: &str) -> Result<Financials, String> {
         (RND, true),
         (CASH_OPS, true),
         (CAPEX, true),
+        (BUYBACKS, true),
+        (DIVIDENDS, true),
+        (DILUTED, false),
     ];
     let mut by_q: Vec<BTreeMap<NaiveDate, (f64, bool)>> = Vec::new();
     let mut by_y: Vec<BTreeMap<NaiveDate, (NaiveDate, f64)>> = Vec::new();
     for (names, additive) in lines {
-        let list = if names == EPS { spans(facts, names, &per_share) } else { money(names) };
+        let list = if names == EPS {
+            spans(facts, names, &per_share)
+        } else if names == DILUTED {
+            spans(facts, names, "shares")
+        } else {
+            money(names)
+        };
         by_q.push(quarters_of(&list, additive));
         by_y.push(years_of(&list));
     }
@@ -410,6 +510,27 @@ pub fn parse_facts(text: &str) -> Result<Financials, String> {
         p.rnd = get(6);
         p.cash_ops = get(7);
         p.capex = get(8);
+        p.buybacks = get(9);
+        p.dividends = get(10);
+        p.shares = get(11);
+    };
+    // The balance sheet, on each quarter's last day.
+    let cash = instants(facts, CASH, &currency);
+    let invest = instants(facts, INVESTMENTS, &currency);
+    let long = instants(facts, LONG_DEBT, &currency);
+    let noncurrent = instants(facts, &LONG_DEBT_PARTS[..1], &currency);
+    let current = instants(facts, &LONG_DEBT_PARTS[1..], &currency);
+    let short = instants(facts, SHORT_DEBT, &currency);
+    let balance = |p: &mut Period| {
+        let e = p.end;
+        p.cash = cash.get(&e).map(|c| c + invest.get(&e).unwrap_or(&0.0));
+        let long = long.get(&e).copied().or_else(|| {
+            let n = noncurrent.get(&e).copied();
+            let c = current.get(&e).copied();
+            (n.is_some() || c.is_some()).then(|| n.unwrap_or(0.0) + c.unwrap_or(0.0))
+        });
+        let short = short.get(&e).copied();
+        p.debt = (long.is_some() || short.is_some()).then(|| long.unwrap_or(0.0) + short.unwrap_or(0.0));
     };
 
     let mut quarters: Vec<Period> = by_q[0]
@@ -417,6 +538,7 @@ pub fn parse_facts(text: &str) -> Result<Financials, String> {
         .map(|(end, (_, derived))| {
             let mut p = Period { end: *end, derived: *derived, ..Period::default() };
             fill(&mut p, &|i| by_q[i].get(end).map(|v| v.0));
+            balance(&mut p);
             p
         })
         .collect();
@@ -636,6 +758,86 @@ pub fn parse_surprises(text: &str) -> Vec<Surprise> {
     out
 }
 
+#[derive(Deserialize)]
+struct RawRatings {
+    period: String,
+    #[serde(default, rename = "strongBuy")]
+    strong_buy: u32,
+    #[serde(default)]
+    buy: u32,
+    #[serde(default)]
+    hold: u32,
+    #[serde(default)]
+    sell: u32,
+    #[serde(default, rename = "strongSell")]
+    strong_sell: u32,
+}
+
+/// Monthly analyst counts, oldest first, at most 12 months.
+pub fn parse_ratings(text: &str) -> Vec<Ratings> {
+    let list: Vec<RawRatings> = serde_json::from_str(text).unwrap_or_default();
+    let mut out: Vec<Ratings> = list
+        .into_iter()
+        .filter_map(|r| {
+            Some(Ratings {
+                month: date(&r.period)?,
+                strong_buy: r.strong_buy,
+                buy: r.buy,
+                hold: r.hold,
+                sell: r.sell,
+                strong_sell: r.strong_sell,
+            })
+        })
+        .filter(|r| r.total() > 0)
+        .collect();
+    out.sort_by_key(|r| r.month);
+    out.dedup_by_key(|r| r.month);
+    let skip = out.len().saturating_sub(12);
+    out.drain(..skip);
+    out
+}
+
+#[derive(Deserialize)]
+struct InsiderRoot {
+    #[serde(default)]
+    data: Vec<RawInsider>,
+}
+#[derive(Deserialize)]
+struct RawInsider {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    change: f64,
+    #[serde(default, rename = "transactionDate")]
+    date: String,
+    #[serde(default, rename = "transactionCode")]
+    code: String,
+    #[serde(rename = "transactionPrice")]
+    price: Option<f64>,
+}
+
+/// Open-market buys (code P) and sales (code S), newest first. Grants,
+/// option exercises and gifts aren't decisions to buy or sell, so they
+/// are left out.
+pub fn parse_insiders(text: &str) -> Vec<InsiderTrade> {
+    let root: InsiderRoot = serde_json::from_str(text).unwrap_or(InsiderRoot { data: Vec::new() });
+    let mut out: Vec<InsiderTrade> = root
+        .data
+        .into_iter()
+        .filter(|r| matches!(r.code.as_str(), "P" | "S") && r.change != 0.0)
+        .filter_map(|r| {
+            Some(InsiderTrade {
+                name: r.name,
+                date: date(&r.date)?,
+                shares: r.change,
+                price: r.price.filter(|p| *p > 0.0),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.date.cmp(&a.date));
+    out
+}
+
 async fn finnhub(client: &reqwest::Client, key: &str, path: &str, query: &[(&str, &str)]) -> Option<String> {
     let resp = client
         .get(format!("https://finnhub.io/api/v1/{path}"))
@@ -670,18 +872,20 @@ pub async fn fetch(
     let symbol = ticker.to_ascii_uppercase();
     let cal_q = [("symbol", symbol.as_str()), ("from", from.as_str()), ("to", until.as_str())];
     let sur_q = [("symbol", symbol.as_str())];
+    let half_year = (today - Days::days(183)).to_string();
+    let ins_q = [("symbol", symbol.as_str()), ("from", half_year.as_str())];
     let finn = async {
         match &finnhub_key {
-            Some(k) => {
-                tokio::join!(
-                    finnhub(client, k, "calendar/earnings", &cal_q),
-                    finnhub(client, k, "stock/earnings", &sur_q)
-                )
-            }
-            None => (None, None),
+            Some(k) => tokio::join!(
+                finnhub(client, k, "calendar/earnings", &cal_q),
+                finnhub(client, k, "stock/earnings", &sur_q),
+                finnhub(client, k, "stock/recommendation", &sur_q),
+                finnhub(client, k, "stock/insider-transactions", &ins_q),
+            ),
+            None => (None, None, None, None),
         }
     };
-    let (facts, list, (cal, sur)) =
+    let (facts, list, (cal, sur, rec, ins)) =
         tokio::join!(edgar::get(client, &facts_url, contact), edgar::get(client, &list_url, contact), finn);
     let facts = facts?;
     let mut fin = tokio::task::spawn_blocking(move || parse_facts(&facts)).await.map_err(|e| e.to_string())??;
@@ -696,8 +900,10 @@ pub async fn fetch(
         fin.next_report = Some(NextReport::Scheduled(e));
     }
     fin.surprises = sur.map(|t| parse_surprises(&t)).unwrap_or_default();
+    fin.ratings = rec.map(|t| parse_ratings(&t)).unwrap_or_default();
+    fin.insiders = ins.map(|t| parse_insiders(&t)).unwrap_or_default();
     if finnhub_key.is_none() {
-        fin.notes.push("Add a free Finnhub key (keys command) for analysts' estimates.".into());
+        fin.notes.push("Add a free Finnhub key (keys command) for estimates, analyst ratings and insider trades.".into());
     }
     Ok(fin)
 }
@@ -1536,6 +1742,49 @@ mod tests {
         );
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].period, d("2025-07-31"));
+    }
+
+    #[test]
+    fn reads_balance_sheet_buybacks_and_shares() {
+        let facts = r#"{"entityName":"X","facts":{"us-gaap":{
+          "Revenues":{"units":{"USD":[{"start":"2025-01-01","end":"2025-03-31","val":100,"filed":"2025-05-01"},
+                                      {"start":"2025-04-01","end":"2025-06-30","val":110,"filed":"2025-08-01"}]}},
+          "CashAndCashEquivalentsAtCarryingValue":{"units":{"USD":[{"end":"2025-03-31","val":50,"filed":"2025-05-01"}]}},
+          "ShortTermInvestments":{"units":{"USD":[{"end":"2025-03-31","val":25,"filed":"2025-05-01"}]}},
+          "LongTermDebtNoncurrent":{"units":{"USD":[{"end":"2025-03-31","val":40,"filed":"2025-05-01"}]}},
+          "LongTermDebtCurrent":{"units":{"USD":[{"end":"2025-03-31","val":5,"filed":"2025-05-01"}]}},
+          "PaymentsForRepurchaseOfCommonStock":{"units":{"USD":[
+              {"start":"2025-01-01","end":"2025-03-31","val":10,"filed":"2025-05-01"},
+              {"start":"2025-01-01","end":"2025-06-30","val":30,"filed":"2025-08-01"}]}},
+          "WeightedAverageNumberOfDilutedSharesOutstanding":{"units":{"shares":[
+              {"start":"2025-01-01","end":"2025-03-31","val":1000,"filed":"2025-05-01"},
+              {"start":"2025-01-01","end":"2025-06-30","val":990,"filed":"2025-08-01"}]}}
+        }}}"#;
+        let f = parse_facts(facts).unwrap();
+        let q = &f.quarters[0];
+        assert_eq!((q.cash, q.debt, q.buybacks, q.shares), (Some(75.0), Some(45.0), Some(10.0), Some(1000.0)));
+        assert_eq!(f.quarters[1].buybacks, Some(20.0), "six months minus three");
+        assert_eq!(f.quarters[1].shares, None, "share counts aren't added or subtracted");
+    }
+
+    #[test]
+    fn reads_ratings_and_insider_trades() {
+        let r = parse_ratings(
+            r#"[{"buy":24,"hold":7,"period":"2026-11-01","sell":1,"strongBuy":13,"strongSell":0,"symbol":"X"},
+                {"buy":22,"hold":8,"period":"2026-10-01","sell":1,"strongBuy":12,"strongSell":0,"symbol":"X"}]"#,
+        );
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[1].month, d("2026-11-01"));
+        assert_eq!(r[1].total(), 45);
+        assert!((r[1].buy_share() - 37.0 / 45.0).abs() < 1e-9);
+        let i = parse_insiders(
+            r#"{"data":[{"name":"Doe Jane","share":1000,"change":-500,"transactionDate":"2026-11-02","transactionCode":"S","transactionPrice":100},
+                        {"name":"Roe Ann","share":10,"change":200,"transactionDate":"2026-11-20","transactionCode":"P","transactionPrice":90},
+                        {"name":"Grant","share":10,"change":900,"transactionDate":"2026-11-21","transactionCode":"A","transactionPrice":0}]}"#,
+        );
+        assert_eq!(i.len(), 2, "the award is left out");
+        assert_eq!(i[0].name, "Roe Ann");
+        assert_eq!(i[1].value(), Some(-50_000.0));
     }
 
     #[test]
