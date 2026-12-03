@@ -22,11 +22,24 @@ pub enum Sector {
     Site,
     Power,
     Servers,
+    /// Contract manufacturers that build finished products.
+    Assembly,
+    /// Phones, computers and other finished devices.
+    Devices,
+    Auto,
     Chips,
+    /// Parts other than chips: RF modules, sensors, lenses, acoustics.
+    Components,
+    Display,
+    Battery,
     Memory,
+    /// Glass, wafers, magnets, lithium.
+    Materials,
     Foundry,
     Equipment,
-    /// Companies that only come from Finnhub.
+    /// Phone carriers and other sellers.
+    Telecom,
+    /// Companies that only come from Finnhub or a filing.
     #[serde(other)]
     Other,
 }
@@ -39,11 +52,67 @@ impl Sector {
             Sector::Site => "sites",
             Sector::Power => "power",
             Sector::Servers => "servers",
+            Sector::Assembly => "assembly",
+            Sector::Devices => "devices",
+            Sector::Auto => "cars",
             Sector::Chips => "chips",
+            Sector::Components => "components",
+            Sector::Display => "displays",
+            Sector::Battery => "batteries",
             Sector::Memory => "memory",
+            Sector::Materials => "materials",
             Sector::Foundry => "foundry",
             Sector::Equipment => "equipment",
+            Sector::Telecom => "carriers",
             Sector::Other => "other",
+        }
+    }
+
+    /// What a supplier in this sector provides, when a link doesn't say.
+    pub fn supplies(self) -> &'static str {
+        match self {
+            Sector::Lab => "AI models",
+            Sector::Cloud => "Cloud compute",
+            Sector::Site => "Data center sites",
+            Sector::Power => "Power",
+            Sector::Servers => "Servers and racks",
+            Sector::Assembly => "Assembly",
+            Sector::Devices => "Devices",
+            Sector::Auto => "Vehicles",
+            Sector::Chips => "Chips",
+            Sector::Components => "Components",
+            Sector::Display => "Displays",
+            Sector::Battery => "Batteries",
+            Sector::Memory => "Memory",
+            Sector::Materials => "Materials",
+            Sector::Foundry => "Chip manufacturing",
+            Sector::Equipment => "Chipmaking tools",
+            Sector::Telecom => "Sales channels",
+            Sector::Other => "Other",
+        }
+    }
+
+    /// The name for a group of customers in this sector.
+    pub fn buyers(self) -> &'static str {
+        match self {
+            Sector::Lab => "AI labs",
+            Sector::Cloud => "Clouds",
+            Sector::Site => "Data center sites",
+            Sector::Power => "Power companies",
+            Sector::Servers => "Server makers",
+            Sector::Assembly => "Assemblers",
+            Sector::Devices => "Device makers",
+            Sector::Auto => "Carmakers",
+            Sector::Chips => "Chip companies",
+            Sector::Components => "Component makers",
+            Sector::Display => "Display makers",
+            Sector::Battery => "Battery makers",
+            Sector::Memory => "Memory makers",
+            Sector::Materials => "Materials",
+            Sector::Foundry => "Foundries",
+            Sector::Equipment => "Tool makers",
+            Sector::Telecom => "Carriers and sellers",
+            Sector::Other => "Others",
         }
     }
 }
@@ -150,6 +219,9 @@ pub struct Company {
     /// Other names filings use for it ("Taiwan Semiconductor").
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// Home country, as a short code (US, TW, JP, KR, CN, NL, DE, IN).
+    #[serde(default)]
+    pub country: Option<String>,
 }
 
 impl Company {
@@ -173,6 +245,7 @@ impl Company {
             listing: None,
             note: None,
             aliases: Vec::new(),
+            country: None,
         }
     }
 
@@ -197,6 +270,10 @@ pub struct Link {
     #[serde(default)]
     pub share: Option<String>,
     pub date: String,
+    /// What kind of part or service flows ("Displays", "Memory"). When
+    /// left out, it follows from the supplier's sector.
+    #[serde(default)]
+    pub part: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -213,6 +290,25 @@ pub struct Graph {
 pub struct Edge {
     pub other: Company,
     pub link: Link,
+}
+
+impl Edge {
+    /// The neighbour supplies the company (it is upstream).
+    pub fn is_supplier(&self) -> bool {
+        self.link.from == self.other.id
+    }
+
+    /// The heading this edge is listed under: what is bought from a
+    /// supplier ("Displays"), or what kind of business a customer is.
+    pub fn group(&self) -> String {
+        if self.is_supplier() {
+            self.link.part.clone().unwrap_or_else(|| self.other.sector.supplies().to_string())
+        } else {
+            // A customer is grouped by what it is, unless the link names
+            // something more specific ("Search distribution").
+            self.link.part.clone().unwrap_or_else(|| self.other.sector.buyers().to_string())
+        }
+    }
 }
 
 impl Graph {
@@ -246,7 +342,9 @@ impl Graph {
             if l.from == l.to {
                 return Err(format!("{} links to itself", l.from));
             }
-            if !pairs.insert((l.from.as_str(), l.to.as_str())) {
+            // One pair can have several links when different parts flow
+            // (Samsung sells Apple displays and memory).
+            if !pairs.insert((l.from.as_str(), l.to.as_str(), l.part.as_deref())) {
                 return Err(format!("link {} → {} is listed twice", l.from, l.to));
             }
         }
@@ -288,10 +386,20 @@ impl Graph {
     }
 }
 
+/// Strongest and surest first, kept together by group: groups appear in
+/// the order of their strongest member.
 pub fn sort_edges(edges: &mut [Edge]) {
     edges.sort_by(|a, b| {
         (a.link.strength, a.link.confidence, &a.other.name).cmp(&(b.link.strength, b.link.confidence, &b.other.name))
     });
+    let mut groups: Vec<String> = Vec::new();
+    for e in edges.iter() {
+        let g = e.group();
+        if !groups.contains(&g) {
+            groups.push(g);
+        }
+    }
+    edges.sort_by_key(|e| groups.iter().position(|g| *g == e.group()));
 }
 
 /// One row of the tree view.
@@ -375,6 +483,7 @@ impl Peer {
                 confidence: Confidence::Finnhub,
                 source: "Finnhub supply chain data (automatic; not checked)".into(),
                 share: None,
+                part: None,
                 date: String::new(),
             },
         }
@@ -389,14 +498,20 @@ pub fn filing_edges(graph: &Graph, root: &str, filing: &crate::data::edgar::Fili
     let want = if upstream { FindingKind::Supplier } else { FindingKind::Customer };
     let mut out: Vec<Edge> = Vec::new();
     for f in filing.findings.iter().filter(|f| f.kind == want) {
-        for id in &f.names {
-            let Some(c) = graph.company(id) else { continue };
-            if out.iter().any(|e| &e.other.id == id) {
+        // Curated companies it names, then any other legal names.
+        let named = f.names.iter().filter_map(|id| graph.company(id).cloned()).chain(f.others.iter().map(|n| {
+            let mut c = Company::bare(n, n, "named in the filing");
+            c.quote = None;
+            c
+        }));
+        for c in named {
+            let id = c.id.clone();
+            if out.iter().any(|e| e.other.id == id) {
                 continue;
             }
             let (from, to) = if upstream { (id.clone(), root.to_string()) } else { (root.to_string(), id.clone()) };
             out.push(Edge {
-                other: c.clone(),
+                other: c,
                 link: Link {
                     from,
                     to,
@@ -405,6 +520,7 @@ pub fn filing_edges(graph: &Graph, root: &str, filing: &crate::data::edgar::Fili
                     confidence: Confidence::Extracted,
                     source: format!("{} filed {}", filing.form, filing.date),
                     share: None,
+                    part: None,
                     date: filing.date.get(..7).unwrap_or("").to_string(),
                 },
             });
@@ -499,7 +615,30 @@ mod tests {
     fn strongest_and_surest_come_first() {
         let up = Graph::curated().edges("NVDA", true);
         assert_eq!(up[0].other.id, "TSM", "a critical, filed link leads");
-        assert!(up.windows(2).all(|w| w[0].link.strength <= w[1].link.strength));
+        // Grouped by part, each group in one run, strongest first inside it.
+        let mut seen: Vec<String> = Vec::new();
+        for w in up.windows(2) {
+            if w[0].group() == w[1].group() {
+                assert!(w[0].link.strength <= w[1].link.strength);
+            } else {
+                assert!(!seen.contains(&w[1].group()), "{} split in two", w[1].group());
+                seen.push(w[0].group());
+            }
+        }
+    }
+
+    #[test]
+    fn apple_has_a_wide_supply_chain() {
+        let g = Graph::curated();
+        let up = g.edges("AAPL", true);
+        assert!(up.len() >= 25, "{}", up.len());
+        let groups: HashSet<String> = up.iter().map(|e| e.group()).collect();
+        for want in ["Displays", "Memory", "Batteries", "Assembly", "Modems and RF", "Cameras and sensors", "Glass"] {
+            assert!(groups.contains(want), "{want} missing from {groups:?}");
+        }
+        // Samsung shows up once per part it sells.
+        assert!(up.iter().filter(|e| e.other.id == "SAMSUNG").count() >= 3);
+        assert!(g.companies.iter().all(|c| c.country.is_some()), "every curated company has a country");
     }
 
     #[test]
@@ -515,8 +654,8 @@ mod tests {
                 supplier: true,
             },
             Peer {
-                symbol: "COHR".into(),
-                name: "Coherent".into(),
+                symbol: "ZZOP".into(),
+                name: "Zz Optics".into(),
                 industry: "Optics".into(),
                 country: "US".into(),
                 customer: false,
@@ -533,9 +672,9 @@ mod tests {
         ];
         let up = merge(g.edges("NVDA", true), &peers, "NVDA", true);
         assert_eq!(up.iter().filter(|e| e.other.id == "TSM").count(), 1, "TSMC isn't doubled");
-        let cohr = up.iter().find(|e| e.other.id == "COHR").unwrap();
+        let cohr = up.iter().find(|e| e.other.id == "ZZOP").unwrap();
         assert_eq!(cohr.link.confidence, Confidence::Finnhub);
-        assert_eq!(up.last().unwrap().other.id, "COHR", "unchecked data ranks last");
+        assert_eq!(up.last().unwrap().other.id, "ZZOP", "unchecked data ranks last");
         assert_eq!(cohr.other.role, "Optics · US");
     }
 }
