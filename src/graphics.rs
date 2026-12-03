@@ -108,6 +108,9 @@ pub enum Slot {
     SupplyRight = 3,
     /// For the order book panel (depth chart).
     OrderBook = 4,
+    /// The company view: sales and profit bars, and the margin lines.
+    CompanyBars = 5,
+    CompanyMargins = 6,
 }
 
 pub struct Picture {

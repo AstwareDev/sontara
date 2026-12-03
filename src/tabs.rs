@@ -13,7 +13,7 @@
 
 use std::time::Instant;
 
-use crate::app::{App, Panel, SupplyView};
+use crate::app::{App, CompanyView, Panel, SupplyView};
 use crate::command::Range;
 
 /// Most tabs kept after closing, for `reopen`.
@@ -31,6 +31,7 @@ pub struct Tab {
     pub range: Range,
     pub focus: Panel,
     pub supply: Option<SupplyView>,
+    pub company: Option<CompanyView>,
     pub selected: usize,
     pub news_selected: usize,
     pub pf_selected: usize,
@@ -54,6 +55,7 @@ impl App {
             range: self.range,
             focus: self.focus,
             supply: self.supply.clone(),
+            company: self.company.clone(),
             selected: self.selected,
             news_selected: self.news_selected,
             pf_selected: self.pf_selected,
@@ -66,6 +68,7 @@ impl App {
         self.range = tab.range;
         self.focus = tab.focus;
         self.supply = tab.supply;
+        self.company = tab.company;
         self.selected = tab.selected;
         self.news_selected = tab.news_selected;
         self.pf_selected = tab.pf_selected;
@@ -82,6 +85,9 @@ impl App {
         let tab = self.tab(i);
         if let Some(v) = &tab.supply {
             return format!("Supply · {}", self.supply_company(&v.root).name);
+        }
+        if tab.company.is_some() && tab.solo.is_none() {
+            return format!("Company · {}", tab.ticker);
         }
         match tab.solo {
             None => tab.ticker,
@@ -110,6 +116,7 @@ impl App {
         let mut tab = self.snapshot();
         tab.solo = solo;
         tab.supply = None;
+        tab.company = (solo == Some(Panel::Company)).then(CompanyView::default);
         tab.focus = solo.unwrap_or(Panel::Chart);
         if let Some(t) = ticker {
             if let Some(i) = self.config.watchlist.iter().position(|w| *w == t) {
@@ -291,6 +298,7 @@ impl App {
                 match (&t.supply, t.solo) {
                     (Some(v), _) => format!("supply {}", v.root),
                     (None, Some(p)) => format!("{} {}", p.key(), t.ticker),
+                    (None, None) if t.company.is_some() => format!("company {}", t.ticker),
                     (None, None) => format!("dashboard {}", t.ticker),
                 }
             })
@@ -317,6 +325,7 @@ impl App {
             tab.focus = solo.unwrap_or(Panel::Chart);
             tab.ticker = ticker.to_ascii_uppercase();
             tab.supply = None;
+            tab.company = (solo == Some(Panel::Company)).then(CompanyView::default);
             self.load(tab);
             if solo == Some(Panel::Supply) {
                 self.open_supply(Some(self.ticker.clone()), None);
@@ -347,6 +356,7 @@ pub fn short_name(p: Panel) -> &'static str {
         Panel::News => "News",
         Panel::Movers => "Movers",
         Panel::Supply => "Supply",
+        Panel::Company => "Company",
     }
 }
 

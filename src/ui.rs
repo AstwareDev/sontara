@@ -26,6 +26,8 @@ mod book_view;
 
 #[path = "chrome.rs"]
 pub(crate) mod chrome;
+#[path = "company_view.rs"]
+mod company_view;
 
 /// Colours for one theme. Everything reads its colours from here.
 pub(crate) struct Theme {
@@ -189,7 +191,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.gfx.paper.set(crate::graphics::rgb(t.bg));
     let now = Instant::now();
     app.anim.note_focus(panel_name(app.focus));
-    if let Some(ChartState::Ready(_)) = app.chart(app.range) {
+    if app.company.is_some() && app.supply.is_none() {
+        // The company view's bars grow in when it opens or changes ticker.
+        if let Some(Load::Ready(_)) = app.ticker_financials() {
+            app.anim.note_chart((app.ticker.clone(), "company", ""));
+        }
+    } else if let Some(ChartState::Ready(_)) = app.chart(app.range) {
         app.anim.note_chart((app.ticker.clone(), app.range.label(), app.chart_style().key()));
     }
     chrome::paint_window(f.buffer_mut(), &t);
@@ -321,6 +328,16 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
         panel(f, app, t, Panel::Watchlist, watch);
         panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Supply, map);
+    } else if area.width >= 200 && app.company.is_some() {
+        // The company view, like the supply map, takes the middle and
+        // right columns. Below 200 columns it needs the whole width.
+        let [left, view] = Layout::horizontal([Constraint::Percentage(16), Constraint::Percentage(84)]).areas(area);
+        let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
+        panel(f, app, t, Panel::Watchlist, watch);
+        panel(f, app, t, Panel::Portfolio, holdings);
+        panel(f, app, t, Panel::Company, view);
+    } else if area.width >= 100 && app.company.is_some() {
+        panel(f, app, t, Panel::Company, area);
     } else if area.width >= 160 {
         // Trader: watchlist | chart over the order book | stats, news, movers.
         let [left, mid, right] =
@@ -397,6 +414,7 @@ fn panel_name(p: Panel) -> &'static str {
         Panel::News => "News",
         Panel::Movers => "Movers",
         Panel::Supply => "Supply chain",
+        Panel::Company => "Company",
     }
 }
 
@@ -423,6 +441,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
             _ => Line::from(" Movers · your watchlist "),
         },
         Panel::Supply => supply_view::title(app, t),
+        Panel::Company => company_view::title(app),
         Panel::Book => book_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
@@ -465,6 +484,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::News => draw_news(f, app, t, inner),
         Panel::Movers => draw_movers(f, app, t, inner),
         Panel::Supply => supply_view::draw(f, app, t, inner),
+        Panel::Company => company_view::draw(f, app, t, inner),
         Panel::Book => book_view::draw(f, app, t, inner),
     }
 }

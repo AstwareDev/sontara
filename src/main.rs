@@ -160,7 +160,7 @@ Usage: sontara [PANEL] [TICKER]
   sontara               the full terminal
   sontara dashboard TSLA every panel, on TSLA
   sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
-                        or supply (sontara supply ANTHROPIC)
+                        supply (sontara supply ANTHROPIC) or company (sontara company NVDA)
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
                         (--kiosk on the device: restart if it quits, start at login)
   sontara --check-feeds test the data sources and API keys, then exit
@@ -218,7 +218,9 @@ fn check_feeds() -> Result<()> {
     let config = Config::load().unwrap_or_default();
     hub.request(data::Request::Filing { symbol: "NVDA".into(), contact: config.sec_contact() });
     hub.request(data::Request::Peers { symbol: "NVDA".into() });
-    pending += 2;
+    // The company view: quarterly numbers, then the revenue split and outlook.
+    hub.request(data::Request::Company { symbol: "NVDA".into(), contact: config.sec_contact() });
+    pending += 4;
 
     // Annual reports are a few MB, so allow time for one to download.
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
@@ -316,6 +318,43 @@ fn check_feeds() -> Result<()> {
                 match result {
                     Ok(p) => println!("  {symbol} Finnhub supply chain: {} companies", p.len()),
                     Err(e) => println!("  {symbol} Finnhub supply chain: {e}"),
+                }
+            }
+            Ok(data::Update::Financials { symbol, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(f) => {
+                        let last = f.quarters.last();
+                        println!(
+                            "  {symbol} company facts: {} quarters, latest {} sales {:?}, {} recent filings",
+                            f.quarters.len(),
+                            last.map(|q| f.quarter_label(q.end)).unwrap_or_default(),
+                            last.and_then(|q| q.revenue),
+                            f.events.len()
+                        );
+                    }
+                    Err(e) => println!("  {symbol} company facts: {e}"),
+                }
+            }
+            Ok(data::Update::Breakdown { symbol, result }) => {
+                pending -= 1;
+                match result {
+                    Ok(b) => {
+                        let groups: Vec<String> =
+                            b.groups.iter().map(|g| format!("{} ({})", g.title, g.slices.len())).collect();
+                        println!(
+                            "  {symbol} {} filed {}: {}; {} outlook sentences, {} announcements",
+                            b.form,
+                            b.filed,
+                            if groups.is_empty() { "no revenue split".into() } else { groups.join(", ") },
+                            b.outlook.len(),
+                            b.highlights.len()
+                        );
+                        for n in &b.notes {
+                            println!("    {n}");
+                        }
+                    }
+                    Err(e) => println!("  {symbol} revenue split: {e}"),
                 }
             }
             Ok(data::Update::Movers(result)) => {
@@ -519,6 +558,233 @@ mod tests {
             assert!(screen.contains("✧"), "top bar missing at {w}x{h}");
             assert!(w < 50 || screen.contains("sontara"), "logo missing at {w}x{h}");
         }
+    }
+
+    /// A made-up company ("Example Robotics", ticker EXR) with every part
+    /// of the company view filled in. Fictional on purpose: tests and
+    /// previews shouldn't put invented numbers next to a real name.
+    fn sample_company(app: &mut App) {
+        use crate::data::financials::*;
+        use crate::data::news::{Headline, News};
+        use crate::data::{Feed, FeedState, Source, Update};
+        use chrono::NaiveDate;
+        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let ends = [
+            "2023-03-31",
+            "2023-06-30",
+            "2023-09-30",
+            "2023-12-31",
+            "2024-03-31",
+            "2024-06-30",
+            "2024-09-30",
+            "2024-12-31",
+            "2025-03-31",
+            "2025-06-30",
+            "2025-09-30",
+            "2025-12-31",
+            "2026-03-31",
+            "2026-06-30",
+            "2026-09-30",
+        ];
+        let revenue = [6.1, 6.6, 7.0, 7.9, 7.6, 8.3, 9.1, 10.4, 10.1, 11.2, 12.4, 14.0, 13.6, 14.9, 16.3];
+        let net = [0.4, 0.6, 0.7, 1.1, -0.3, 0.9, 1.4, 2.0, 1.7, 2.1, 2.6, 3.2, 2.9, 3.4, 4.0];
+        let quarters = ends
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let r = revenue[i] * 1e9;
+                let gm = 0.55 + i as f64 * 0.005;
+                Period {
+                    start: None,
+                    end: d(e),
+                    revenue: Some(r),
+                    gross: Some(r * gm),
+                    operating: Some(r * (gm - 0.36) + net[i] * 0.1e9),
+                    net: Some(net[i] * 1e9),
+                    eps: Some(net[i] / 2.4),
+                    rnd: Some(r * 0.14),
+                    cash_ops: Some(r * 0.24),
+                    capex: Some(r * 0.06),
+                    derived: e.ends_with("12-31"),
+                }
+            })
+            .collect();
+        let events = [
+            ("2026-11-24", "8-K", "Signed a major agreement"),
+            ("2026-11-05", "10-Q", "Quarterly report"),
+            ("2026-11-04", "8-K", "Reported results"),
+            ("2026-09-15", "8-K", "Leadership or board change"),
+            ("2026-08-05", "8-K", "Reported results"),
+        ]
+        .into_iter()
+        .map(|(date, form, what)| Event {
+            date: d(date),
+            form: form.into(),
+            what: what.into(),
+            url: "https://www.sec.gov/".into(),
+        })
+        .collect();
+        let fin = Financials {
+            name: "EXAMPLE ROBOTICS CORP".into(),
+            currency: "USD".into(),
+            fy_end_month: 12,
+            quarters,
+            years: Vec::new(),
+            shares: Some((2.4e9, d("2026-10-20"))),
+            events,
+            next_report: Some(NextReport::Scheduled(Estimate {
+                date: chrono::Utc::now().date_naive() + chrono::Duration::days(62),
+                hour: "amc".into(),
+                eps: Some(1.41),
+                revenue: Some(17.4e9),
+            })),
+            surprises: [(1.02, 0.95), (1.06, 1.08), (1.2, 1.1), (1.42, 1.31)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (a, e))| Surprise { period: d(ends[11 + i]), actual: a, estimate: e })
+                .collect(),
+            filings_url: "https://www.sec.gov/".into(),
+            notes: Vec::new(),
+        };
+        let slice = |name: &str, v: f64, p: f64| Slice { name: name.into(), value: v * 1e9, prior: Some(p * 1e9) };
+        let quote = |text: &str| Quote {
+            text: text.into(),
+            source: "8-K earnings release, 2026-11-04".into(),
+            url: "https://www.sec.gov/".into(),
+        };
+        let b = Breakdown {
+            form: "10-Q".into(),
+            filed: "2026-11-05".into(),
+            url: String::new(),
+            end: Some(d("2026-09-30")),
+            months: 3,
+            groups: vec![
+                Group {
+                    title: "By product",
+                    total: Some(16.3e9),
+                    slices: vec![
+                        slice("Warehouse robots", 8.4, 6.1),
+                        slice("Software", 4.3, 3.0),
+                        slice("Services", 2.3, 2.1),
+                        slice("Spare parts", 1.3, 1.2),
+                    ],
+                },
+                Group {
+                    title: "By region",
+                    total: Some(16.3e9),
+                    slices: vec![
+                        slice("United States", 7.6, 5.6),
+                        slice("Europe", 3.9, 3.1),
+                        slice("China", 2.6, 2.4),
+                        slice("Japan", 1.3, 0.9),
+                        slice("Other", 0.9, 0.4),
+                    ],
+                },
+            ],
+            outlook: vec![
+                quote("For the fourth quarter, revenue is expected to be $17.6 billion, plus or minus 2%."),
+                quote("Gross margin is expected to be 63.5%, plus or minus 50 basis points."),
+            ],
+            highlights: vec![
+                quote("Unveiled the Atlas 3 picking arm, which will begin shipping to customers in the first quarter."),
+                quote("Announced a partnership with a European grocery chain to automate 40 distribution centers."),
+            ],
+            notes: Vec::new(),
+        };
+        let now = chrono::Utc::now().timestamp();
+        let items = vec![
+            Headline {
+                time: now - 3600 * 20,
+                title: "Example Robotics plans a home robot for 2027, its chief executive says".into(),
+                publisher: "Newswire".into(),
+                url: "https://example.com/a".into(),
+                related: vec!["EXR".into()],
+            },
+            Headline {
+                time: now - 3600 * 50,
+                title: "Example Robotics shares rise after analyst upgrade".into(),
+                publisher: "Newswire".into(),
+                url: "https://example.com/b".into(),
+                related: vec!["EXR".into()],
+            },
+        ];
+        app.on_update(Update::Financials { symbol: "EXR".into(), result: Ok(fin) });
+        app.on_update(Update::Breakdown { symbol: "EXR".into(), result: Ok(b) });
+        app.on_update(Update::News { symbol: "EXR".into(), result: Ok(News { items, source: Source::Finnhub }) });
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        app.on_update(Update::Quote { symbol: "EXR".into(), price: 92.40, change_pct: 1.8, source: Source::Alpaca });
+    }
+
+    #[test]
+    fn company_view_draws_numbers_split_and_plans() {
+        let mut app = App::new(Config::default());
+        app.run("company exr");
+        assert_eq!(app.focus, app::Panel::Company);
+        assert_eq!(app.ticker, "EXR");
+        assert!(matches!(app.outbox.as_slice(), []), "requests go out with the frame");
+        app.request_news_and_movers();
+        assert!(app.outbox.iter().any(|r| matches!(r, data::Request::Company { symbol, .. } if symbol == "EXR")));
+        sample_company(&mut app);
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        for want in [
+            "Company · EXR",
+            "Q3 2026",
+            "Sales and profit by quarter",
+            "Margins",
+            "Key numbers",
+            "Where sales come from",
+            "Warehouse robots",
+            "What's next",
+            "Analysts expect",
+            "Outlook",
+            "Products and plans",
+            "home robot",
+            "Recent filings",
+            "Signed a major agreement",
+        ] {
+            assert!(screen.contains(want), "missing {want:?}");
+        }
+        assert!(!screen.contains("analyst upgrade"), "price headlines aren't plans");
+        // Market value: 2.4B shares × $92.40.
+        assert!(screen.contains("$221.8B"), "live market value");
+
+        // Pictures on WezTerm and other image terminals.
+        app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+        app.gfx.cell = (9, 17);
+        let _ = render_named("company-pixels", 170, 45, &mut app);
+        let mut term = Terminal::new(TestBackend::new(170, 45)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let slots: Vec<_> = app.gfx.take().iter().map(|p| p.slot).collect();
+        assert!(slots.contains(&graphics::Slot::CompanyBars) && slots.contains(&graphics::Slot::CompanyMargins));
+
+        // The list: down moves the highlight, Esc closes the view.
+        let key = |c| ratatui::crossterm::event::KeyEvent::from(c);
+        use ratatui::crossterm::event::KeyCode;
+        app.on_key(key(KeyCode::Down));
+        assert_eq!(app.company.as_ref().unwrap().sel, 1);
+        // Typing another ticker keeps the view and follows it.
+        app.run("ABC");
+        assert!(app.company.is_some() && app.focus == app::Panel::Company && app.ticker == "ABC");
+        app.on_key(key(KeyCode::Esc));
+        assert!(app.company.is_none() && app.focus == app::Panel::Chart);
+
+        // Smaller windows and the one-panel window still draw.
+        for (w, h) in [(120, 35), (80, 24)] {
+            let mut app = App::new(Config::default());
+            app.run("company EXR");
+            sample_company(&mut app);
+            let s = render(w, h, &mut app);
+            assert!(s.contains("Sales and profit"), "{w}x{h}\n{s}");
+        }
+        let mut app = App::new(Config::default());
+        app.ticker = "EXR".into();
+        app.set_solo(app::Panel::Company);
+        sample_company(&mut app);
+        let s = render_named("company-text", 170, 45, &mut app);
+        assert!(s.contains("Where sales come from"));
+        assert!(app::Panel::parse("sales") == Some(app::Panel::Company));
+        assert_eq!(command::parse("revenue nvda"), Ok(command::Command::Company(Some("NVDA".into()))));
     }
 
     /// Frames of the animations as HTML, for a preview:
