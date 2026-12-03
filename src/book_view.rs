@@ -21,6 +21,7 @@ use crate::app::{App, MAX_PRINTS, OrderFlow, format_money};
 use crate::candles::short_number;
 use crate::data::book::{Book, Level, Print, Side};
 use crate::data::{Feed, FeedState, Source, crypto};
+use crate::graphics;
 
 pub fn title(app: &App) -> Line<'static> {
     let crypto = crypto::is_crypto(&app.ticker);
@@ -64,7 +65,10 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     };
 
     match flow.and_then(|f| f.book.as_ref()) {
-        Some(b) if b.full_depth => draw_ladder(f, b, t, ladder),
+        Some(b) if b.full_depth => {
+            let ladder = draw_depth(f, app, b, t, ladder);
+            draw_ladder(f, b, t, ladder);
+        }
         Some(b) => draw_top(f, b, flow.and_then(|f| f.book_at), t, ladder),
         None => {
             let msg = waiting_text(app, true);
@@ -127,6 +131,24 @@ fn waiting_text(app: &App, book: bool) -> Waiting {
         Some(FeedState::Connecting(s)) => Waiting::Dim(format!("Connecting to {}…", s.name())),
         Some(FeedState::Down(msg)) => Waiting::Bad(msg.clone()),
     }
+}
+
+/// Market depth as a picture under the ladder, when the terminal shows
+/// pictures and the panel is tall enough: total size waiting at each price,
+/// bids in green rising to the left, asks in red rising to the right.
+/// Returns the space left for the ladder.
+fn draw_depth(f: &mut Frame, app: &App, b: &Book, t: &Theme, area: Rect) -> Rect {
+    if area.height < 18 || b.bids.is_empty() || b.asks.is_empty() {
+        return area;
+    }
+    let h = (area.height / 4).clamp(4, 8);
+    let [ladder, _, chart] =
+        Layout::vertical([Constraint::Min(10), Constraint::Length(1), Constraint::Length(h)]).areas(area);
+    let Some(mut cv) = app.gfx.canvas(chart) else { return area };
+    let side = |levels: &[Level]| levels.iter().map(|l| (l.price, l.size)).collect::<Vec<_>>();
+    graphics::depth_chart(&mut cv, &side(&b.bids), &side(&b.asks), t.up, t.down);
+    app.gfx.show(graphics::Slot::OrderBook, chart, cv, f.buffer_mut());
+    ladder
 }
 
 /// The full ladder: asks above, spread, bids below.

@@ -8,6 +8,7 @@ mod candles;
 mod command;
 mod config;
 mod data;
+mod graphics;
 mod keys_form;
 mod launch;
 mod portfolio;
@@ -36,6 +37,18 @@ fn main() -> Result<()> {
 
     if std::env::args().any(|a| a == "--check-feeds") {
         return check_feeds();
+    }
+    if std::env::args().any(|a| a == "--graphics") {
+        // What Sontara would use for pictures here, for setting up a terminal.
+        let config = Config::load()?;
+        let p = graphics::detect(&config.graphics, cfg!(windows), |k| std::env::var(k).ok());
+        let cell = graphics::cell_size();
+        println!("graphics: {} (setting \"{}\")", p.name(), config.graphics);
+        match cell {
+            Some((w, h)) => println!("cell size: {w}x{h} pixels"),
+            None => println!("cell size: not reported by this terminal (Sixel needs it; Kitty works without)"),
+        }
+        return Ok(());
     }
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         print!("{USAGE}");
@@ -70,6 +83,9 @@ fn main() -> Result<()> {
     if let Some(t) = ticker {
         app.ticker = t;
     }
+    // Pictures, if this terminal can show them (WezTerm can).
+    app.gfx = graphics::Gfx::new(graphics::detect(&app.config.graphics, cfg!(windows), |k| std::env::var(k).ok()));
+    app.gfx.refresh_cell_size();
     if let Some(p) = solo {
         app.set_solo(p);
     } else if first_run {
@@ -92,6 +108,7 @@ Usage: sontara [PANEL] [TICKER]
   sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
                         or supply (sontara supply ANTHROPIC)
   sontara --check-feeds test the data sources and API keys, then exit
+  sontara --graphics    show whether charts are drawn as pictures here, and how
   sontara --version
 
 Inside Sontara, `tab news` opens a panel in a new terminal tab or window.
@@ -273,6 +290,19 @@ fn check_feeds() -> Result<()> {
 }
 
 fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -> Result<()> {
+    let mut screen = graphics::Screen::new(app.gfx.protocol, ui::background(&app.config.theme));
+    let result = run_loop(terminal, &mut app, hub, &mut screen);
+    // Leave no pictures behind on the way out.
+    let _ = screen.forget(&mut std::io::stdout());
+    result
+}
+
+fn run_loop(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    hub: &data::Hub,
+    screen: &mut graphics::Screen,
+) -> Result<()> {
     while !app.should_quit {
         // Take every update that arrived since the last frame.
         while let Ok(u) = hub.updates.try_recv() {
@@ -289,7 +319,16 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -
         for r in app.outbox.drain(..) {
             hub.request(r);
         }
-        terminal.draw(|f| ui::draw(f, &mut app))?;
+        if app.gfx.enabled() {
+            app.gfx.refresh_cell_size();
+        }
+        terminal.draw(|f| ui::draw(f, app))?;
+        // Pictures go out after the text, over the cells left for them. When
+        // one is taken away, clear so the next frame redraws what was under it.
+        let size = terminal.size()?;
+        if screen.present(app.gfx.take(), size, &mut std::io::stdout().lock())? {
+            terminal.clear()?;
+        }
         // Wake at least 4 times a second so live prices can redraw, and 10
         // times a second while the order book is on screen.
         if event::poll(Duration::from_millis(if fast { 100 } else { 250 }))? {
@@ -316,16 +355,18 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         term.draw(|f| ui::draw(f, app)).unwrap();
         let buf = term.backend().buffer().clone();
+        let pictures = app.gfx.take();
         // SONTARA_SNAPSHOT=dir writes a coloured HTML copy of each screen,
         // for looking at the design without a terminal.
         if let Ok(dir) = std::env::var("SONTARA_SNAPSHOT") {
             let name = std::thread::current().name().unwrap_or("screen").replace("::", "_");
-            let _ = std::fs::write(format!("{dir}/{name}-{w}x{h}.html"), snapshot_html(&buf));
+            let _ = std::fs::write(format!("{dir}/{name}-{w}x{h}.html"), snapshot_html(&buf, &pictures));
         }
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n").collect()
     }
 
-    fn snapshot_html(buf: &ratatui::buffer::Buffer) -> String {
+    /// The screen as HTML, with any pictures laid over their cells.
+    fn snapshot_html(buf: &ratatui::buffer::Buffer, pictures: &[graphics::Picture]) -> String {
         use ratatui::style::Color;
         let css = |c: Color, fallback: &str| match c {
             Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
@@ -339,7 +380,7 @@ mod tests {
             _ => fallback.into(),
         };
         let mut out = String::from(
-            "<html><body style='background:#141414;margin:0'><pre style='font:15px/1.15 \"DejaVu Sans Mono\",monospace;color:#dadad4;margin:8px'>",
+            "<html><body style='background:#141414;margin:0'><div style='position:relative;margin:8px;font:15px/1.15 \"DejaVu Sans Mono\",monospace'><pre style='font:inherit;color:#dadad4;margin:0'>",
         );
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
@@ -359,7 +400,19 @@ mod tests {
             }
             out.push('\n');
         }
-        out + "</pre></body></html>"
+        out += "</pre>";
+        for p in pictures {
+            let png = graphics::base64(&p.pixmap.encode_png().unwrap());
+            let r = p.rect;
+            out += &format!(
+                "<img src='data:image/png;base64,{png}' style='position:absolute;left:{}ch;top:{:.3}em;width:{}ch;height:{:.3}em'>",
+                r.x,
+                r.y as f32 * 1.15,
+                r.width,
+                r.height as f32 * 1.15
+            );
+        }
+        out + "</div></body></html>"
     }
 
     #[test]
@@ -432,6 +485,67 @@ mod tests {
             assert!(screen.contains(want), "missing {want}");
         }
         assert!(screen.contains("━ 200") && screen.contains("Vol "));
+    }
+
+    #[test]
+    fn pictures_replace_text_charts_and_links() {
+        use crate::app::{Chart, ChartState};
+        use crate::command::Range;
+        use crate::data::{
+            Source,
+            history::{Candle, History},
+        };
+        let mut seed = 11u64;
+        let mut rand = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5
+        };
+        let mut price = 180.0;
+        let candles: Vec<Candle> = (0..450)
+            .map(|i| {
+                let o = price;
+                price *= 1.0 + rand() * 0.035 + 0.001;
+                let c = price;
+                let h = o.max(c) * (1.0 + rand().abs() * 0.012);
+                let l = o.min(c) * (1.0 - rand().abs() * 0.012);
+                Candle { t: 1_764_000_000 + i * 86_400, o, h, l, c, v: 40e6 * (1.0 + rand().abs() * 2.0) }
+            })
+            .collect();
+        let kitty = || {
+            let mut g = graphics::Gfx::new(graphics::Protocol::Kitty);
+            // About the cell size of the HTML snapshot's font.
+            g.cell = (9, 17);
+            g
+        };
+
+        let mut app = App::new(Config::default());
+        app.gfx = kitty();
+        let state = ChartState::Ready(History { candles, source: Source::Yahoo });
+        app.charts.insert(("AAPL".into(), Range::Year1), Chart { state, at: std::time::Instant::now() });
+        let mut term = Terminal::new(TestBackend::new(170, 45)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let pics = app.gfx.take();
+        assert_eq!(pics.len(), 1, "the chart is a picture");
+        assert_eq!(pics[0].slot, graphics::Slot::Chart);
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("chart: Yahoo") && screen.contains("Vol "), "headers and axes stay text");
+
+        // A popup over the chart turns its picture off for that frame.
+        app.show_help = true;
+        let mut term = Terminal::new(TestBackend::new(170, 45)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        assert!(app.gfx.take().is_empty());
+
+        let mut app = App::new(Config::default());
+        app.gfx = kitty();
+        app.ticker = "ANTHROPIC".into();
+        app.set_solo(app::Panel::Supply);
+        let screen = render(160, 42, &mut app);
+        assert!(screen.contains("Amazon (AWS)"));
+        let mut term = Terminal::new(TestBackend::new(160, 42)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let slots: Vec<_> = app.gfx.take().iter().map(|p| p.slot).collect();
+        assert!(slots.contains(&graphics::Slot::SupplyLeft) && slots.contains(&graphics::Slot::SupplyRight));
     }
 
     #[test]
@@ -588,6 +702,25 @@ mod tests {
         let mut news = App::new(Config::default());
         news.set_solo(app::Panel::News);
         assert_eq!(news.book_symbol(), None);
+    }
+
+    #[test]
+    fn order_book_depth_chart_is_a_picture() {
+        let mut app = App::new(Config::default());
+        app.set_solo(app::Panel::Book);
+        feed_btc_book(&mut app);
+        app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+        app.gfx.cell = (9, 17);
+        let screen = render(100, 40, &mut app);
+        assert!(screen.contains("Order book · BTC"));
+        let mut term = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let slots: Vec<_> = app.gfx.take().iter().map(|p| p.slot).collect();
+        assert_eq!(slots, [graphics::Slot::OrderBook]);
+        // Too short for it: the ladder keeps all the room.
+        let mut term = Terminal::new(TestBackend::new(100, 16)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        assert!(app.gfx.take().is_empty());
     }
 
     #[test]
