@@ -12,12 +12,14 @@ mod data;
 mod graphics;
 mod keys_form;
 mod launch;
+mod palette;
 mod portfolio;
 mod sample;
 mod secrets;
 mod setup;
 mod studies;
 mod supply;
+mod tabs;
 mod ui;
 
 use std::time::Duration;
@@ -25,6 +27,7 @@ use std::time::Duration;
 use anyhow::Result;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 
@@ -86,6 +89,9 @@ fn main() -> Result<()> {
     // `sontara news`, `sontara chart TSLA`: one panel in this window.
     let solo = match args.first() {
         None => None,
+        // `sontara dashboard TSLA`: every panel, on a ticker (a tab moved
+        // to its own window).
+        Some(a) if matches!(a.as_str(), "dashboard" | "all" | "home") => None,
         Some(a) => match app::Panel::parse(a) {
             Some(p) => Some(p),
             None => {
@@ -105,6 +111,14 @@ fn main() -> Result<()> {
     // that restores the terminal if anything goes wrong.
     let mut terminal = ratatui::init();
     execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    // Where the terminal can tell keys apart better (WezTerm, kitty, foot,
+    // Ghostty), ask it to, so Ctrl+Tab and Ctrl+Shift+T reach Sontara.
+    let enhanced = matches!(ratatui::crossterm::terminal::supports_keyboard_enhancement(), Ok(true))
+        && execute!(
+            std::io::stdout(),
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )
+        .is_ok();
     let first_run = !config.setup_done;
     let mut app = App::new(config);
     app.portfolio = holdings;
@@ -115,6 +129,13 @@ fn main() -> Result<()> {
     app.gfx = graphics::Gfx::new(graphics::detect(&app.config.graphics, cfg!(windows), |k| std::env::var(k).ok()));
     app.gfx.refresh_cell_size();
     app.anim = anim::Anim::new(anim::Anim::wanted(app.config.animations, std::env::var("SONTARA_ANIMATIONS").ok()));
+    app.round_tabs = round_tabs(|k| std::env::var(k).ok());
+    // The main window remembers its tabs; windows opened for one tab don't.
+    let main_window = args.is_empty();
+    if main_window && !app.config.tabs.is_empty() {
+        let (tabs, active) = (app.config.tabs.clone(), app.config.active_tab);
+        app.restore_session(&tabs, active);
+    }
     if let Some(p) = solo {
         app.set_solo(p);
     } else {
@@ -127,9 +148,12 @@ fn main() -> Result<()> {
     }
     let hub = data::Hub::start(app.crypto_symbols(), app.stock_symbols());
     let result = match hub {
-        Ok(hub) => run(&mut terminal, app, &hub),
+        Ok(hub) => run(&mut terminal, app, &hub, main_window),
         Err(e) => Err(e),
     };
+    if enhanced {
+        let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    }
     let _ = execute!(std::io::stdout(), DisableMouseCapture, DisableBracketedPaste);
     ratatui::restore();
     result
@@ -139,6 +163,7 @@ const USAGE: &str = "\
 Usage: sontara [PANEL] [TICKER]
 
   sontara               the full terminal
+  sontara dashboard TSLA every panel, on TSLA
   sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
                         or supply (sontara supply ANTHROPIC)
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
@@ -147,7 +172,8 @@ Usage: sontara [PANEL] [TICKER]
   sontara --graphics    show whether charts are drawn as pictures here, and how
   sontara --version
 
-Inside Sontara, `tab news` opens a panel in a new terminal tab or window.
+Inside Sontara, Ctrl+T opens a new tab and `tab news TSLA` opens a panel in one;
+`window news` opens a panel in a new terminal window instead.
 ";
 
 /// `sontara --check-feeds`: connects to the data feeds without the full
@@ -325,9 +351,26 @@ fn check_feeds() -> Result<()> {
     Ok(())
 }
 
-fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -> Result<()> {
+/// Rounded tab ends need Powerline glyphs, which WezTerm always has.
+/// `SONTARA_ROUND_TABS=0` or `1` overrides the guess.
+fn round_tabs(env: impl Fn(&str) -> Option<String>) -> bool {
+    match env("SONTARA_ROUND_TABS").as_deref() {
+        Some("0" | "off" | "false" | "no") => false,
+        Some("1" | "on" | "true" | "yes") => true,
+        _ => env("TERM_PROGRAM").is_some_and(|v| v == "WezTerm") || env("WEZTERM_PANE").is_some(),
+    }
+}
+
+fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub, main_window: bool) -> Result<()> {
     let mut screen = graphics::Screen::new(app.gfx.protocol, ui::background(&app.config.theme));
     let result = run_loop(terminal, &mut app, hub, &mut screen);
+    if main_window {
+        // Open the same tabs next time.
+        let mut config = config::Config::load().unwrap_or_else(|_| app.config.clone());
+        config.tabs = app.session();
+        config.active_tab = app.active;
+        let _ = config.save();
+    }
     // Leave no pictures behind on the way out.
     let _ = screen.forget(&mut std::io::stdout());
     result
@@ -369,7 +412,7 @@ fn run_loop(
         // a second while the order book or the scrolling tape is on screen,
         // and about 30 times a second while something animates.
         let now = std::time::Instant::now();
-        let wait = if app.anim.busy(now) || app.flow_animating(now) {
+        let wait = if app.anim.busy(now) || app.flow_animating(now) || ui::chrome::moving(app, now) {
             33
         } else if fast || app.anim.idle_motion() {
             100
@@ -437,7 +480,7 @@ mod tests {
             _ => fallback.into(),
         };
         let mut out = String::from(
-            "<html><body style='background:#141414;margin:0'><div style='position:relative;margin:8px;font:15px/1.15 \"DejaVu Sans Mono\",monospace'><pre style='font:inherit;color:#dadad4;margin:0'>",
+            "<html><head><meta charset='utf-8'></head><body style='background:#0b0a12;margin:0'><div style='position:relative;margin:8px;font:15px/1.15 \"DejaVu Sans Mono\",monospace'><pre style='font:inherit;color:#dadad4;margin:0'>",
         );
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
@@ -478,7 +521,8 @@ mod tests {
             let mut app = App::new(Config::default());
             let screen = render(w, h, &mut app);
             println!("--- {w}x{h} ---\n{screen}");
-            assert!(screen.contains("SONTARA"), "command bar missing at {w}x{h}");
+            assert!(screen.contains("✧"), "top bar missing at {w}x{h}");
+            assert!(w < 50 || screen.contains("sontara"), "logo missing at {w}x{h}");
         }
     }
 
@@ -516,6 +560,218 @@ mod tests {
             app.flow.fresh = app.flow.fresh.map(|(_, n)| (at, n));
             let _ = render_named(&format!("f{:02}", 9 + i), 170, 45, &mut app);
         }
+    }
+
+    /// The web-style screens as HTML, for previews:
+    /// `SONTARA_SNAPSHOT=dir cargo test web_ui_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn web_ui_preview() {
+        use crate::data::{Feed, FeedState, Source, Update};
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        use std::time::{Duration, Instant};
+        let setup = |theme: &str| {
+            let mut app = App::new(Config { theme: theme.into(), ..Config::default() });
+            app.anim = anim::Anim::new(true);
+            app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+            app.gfx.cell = (9, 17);
+            app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+            app.on_update(Update::Feed(Feed::Crypto, FeedState::Live(Source::Binance)));
+            for (sym, p, c) in [
+                ("AAPL", 231.42, 0.84),
+                ("MSFT", 512.10, -0.41),
+                ("NVDA", 181.20, 2.31),
+                ("TSLA", 402.55, -3.12),
+                ("AMZN", 226.80, 1.05),
+                ("SPY", 668.30, 0.22),
+                ("ETH", 3612.0, 1.41),
+            ] {
+                app.on_update(Update::Quote { symbol: sym.into(), price: p, change_pct: c, source: Source::Alpaca });
+            }
+            feed_btc_book(&mut app);
+            app.run("aapl");
+            app.new_tab(Some(app::Panel::News), Some("TSLA".into()));
+            app.new_tab(None, Some("NVDA".into()));
+            app.run("supply nvda");
+            app.new_tab(None, Some("BTC".into()));
+            app.focus = app::Panel::Chart;
+            app.tab_at = Instant::now() - Duration::from_secs(5);
+            app.info("New tab: BTC. Ctrl+W closes it, 1-9 jumps between tabs.");
+            app.status.at = Instant::now() - Duration::from_millis(1200);
+            app
+        };
+        let mut app = setup("dark");
+        app.hover = Some(ratatui::layout::Position::new(30, 0));
+        let _ = render_named("ui-dashboard", 170, 45, &mut app);
+        app.anim.set_reveal(Duration::from_secs(2));
+        let _ = render_named("ui-dashboard", 170, 45, &mut app);
+        app.hover = None;
+        app.start_typing("");
+        app.palette_at = Instant::now() - Duration::from_secs(1);
+        let _ = render_named("ui-palette", 170, 45, &mut app);
+        app.input = "news".into();
+        let _ = render_named("ui-palette-search", 170, 45, &mut app);
+        app.close_palette();
+        let _ = render_named("ui-dashboard", 170, 45, &mut app);
+        let click = |kind, col, row| MouseEvent { kind, column: col, row, modifiers: KeyModifiers::NONE };
+        app.on_mouse(click(MouseEventKind::Down(MouseButton::Right), 24, 0));
+        app.on_mouse(click(MouseEventKind::Moved, 30, 3));
+        let _ = render_named("ui-tab-menu", 170, 45, &mut app);
+        app.menu = None;
+        app.show_help = true;
+        let _ = render_named("ui-help", 170, 45, &mut app);
+        let mut light = setup("light");
+        let _ = render_named("ui-light", 170, 45, &mut light);
+        light.anim.set_reveal(Duration::from_secs(2));
+        let _ = render_named("ui-light", 170, 45, &mut light);
+        let mut small = setup("dark");
+        let _ = render_named("ui-small", 100, 30, &mut small);
+        for (i, p) in [0.2f32, 0.4, 0.6, 1.0].into_iter().enumerate() {
+            let mut a = App::new(Config::default());
+            a.anim = anim::Anim::new(true);
+            a.anim.set_splash(p.min(0.99));
+            let _ = render_named(&format!("splash-text-{i}"), 170, 45, &mut a);
+            a.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+            a.gfx.cell = (9, 17);
+            let _ = render_named(&format!("splash-pixels-{i}"), 170, 45, &mut a);
+        }
+    }
+
+    /// Frames of the logo, tabs and palette moving, for a preview GIF:
+    /// `SONTARA_SNAPSHOT=dir cargo test web_ui_motion -- --ignored`.
+    #[test]
+    #[ignore]
+    fn web_ui_motion() {
+        use crate::data::{Feed, FeedState, Source, Update};
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use std::time::{Duration, Instant};
+        let ago = |ms: u64| Instant::now() - Duration::from_millis(ms);
+        let mut n = 0;
+        let mut frame = |app: &mut App| {
+            let _ = render_named(&format!("m{n:02}"), 170, 45, app);
+            n += 1;
+        };
+        let mut app = App::new(Config::default());
+        app.anim = anim::Anim::new(true);
+        app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+        app.gfx.cell = (9, 17);
+        for p in [0.08f32, 0.18, 0.28, 0.38, 0.5, 0.62, 0.74, 0.86, 0.97] {
+            app.anim.set_splash(p);
+            frame(&mut app);
+        }
+        app.anim.skip_splash();
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        for (sym, p, c) in [("AAPL", 231.42, 0.84), ("TSLA", 402.55, -3.12), ("NVDA", 181.2, 2.31)] {
+            app.on_update(Update::Quote { symbol: sym.into(), price: p, change_pct: c, source: Source::Alpaca });
+        }
+        feed_btc_book(&mut app);
+        app.run("aapl");
+        app.new_tab(Some(app::Panel::News), Some("TSLA".into()));
+        app.switch_tab(0);
+        app.tab_at = ago(5000);
+        app.anim.set_reveal(Duration::from_secs(3));
+        app.status.at = ago(9000);
+        frame(&mut app);
+        frame(&mut app);
+        // Ctrl+T: a new tab fades in and the palette slides down.
+        app.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        for ms in [20u64, 60, 110, 170, 400] {
+            app.tab_at = ago(ms);
+            app.palette_at = ago(ms);
+            app.status.at = ago(ms);
+            frame(&mut app);
+        }
+        for (i, c) in "btc".chars().enumerate() {
+            app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            app.status.at = ago(600 + i as u64 * 200);
+            frame(&mut app);
+        }
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        app.anim.set_reveal(Duration::from_millis(0));
+        for ms in [30u64, 90, 150, 260, 380, 520] {
+            app.status.at = ago(ms);
+            app.anim.set_reveal(Duration::from_millis(ms));
+            frame(&mut app);
+        }
+        frame(&mut app);
+        // 2: switch to the news tab, fading in.
+        app.on_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        for ms in [20u64, 70, 130, 400] {
+            app.tab_at = ago(ms);
+            frame(&mut app);
+        }
+        frame(&mut app);
+    }
+
+    #[test]
+    fn tabs_work_from_the_keyboard_and_mouse() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let key = |c, m| KeyEvent::new(c, m);
+        let mut app = App::new(Config::default());
+        // Ctrl+T: a new tab, with the palette open to fill it.
+        app.on_key(key(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!((app.tabs.len(), app.active), (2, 1));
+        assert!(app.typing);
+        for c in "tsla".chars() {
+            app.on_key(key(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(key(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.typing);
+        assert_eq!((app.ticker.as_str(), app.tabs.len()), ("TSLA", 2));
+        // Picking a panel there fills the new tab rather than adding one.
+        app.on_key(key(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        for c in "tab news".chars() {
+            app.on_key(key(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        app.on_key(key(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!((app.tabs.len(), app.solo), (3, Some(app::Panel::News)));
+        app.on_key(key(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        app.switch_tab(1);
+        // 1 goes back to the first tab, still on AAPL.
+        app.on_key(key(KeyCode::Char('1'), KeyModifiers::NONE));
+        assert_eq!((app.active, app.ticker.as_str()), (0, "AAPL"));
+        app.on_key(key(KeyCode::Tab, KeyModifiers::CONTROL));
+        assert_eq!(app.active, 1);
+        // The top bar shows both, and they can be clicked.
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains(" AAPL ") && screen.contains("TSLA ×"), "{screen}");
+        let first = app.hits.iter().find(|(_, h)| *h == app::Hit::Tab(0)).unwrap().0;
+        let click = |kind, r: ratatui::layout::Rect| MouseEvent {
+            kind,
+            column: r.x + 1,
+            row: r.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        app.on_mouse(click(MouseEventKind::Down(MouseButton::Left), first));
+        assert_eq!(app.active, 0);
+        // The palette's Shift+Enter opens a ticker in a new tab.
+        app.on_key(key(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        for c in "nvda".chars() {
+            app.on_key(key(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Open NVDA"), "{screen}");
+        app.on_key(key(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!((app.tabs.len(), app.active, app.ticker.as_str()), (3, 1, "NVDA"));
+        // Ctrl+W closes it, and the + button opens another.
+        app.on_key(key(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(app.tabs.len(), 2);
+        let _ = render(170, 45, &mut app);
+        let plus = app.hits.iter().find(|(_, h)| *h == app::Hit::NewTab).unwrap().0;
+        app.on_mouse(click(MouseEventKind::Down(MouseButton::Left), plus));
+        assert_eq!(app.tabs.len(), 3);
+        app.on_key(key(KeyCode::Esc, KeyModifiers::NONE));
+        // Right-click a tab: a menu; its Close item closes that tab.
+        let _ = render(170, 45, &mut app);
+        let second = app.hits.iter().find(|(_, h)| *h == app::Hit::Tab(1)).unwrap().0;
+        app.on_mouse(click(MouseEventKind::Down(MouseButton::Right), second));
+        assert!(app.menu.is_some());
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Close other tabs"), "{screen}");
+        let close = app.menu.as_ref().unwrap().items.iter().position(|i| i.label == "Close").unwrap();
+        let row = app.hits.iter().find(|(_, h)| *h == app::Hit::Row(close)).unwrap().0;
+        app.on_mouse(click(MouseEventKind::Down(MouseButton::Left), row));
+        assert_eq!(app.tabs.len(), 2);
     }
 
     #[test]

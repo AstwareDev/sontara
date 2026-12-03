@@ -327,7 +327,7 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
     }
 
     // A chart sweeping in: blank what the sweep hasn't reached yet, with
-    // a faint amber edge where it is.
+    // a faint violet edge where it is.
     if data.reveal < 1.0 {
         let cut = plot.x + (data.reveal.clamp(0.0, 1.0) * plot.width as f32) as u16;
         for y in plot.y..vol_area.bottom() {
@@ -343,14 +343,17 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
     time_labels(data, c, plot, full.bottom(), x_of, buf);
 }
 
-/// Clears the canvas right of `frac` of its width (made transparent) and
-/// draws a soft amber edge there, for a chart sweeping in.
+/// Clears the canvas right of `frac` of its width (back to the panel
+/// colour) and draws a soft violet edge there, for a chart sweeping in.
 fn wipe(cv: &mut Canvas, frac: f32, edge: Color) {
     let w = cv.pixmap.width() as usize;
     let cut = ((frac.clamp(0.0, 1.0) * w as f32) as usize).min(w);
+    let (r, g, b) = cv.paper;
     let data = cv.pixmap.data_mut();
     for row in data.chunks_mut(w * 4) {
-        row[cut * 4..].fill(0);
+        for px in row[cut * 4..].chunks_mut(4) {
+            px.copy_from_slice(&[r, g, b, 255]);
+        }
     }
     let (x, h) = (cut as f32, cv.height());
     for (i, a) in [0.10f32, 0.22, 0.45].into_iter().enumerate() {
@@ -726,7 +729,7 @@ mod tests {
             down: dark(255, 84, 84),
             axis: dark(118, 118, 118),
             grid: dark(44, 44, 44),
-            boxes: dark(255, 170, 0),
+            boxes: dark(154, 134, 255),
             box_fill: dark(38, 30, 12),
             ma_fast: dark(92, 166, 255),
             ma_slow: dark(196, 128, 255),

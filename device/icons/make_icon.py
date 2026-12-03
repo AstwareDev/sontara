@@ -1,26 +1,51 @@
-# Draws the Sontara icon: python3 make_icon.py device/icons (needs Pillow).
-import sys
+# Draws the Sontara app icons from the logo: a four-point star drawn with
+# one hairline, with the terminal cursor at its centre. Small sizes drop
+# the cursor and use a thicker line. The star is never filled and never
+# glows.
+#
+#   python3 device/icons/make_icon.py device/icons      (needs Pillow)
+#
+# Writes sontara.png (512, dark), sontara-violet.png (512) and
+# sontara.ico (16 to 256, dark).
+import math, sys
 from PIL import Image, ImageDraw
-out=sys.argv[1]
-S=1024
-img=Image.new("RGBA",(S,S),(0,0,0,0))
-d=ImageDraw.Draw(img)
-# Rounded charcoal tile with a faint warm rim.
-d.rounded_rectangle((24,24,S-24,S-24),radius=200,fill=(22,22,22,255),outline=(70,52,16,255),width=14)
-amber=(255,170,0,255); green=(38,208,124,255); red=(255,84,84,255)
-# Faint grid
-for y in (330,520,710):
-    d.line((150,y,S-150,y),fill=(48,48,48,255),width=6)
-# Four rising candles
-cands=[(260,600,760,640,720,red),(420,470,690,500,620,green),(580,360,560,390,520,green),(740,220,440,250,380,amber)]
-for x,wt,wb,bt,bb,col in cands:
-    d.line((x,wt,x,wb),fill=col,width=16)
-    d.rounded_rectangle((x-46,bt,x+46,bb),radius=14,fill=col)
-# A rising trend line under them
-pts=[(170,850),(340,800),(500,730),(660,620),(860,480)]
-d.line(pts,fill=amber,width=26,joint="curve")
-for p in pts[-1:]:
-    d.ellipse((p[0]-30,p[1]-30,p[0]+30,p[1]+30),fill=amber)
-big=img
-big.resize((512,512),Image.LANCZOS).save(f"{out}/sontara.png")
-big.resize((256,256),Image.LANCZOS).save(f"{out}/sontara.ico",sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
+
+out = sys.argv[1]
+VIOLET = (154, 134, 255, 255)
+INK = (18, 17, 28, 255)
+RIM = (44, 41, 62, 255)
+BRAND = (74, 53, 200, 255)
+WHITE = (246, 244, 255, 255)
+K = 3.4  # matches star_points in src/brand.rs
+
+
+def star(cx, cy, r, n=720):
+    pts = []
+    for i in range(n + 1):
+        a = math.pi / 2 - i / n * 2 * math.pi
+        s, c = math.sin(a), math.cos(a)
+        pts.append((cx + math.copysign(abs(c) ** K, c) * r, cy - math.copysign(abs(s) ** K, s) * r))
+    return pts
+
+
+def icon(size, tile, rim, line, cursor_color):
+    S = 1024  # drawn large, then scaled down smoothly
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((16, 16, S - 16, S - 16), radius=220, fill=tile, outline=rim, width=10 if rim else 0)
+    small = size <= 32
+    # The line is about 1.5 px at the final size, and thicker when small.
+    width = max(10, int(S / size * (2.4 if small else 1.5)))
+    r = S * (0.33 if small else 0.31)
+    d.line(star(S / 2, S / 2, r), fill=line, width=width, joint="curve")
+    if not small:
+        h = r * 0.32
+        d.line((S / 2, S / 2 - h / 2, S / 2, S / 2 + h / 2), fill=cursor_color, width=width)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+icon(512, INK, RIM, VIOLET, WHITE).save(f"{out}/sontara.png")
+icon(512, BRAND, None, WHITE, WHITE).save(f"{out}/sontara-violet.png")
+sizes = [16, 24, 32, 48, 64, 128, 256]
+imgs = [icon(s, INK, RIM, VIOLET, WHITE) for s in sizes]
+imgs[-1].save(f"{out}/sontara.ico", format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])

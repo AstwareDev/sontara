@@ -67,7 +67,11 @@ is left alone. **F11** leaves or returns to fullscreen.
 
 ## Using it
 
-Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
+Just start typing, or press **Ctrl+K**: a search box opens over the screen
+with everything in one list: your tabs, your tickers with live prices,
+actions (new tab, light theme, chart as a line…) and every command. Arrows
+pick, Enter opens, Shift+Enter opens a ticker in a new tab. A ticker such as
+`AAPL` opens it; anything else runs as a command.
 
 | Command | Short | What it does |
 | --- | --- | --- |
@@ -81,7 +85,10 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `book BTC` | `ob` | Jump to the live order book and trades (under the chart) |
 | `view line` | `v` | Chart as candles (default) or a line |
 | `study bb` | `st` | Toggle a chart overlay: `box` (Darvas), `ma` (50/200), `bb` (Bollinger), or `off` |
-| `tab news` | `pop` | Open a panel in a new terminal tab or window |
+| `tab TSLA` | | New tab: a ticker, a panel (`tab news`), or both (`tab news TSLA`); `tab next`, `tab 2` switch |
+| `close` | | Close this tab (`reopen` brings it back) |
+| `dashboard` | `home` | Show every panel in this tab again |
+| `window news` | `pop` | Open a panel (or `window` alone: this tab) in its own terminal window |
 | `theme light` | | Switch between dark and light |
 | `motion off` | | Turn animations off (or back `on`) |
 | `help` | `?` | Every command and key |
@@ -89,7 +96,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 
 | Key | Action |
 | --- | --- |
-| `/`, `:` or `Ctrl+K` | Open the command bar (with every command listed) |
+| `Ctrl+K`, `/` or any letter | Search everything (the palette) |
 | `Tab` / `Shift+Tab` | Next / previous panel |
 | `↑` `↓` `Enter` | Pick a watchlist row and open it; in News, pick a story and open it in the browser |
 | `←` `→` | Change the chart range |
@@ -97,6 +104,27 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `q` | Quit (asks first) |
 
 Typos get a suggestion: `nws aapl` answers *Did you mean "news"?*
+
+### Tabs
+
+Sontara has tabs inside the one window, like a web browser. Each tab keeps
+its own ticker, chart range and view: the full dashboard, one panel full
+size (`tab news TSLA`) or the supply chain map. They're on the top bar,
+with the live move of each tab's ticker.
+
+| Key or mouse | Action |
+| --- | --- |
+| `Ctrl+T` or click `+` | New tab (the search box opens to pick what goes in it) |
+| `Ctrl+W`, click `×` or middle-click | Close the tab (`reopen` or `Ctrl+Shift+T` brings it back) |
+| `1`-`8`, `9` (or `Alt+1`-`9`) | Go to tab 1-8, or the last tab |
+| `Ctrl+Tab`, `Alt+→`, `Ctrl+PageDown` | Next tab (`Ctrl+Shift+Tab`, `Alt+←`, `Ctrl+PageUp` go back) |
+| `Alt+Shift+←` `→`, or drag | Move the tab |
+| Right-click a tab | Duplicate it, move it to its own window, close others |
+| `Ctrl+Click` or middle-click a watchlist ticker | Open it in a new tab |
+| Right-click a watchlist ticker | Open in a new tab, its own window, news, supply chain, remove |
+
+The tabs open again next time you start Sontara. Rounded tab ends show in
+WezTerm (`SONTARA_ROUND_TABS=1` turns them on elsewhere, `0` off).
 
 The dot in front of each watchlist row says where its price comes from:
 `●` live, `◌` last known price while the feed reconnects, `·` sample data.
@@ -178,10 +206,14 @@ switches to text until the popup closes.
 
 Small animations make changes easy to follow: prices glow green or red for
 a moment when they tick, charts sweep in from the left when they open or
-change range, the focused panel's border fades in to amber, order book
+change range, the focused panel's border fades in to violet, tabs fade in
+when you switch, the search box slides down, messages slide in on the
+status bar and then settle, order book
 sizes flash when they change and new trades glow as they land, and the
 ticker tape scrolls when it is wider than the window. Sontara starts with
-its wordmark while the feeds connect (any key skips it). Everything works
+its logo while the feeds connect (any key skips it): the star traces
+itself, then the wordmark comes in. In WezTerm it is drawn in pixels with
+the Jost font; elsewhere in Braille dots. Everything works
 the same in plain text terminals. `motion off`, `animations = false` in
 config.toml, or `SONTARA_ANIMATIONS=0` turns it all off.
 
@@ -189,8 +221,9 @@ config.toml, or `SONTARA_ANIMATIONS=0` turns it all off.
 
 [`device/wezterm.lua`](device/wezterm.lua) sets WezTerm up as a kiosk: one
 fullscreen window running Sontara (restarted if it quits), no tab bar or
-title bar, amber on charcoal, Kitty graphics on. `sontara setup --kiosk`
-installs it with the Sontara icon and starts it at login. `tab news` opens a pane
+title bar (Sontara draws its own tabs), violet on deep ink, Kitty graphics
+on. `sontara setup --kiosk` installs it with the Sontara icon and starts it
+at login. `window news` opens a pane
 beside Sontara; Ctrl+Shift+arrows move between panes, Ctrl+Shift+W closes
 one, Ctrl+Shift+Enter opens a maintenance shell.
 
@@ -265,9 +298,11 @@ Any panel can run on its own, full size, in its own terminal:
 
 ```sh
 sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply
+sontara dashboard TSLA  # every panel
 ```
 
-Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
+Inside Sontara, `window news` does it for you (or right-click a tab and
+pick *Move to its own window*): it opens a new Windows Terminal
 tab on Windows, a new tmux window inside tmux, a new tab inside WezTerm
 (a split pane when `SONTARA_WEZTERM_SPLIT=1`), or a new window of your
 terminal on Linux (`$TERMINAL` first, then GNOME Terminal, Ptyxis, Konsole,
@@ -388,3 +423,13 @@ differences between Linux terminals and Windows Terminal.
 ## License
 
 MIT
+
+## Brand
+
+The Sontara logo is a four-point star drawn with one hairline, with the
+terminal cursor at its centre, next to the lowercase wordmark. The accent
+colour is violet `#9A86FF`. App icons are made by
+[`device/icons/make_icon.py`](device/icons/make_icon.py) (dark: `sontara.png`,
+`sontara.ico`; violet: `sontara-violet.png`). The wordmark uses
+[Jost](https://indestructibletype.com/Jost.html) by Owen Earl, under the SIL
+Open Font License ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)).
