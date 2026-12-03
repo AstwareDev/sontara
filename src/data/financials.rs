@@ -275,7 +275,8 @@ const RND: &[&str] = &["ResearchAndDevelopmentExpense", "ResearchAndDevelopmentE
 const CASH_OPS: &[&str] = &["NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"];
 const BUYBACKS: &[&str] = &["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity"];
 const DIVIDENDS: &[&str] = &["PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "DividendsPaid"];
-const DILUTED: &[&str] = &["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"];
+const DILUTED: &[&str] =
+    &["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"];
 const CASH: &[&str] = &[
     "CashAndCashEquivalentsAtCarryingValue",
     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
@@ -354,7 +355,11 @@ fn spans(facts: &HashMap<String, HashMap<String, &RawValue>>, names: &[&str], un
 
 /// Balance sheet values (no start date) of the first of `names` that has
 /// each date, the most recently filed winning.
-fn instants(facts: &HashMap<String, HashMap<String, &RawValue>>, names: &[&str], unit: &str) -> BTreeMap<NaiveDate, f64> {
+fn instants(
+    facts: &HashMap<String, HashMap<String, &RawValue>>,
+    names: &[&str],
+    unit: &str,
+) -> BTreeMap<NaiveDate, f64> {
     let mut out: BTreeMap<NaiveDate, f64> = BTreeMap::new();
     for name in names {
         let mut mine: BTreeMap<NaiveDate, (String, f64)> = BTreeMap::new();
@@ -834,7 +839,7 @@ pub fn parse_insiders(text: &str) -> Vec<InsiderTrade> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.date.cmp(&a.date));
+    out.sort_by_key(|x| std::cmp::Reverse(x.date));
     out
 }
 
@@ -903,7 +908,8 @@ pub async fn fetch(
     fin.ratings = rec.map(|t| parse_ratings(&t)).unwrap_or_default();
     fin.insiders = ins.map(|t| parse_insiders(&t)).unwrap_or_default();
     if finnhub_key.is_none() {
-        fin.notes.push("Add a free Finnhub key (keys command) for estimates, analyst ratings and insider trades.".into());
+        fin.notes
+            .push("Add a free Finnhub key (keys command) for estimates, analyst ratings and insider trades.".into());
     }
     Ok(fin)
 }
