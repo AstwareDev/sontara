@@ -79,6 +79,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `crypto BTC` | `c` | Open a crypto pair |
 | `movers` | `mov` | Top gainers and losers |
 | `book BTC` | `ob` | Jump to the live order book and trades (under the chart) |
+| `company NVDA` | `co` | Sales, profit and margins by quarter, revenue by product and region, outlook and plans (also `sales`, `revenue`, `fin`) |
 | `view line` | `v` | Chart as candles (default) or a line |
 | `study bb` | `st` | Toggle a chart overlay: `box` (Darvas), `ma` (50/200), `bb` (Bollinger), or `off` |
 | `tab news` | `pop` | Open a panel in a new terminal tab or window |
@@ -259,12 +260,61 @@ What free data can't tell you: private companies (OpenAI, Anthropic, TSMC's
 suppliers like Zeiss) file nothing, contract prices are rarely public, and
 most companies don't name customers below 10% of revenue.
 
+## Company: sales, profits and plans
+
+`company NVDA` (or `sales nvda`, `revenue aapl`) opens a full view of how a
+company is doing and what it says is next:
+
+- **Sales and profit by quarter**: the last 12 quarters as bars, with the
+  growth on the same quarter a year before above each one. Quarters are
+  named the company's way (Apple's quarter to December is Q1 FY26).
+- **Margins**: gross, operating and net margin as lines under the bars, on
+  the same quarters, so a squeeze or a jump is easy to see.
+- **Key numbers**: the latest quarter and the last 12 months, earnings per
+  share, research spending, free cash, and a **live market value** (the
+  live price times the shares on the latest report), with price to sales
+  and price to earnings moving with every tick.
+- **Where sales come from**: revenue by product, by business segment and
+  by region for the latest quarter, with each part's share and growth.
+- **What's next**: the next results date and what analysts expect (with a
+  Finnhub key; without one, Sontara estimates it from last year's dates),
+  how the last four reports compared with forecasts, the company's own
+  **outlook** quoted from its latest earnings release, **products and
+  plans** (launches and announcements from the release, and product
+  headlines from the news, not share-price chatter), and **recent filings**
+  in plain words ("Signed a major agreement", "Leadership change").
+
+↑ ↓ pick a line in "What's next", Enter opens its source (the filing or
+the story), Ctrl+O opens the company's SEC filing list, Esc closes the
+view. Typing another ticker keeps the view open on that company.
+`sontara company NVDA` or `tab company` opens it in its own window. On
+WezTerm the bars and margin lines are drawn as pictures; elsewhere they
+use the same thin strokes and Braille as the price chart.
+
+Where the numbers come from, all free:
+
+| What | Source |
+| --- | --- |
+| Quarterly and yearly sales, profit, EPS, R&D, cash flow, shares | SEC EDGAR company facts (every figure the company tagged in its 10-Q and 10-K reports) |
+| Revenue by product, segment and region | The tagged figures inside the latest 10-Q or 10-K, with the filing's own names for each part |
+| Outlook, launches and plans | The latest earnings press release (8-K, exhibit 99), quoted word for word |
+| Recent events, rough next results date | The SEC filing list |
+| Analysts' estimates, beats and misses | Finnhub (free key) |
+| Product headlines | Your news source (Finnhub, Alpaca or Yahoo) |
+
+Things to know: companies report the fourth quarter only inside the full
+year, so Q4 is worked out as the year minus the first nine months (the
+chart says so). Foreign companies that report in another currency show
+their own currency, and the price ratios are left out. Many companies (Apple
+among them) give no outlook figures in their release; the view says so
+rather than leaving a gap.
+
 ## One panel per window
 
 Any panel can run on its own, full size, in its own terminal:
 
 ```sh
-sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply
+sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply, company
 ```
 
 Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
@@ -327,6 +377,7 @@ src/
 ├── supply/     The supply chain map: the curated links.toml and the graph
 ├── supply_view.rs Draws the map and tree views
 ├── book_view.rs Draws the order book ladder and time and sales
+├── company_view.rs Draws the company view: sales bars, margins, revenue split, what's next
 ├── data/       Live feeds, run in the background
 │   ├── mod.rs      The Hub: starts the feeds, passes updates to the UI
 │   ├── crypto.rs   Fallback loop: Binance, then Coinbase, then retry
@@ -339,6 +390,7 @@ src/
 │   ├── movers.rs   Market-wide gainers and losers from Alpaca
 │   ├── fundamentals.rs  P/E, market cap, earnings date and more from Finnhub
 │   ├── edgar.rs    Reads supplier and customer sentences from SEC filings
+│   ├── financials.rs Sales, profits, revenue split, outlook and events from SEC filings
 │   ├── supply.rs   Finnhub's supply chain lists (paid plans)
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
 │   ├── depth.rs    Crypto order book feed: Binance, then Coinbase
@@ -382,6 +434,7 @@ differences between Linux terminals and Windows Terminal.
 - [x] Any panel in its own terminal tab or window
 - [x] Cleaner movers, focused news, volume, daily signals, company numbers, portfolio
 - [x] Live order book and time and sales under the chart
+- [x] Company view: sales and profit by quarter, margins, revenue split, outlook and plans
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 

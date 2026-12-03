@@ -15,6 +15,7 @@ pub mod coinbase;
 pub mod crypto;
 pub mod depth;
 pub mod edgar;
+pub mod financials;
 pub mod finnhub;
 pub mod fundamentals;
 pub mod history;
@@ -133,6 +134,16 @@ pub enum Update {
         symbol: String,
         result: Result<Vec<crate::supply::Peer>, String>,
     },
+    /// Quarterly sales and profits, recent filings and estimates.
+    Financials {
+        symbol: String,
+        result: Result<financials::Financials, String>,
+    },
+    /// Revenue by product and region, outlook and announcements.
+    Breakdown {
+        symbol: String,
+        result: Result<financials::Breakdown, String>,
+    },
 }
 
 /// Work the UI asks the background side to do.
@@ -171,6 +182,12 @@ pub enum Request {
     /// Finnhub's supply chain lists (paid plans).
     Peers {
         symbol: String,
+    },
+    /// A company's sales, profits and plans: answered with a quick
+    /// `Update::Financials`, then a slower `Update::Breakdown`.
+    Company {
+        symbol: String,
+        contact: String,
     },
 }
 
@@ -289,6 +306,17 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                 Request::Peers { symbol } => {
                     let result = supply::fetch(&client, &symbol, keys().await.finnhub).await;
                     Update::Peers { symbol, result }
+                }
+                Request::Company { symbol, contact } => {
+                    // The numbers arrive first; the documents take longer.
+                    let key = keys().await.finnhub;
+                    let numbers = async {
+                        let result = financials::fetch(&client, &symbol, &contact, key).await;
+                        let _ = send(&tx, Update::Financials { symbol: symbol.clone(), result });
+                    };
+                    let split = financials::fetch_breakdown(&client, &symbol, &contact);
+                    let ((), result) = tokio::join!(numbers, split);
+                    Update::Breakdown { symbol, result }
                 }
                 Request::ReloadKeys => return,
             };
