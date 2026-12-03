@@ -69,6 +69,9 @@ pub struct ChartData<'a> {
     /// Labels for the x axis: (candle index, text).
     pub x_labels: Vec<(usize, String)>,
     pub price_label: fn(f64) -> String,
+    /// How much of the chart to draw from the left, 0 to 1. Below 1 while
+    /// a new chart sweeps in; 1 otherwise.
+    pub reveal: f32,
 }
 
 /// About how many bars share one column when there are more bars than
@@ -180,6 +183,9 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
         let px =
             Pixels { lo, hi, cols: plot.width, plot_rows: plot.height, vol_rows: vol_h, label_rows: &rel_rows, rising };
         let slot_cols = px.paint(&mut canvas, data, c);
+        if data.reveal < 1.0 {
+            wipe(&mut canvas, data.reveal, c.boxes);
+        }
         gfx.show(Slot::Chart, pixel_area, canvas, buf);
         if vol_h > 0 {
             let max_v = data.candles.iter().map(|k| k.v).fold(0.0, f64::max);
@@ -320,7 +326,38 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
         buf.set_string(plot.right() + 1, vol_area.y, format!("Vol {}", short_number(max_v)), Style::new().fg(c.axis));
     }
 
+    // A chart sweeping in: blank what the sweep hasn't reached yet, with
+    // a faint amber edge where it is.
+    if data.reveal < 1.0 {
+        let cut = plot.x + (data.reveal.clamp(0.0, 1.0) * plot.width as f32) as u16;
+        for y in plot.y..vol_area.bottom() {
+            for x in cut..plot.right() {
+                buf[(x, y)].reset();
+            }
+            if cut < plot.right() {
+                buf[(cut, y)].set_symbol("▏").set_fg(c.boxes);
+            }
+        }
+    }
+
     time_labels(data, c, plot, full.bottom(), x_of, buf);
+}
+
+/// Clears the canvas right of `frac` of its width (made transparent) and
+/// draws a soft amber edge there, for a chart sweeping in.
+fn wipe(cv: &mut Canvas, frac: f32, edge: Color) {
+    let w = cv.pixmap.width() as usize;
+    let cut = ((frac.clamp(0.0, 1.0) * w as f32) as usize).min(w);
+    let data = cv.pixmap.data_mut();
+    for row in data.chunks_mut(w * 4) {
+        row[cut * 4..].fill(0);
+    }
+    let (x, h) = (cut as f32, cv.height());
+    for (i, a) in [0.10f32, 0.22, 0.45].into_iter().enumerate() {
+        let dx = x - 6.0 + i as f32 * 2.5;
+        cv.line((dx, 0.0), (dx, h), 2.0, rgba(edge, a), None);
+    }
+    cv.line((x, 0.0), (x, h), 1.5 * cv.scale, rgba(edge, 0.85), None);
 }
 
 /// The last price, highlighted on the axis.
@@ -618,6 +655,7 @@ mod tests {
             boxes: &[],
             x_labels: vec![(0, "Jan 01".into()), (29, "Jan 30".into())],
             price_label: |p| format!("{p:.2}"),
+            reveal: 1.0,
         };
         let s = screen(&data, 80, 16);
         println!("{s}");
@@ -626,6 +664,16 @@ mod tests {
         assert!(s.contains("Jan 01") && s.contains("Jan 30"));
         assert!(s.contains("Vol 3.9K"), "volume pane with its scale");
         assert_eq!(short_number(12_300_000.0), "12.3M");
+
+        // Half way through sweeping in: candles on the left, none on the right.
+        let half = ChartData { reveal: 0.5, x_labels: vec![], ..data };
+        let s = screen(&half, 80, 16);
+        let plot_w = 80 - AXIS_W as usize;
+        let rows: Vec<Vec<char>> = s.lines().map(|l| l.chars().collect()).collect();
+        let has = |r: std::ops::Range<usize>| rows.iter().any(|l| l[r.clone()].iter().any(|c| "┃│╹╻╿╽╵╷".contains(*c)));
+        assert!(has(0..plot_w / 2 - 1), "{s}");
+        assert!(!has(plot_w / 2 + 1..plot_w), "{s}");
+        assert!(s.contains('▏'), "the sweep's edge shows");
     }
 
     #[test]
@@ -666,6 +714,7 @@ mod tests {
             boxes: &boxes,
             x_labels: vec![(0, "Jan 01".into()), (199, "Jul 19".into())],
             price_label: |p| format!("{p:.2}"),
+            reveal: 1.0,
         };
         let mut gfx = Gfx::new(Protocol::Kitty);
         gfx.cell = (10, 20);
