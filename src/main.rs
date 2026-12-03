@@ -443,12 +443,12 @@ fn run_loop(
             terminal.clear()?;
         }
         // Wake at least 4 times a second so live prices can redraw, 10 times
-        // a second while the order book or the scrolling tape is on screen,
+        // a second while the order book is on screen,
         // and about 30 times a second while something animates.
         let now = std::time::Instant::now();
         let wait = if app.anim.busy(now) || app.flow_animating(now) || ui::chrome::moving(app, now) {
             33
-        } else if fast || app.anim.idle_motion() {
+        } else if fast {
             100
         } else {
             250
@@ -514,7 +514,7 @@ mod tests {
             _ => fallback.into(),
         };
         let mut out = String::from(
-            "<html><head><meta charset='utf-8'></head><body style='background:#0b0a12;margin:0'><div style='position:relative;margin:8px;font:15px/1.15 \"DejaVu Sans Mono\",monospace'><pre style='font:inherit;color:#dadad4;margin:0'>",
+            "<html><head><meta charset='utf-8'></head><body style='background:#040407;margin:0'><div style='position:relative;margin:8px;font:15px/1.15 \"DejaVu Sans Mono\",monospace'><pre style='font:inherit;color:#dadad4;margin:0'>",
         );
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
@@ -911,11 +911,10 @@ mod tests {
             }
         }
         let _ = render_named("f08", 170, 45, &mut app);
-        for (i, ms) in [0u64, 60, 120, 180, 240, 320, 420, 560, 760, 1000].into_iter().enumerate() {
-            // Each frame is 100 ms after the ticks; the chart sweeps in on its own clock.
-            let ago = Duration::from_millis(i as u64 * 100);
+        for i in 0..10u64 {
+            // Each frame is 100 ms after the ticks.
+            let ago = Duration::from_millis(i * 100);
             let at = std::time::Instant::now() - ago;
-            app.anim.set_reveal(Duration::from_millis(ms));
             app.anim.set_tick_age(ago);
             app.flow.changed.values_mut().for_each(|(t, _)| *t = at);
             app.flow.fresh = app.flow.fresh.map(|(_, n)| (at, n));
@@ -964,7 +963,6 @@ mod tests {
         let mut app = setup("dark");
         app.hover = Some(ratatui::layout::Position::new(30, 0));
         let _ = render_named("ui-dashboard", 170, 45, &mut app);
-        app.anim.set_reveal(Duration::from_secs(2));
         let _ = render_named("ui-dashboard", 170, 45, &mut app);
         app.hover = None;
         app.start_typing("");
@@ -983,7 +981,6 @@ mod tests {
         let _ = render_named("ui-help", 170, 45, &mut app);
         let mut light = setup("light");
         let _ = render_named("ui-light", 170, 45, &mut light);
-        light.anim.set_reveal(Duration::from_secs(2));
         let _ = render_named("ui-light", 170, 45, &mut light);
         let mut small = setup("dark");
         let _ = render_named("ui-small", 100, 30, &mut small);
@@ -1016,7 +1013,6 @@ mod tests {
         app.new_tab(Some(app::Panel::News), Some("TSLA".into()));
         app.switch_tab(0);
         app.tab_at = ago(5000);
-        app.anim.set_reveal(Duration::from_secs(3));
         app.status.at = ago(9000);
         frame(&mut app);
         frame(&mut app);
@@ -1034,10 +1030,8 @@ mod tests {
             frame(&mut app);
         }
         app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        app.anim.set_reveal(Duration::from_millis(0));
         for ms in [30u64, 90, 150, 260, 380, 520] {
             app.status.at = ago(ms);
-            app.anim.set_reveal(Duration::from_millis(ms));
             frame(&mut app);
         }
         frame(&mut app);
