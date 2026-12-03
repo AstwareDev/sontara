@@ -1,5 +1,6 @@
 //! App state and input handling. Drawing lives in `ui.rs`.
 
+use crate::graphics::Gfx;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -118,6 +119,9 @@ pub struct App {
     pub filings: HashMap<String, Cached<Filing>>,
     /// Finnhub's supplier and customer lists (paid plans only).
     pub peers: HashMap<String, Cached<Vec<Peer>>>,
+    /// Pictures in the terminal (charts, the supply map), when it can show
+    /// them. Text only until main.rs finds out what the terminal supports.
+    pub gfx: Gfx,
 }
 
 /// Where the supply chain map is looking, and what is highlighted.
@@ -265,6 +269,7 @@ impl App {
             supply: None,
             filings: HashMap::new(),
             peers: HashMap::new(),
+            gfx: Gfx::text(),
         }
     }
 

@@ -6,12 +6,18 @@
 //! Braille dots, which give each cell a 2×4 grid. Darvas boxes are tinted
 //! backgrounds with dotted edges. Nothing is drawn as solid blocks, which is
 //! what makes terminal charts look pixelated.
+//!
+//! When the terminal can show pictures (see `graphics`), the plot and the
+//! volume pane are painted as one real image instead, with anti-aliased
+//! lines and true candle widths. The price axis and dates stay as text
+//! either way, so they are as sharp as the rest of the screen.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
 use crate::data::history::Candle;
+use crate::graphics::{Canvas, Gfx, Slot, rgba};
 use crate::studies::{Band, DarvasBox};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +90,9 @@ fn buckets(n: usize, cols: usize) -> Vec<std::ops::Range<usize>> {
 /// Width of the price axis on the right.
 pub const AXIS_W: u16 = 11;
 
-pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
+/// Draws the chart. With `gfx` and a terminal that shows pictures, the
+/// plot is a real image; otherwise it is text.
+pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: Option<&Gfx>) {
     if area.width < AXIS_W + 4 || area.height < 3 || data.candles.is_empty() {
         return;
     }
@@ -158,11 +166,45 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
         (0..n).map(|i| plot.y + (i * (plot.height - 1)) / (n - 1)).collect()
     };
     for &y in &label_rows {
+        let p = hi - (y - plot.y) as f64 / rows * (hi - lo) - (hi - lo) / rows / 2.0;
+        buf.set_string(plot.right() + 1, y, (data.price_label)(p), Style::new().fg(c.axis));
+    }
+    let rising = data.candles.last().map(|k| k.c) >= data.candles.first().map(|k| k.o);
+
+    // --- as a picture, when the terminal can show one
+    let pixel_area = Rect { height: plot.height + vol_h, ..plot };
+    if let Some(gfx) = gfx
+        && let Some(mut canvas) = gfx.canvas(pixel_area)
+    {
+        let rel_rows: Vec<u16> = label_rows.iter().map(|y| y - plot.y).collect();
+        let px =
+            Pixels { lo, hi, cols: plot.width, plot_rows: plot.height, vol_rows: vol_h, label_rows: &rel_rows, rising };
+        let slot_cols = px.paint(&mut canvas, data, c);
+        gfx.show(Slot::Chart, pixel_area, canvas, buf);
+        if vol_h > 0 {
+            let max_v = data.candles.iter().map(|k| k.v).fold(0.0, f64::max);
+            buf.set_string(
+                plot.right() + 1,
+                vol_area.y,
+                format!("Vol {}", short_number(max_v)),
+                Style::new().fg(c.axis),
+            );
+        }
+        price_tag(data, c, plot, frac, rows, rising, buf);
+        time_labels(
+            data,
+            c,
+            plot,
+            full.bottom(),
+            |i| plot.x + slot_cols(i).min(plot.width.saturating_sub(1) as f32) as u16,
+            buf,
+        );
+        return;
+    }
+    for &y in &label_rows {
         for x in plot.x..plot.right() {
             buf[(x, y)].set_symbol("┈").set_fg(c.grid);
         }
-        let p = hi - (y - plot.y) as f64 / rows * (hi - lo) - (hi - lo) / rows / 2.0;
-        buf.set_string(plot.right() + 1, y, (data.price_label)(p), Style::new().fg(c.axis));
     }
 
     // --- Darvas boxes: tinted background, dotted edges
@@ -211,7 +253,6 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
     if let Some(v) = data.ma_fast {
         plot_line(&mut dots, &|i| v[i], c.ma_fast);
     }
-    let rising = data.candles.last().map(|k| k.c) >= data.candles.first().map(|k| k.o);
     if data.style == ChartStyle::Line {
         let candles = data.candles;
         plot_line(&mut dots, &|i| Some(candles[i].c), if rising { c.up } else { c.down });
@@ -258,13 +299,7 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
     }
     dots.draw(buf, &taken);
 
-    // --- last price tag on the axis
-    if let Some(k) = data.candles.last() {
-        let y = plot.y + (frac(k.c) * rows) as u16;
-        let color = if rising { c.up } else { c.down };
-        let text = format!(" {:<w$}", (data.price_label)(k.c), w = (AXIS_W - 1) as usize);
-        buf.set_string(plot.right(), y, text, Style::new().fg(Color::Black).bg(color));
-    }
+    price_tag(data, c, plot, frac, rows, rising, buf);
 
     // --- volume: thin bars, two levels per row, like the candles
     if vol_h > 0 {
@@ -285,8 +320,29 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
         buf.set_string(plot.right() + 1, vol_area.y, format!("Vol {}", short_number(max_v)), Style::new().fg(c.axis));
     }
 
-    // --- time labels
-    let y = full.bottom();
+    time_labels(data, c, plot, full.bottom(), x_of, buf);
+}
+
+/// The last price, highlighted on the axis.
+fn price_tag(
+    data: &ChartData,
+    c: &Colors,
+    plot: Rect,
+    frac: impl Fn(f64) -> f64,
+    rows: f64,
+    rising: bool,
+    buf: &mut Buffer,
+) {
+    if let Some(k) = data.candles.last() {
+        let y = plot.y + (frac(k.c) * rows) as u16;
+        let color = if rising { c.up } else { c.down };
+        let text = format!(" {:<w$}", (data.price_label)(k.c), w = (AXIS_W - 1) as usize);
+        buf.set_string(plot.right(), y, text, Style::new().fg(Color::Black).bg(color));
+    }
+}
+
+/// Dates under the chart. `x_of` gives the column of a candle.
+fn time_labels(data: &ChartData, c: &Colors, plot: Rect, y: u16, x_of: impl Fn(usize) -> u16, buf: &mut Buffer) {
     let mut next_free = plot.x;
     for (i, text) in &data.x_labels {
         let x = x_of(*i).min(plot.right().saturating_sub(text.chars().count() as u16));
@@ -294,6 +350,146 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer) {
             buf.set_string(x, y, text, Style::new().fg(c.axis));
             next_free = x + text.chars().count() as u16 + 2;
         }
+    }
+}
+
+/// The chart as a picture. Prices map to pixels the same way they map to
+/// text rows, so the grid lines sit exactly on their axis labels.
+struct Pixels<'a> {
+    lo: f64,
+    hi: f64,
+    cols: u16,
+    plot_rows: u16,
+    vol_rows: u16,
+    /// Grid rows, counted from the top of the plot.
+    label_rows: &'a [u16],
+    rising: bool,
+}
+
+impl Pixels<'_> {
+    /// Paints everything, and returns where each candle landed, in columns
+    /// from the left of the plot (for the date labels).
+    fn paint(&self, cv: &mut Canvas, data: &ChartData, c: &Colors) -> impl Fn(usize) -> f32 + use<> {
+        let (w, h) = (cv.width(), cv.height());
+        let cell_h = h / (self.plot_rows + self.vol_rows) as f32;
+        let plot_h = self.plot_rows as f32 * cell_h;
+        let (lo, hi) = (self.lo, self.hi);
+        let y = move |p: f64| ((hi - p) / (hi - lo)) as f32 * plot_h;
+
+        // Merge candles only when they'd be thinner than 3 pixels each.
+        let n = data.candles.len();
+        let per = n.div_ceil((w / 3.0).max(1.0) as usize).max(1);
+        let merged: Vec<Candle> = data
+            .candles
+            .chunks(per)
+            .map(|ch| Candle {
+                t: ch[0].t,
+                o: ch[0].o,
+                c: ch[ch.len() - 1].c,
+                h: ch.iter().map(|k| k.h).fold(f64::MIN, f64::max),
+                l: ch.iter().map(|k| k.l).fold(f64::MAX, f64::min),
+                v: ch.iter().map(|k| k.v).sum(),
+            })
+            .collect();
+        let slot = w / merged.len().max(1) as f32;
+        let cx = move |i: usize| ((i / per) as f32 + 0.5) * slot;
+
+        // Grid lines on the label rows, and the line above the volume pane.
+        for r in self.label_rows {
+            let gy = (*r as f32 + 0.5) * cell_h;
+            cv.line((0.0, gy), (w, gy), 1.0, rgba(c.grid, 1.0), None);
+        }
+        if self.vol_rows > 0 {
+            cv.line((0.0, plot_h), (w, plot_h), 1.0, rgba(c.grid, 1.0), None);
+        }
+
+        // Darvas boxes: a faint fill with dashed top and bottom.
+        for b in data.boxes {
+            let (x0, x1) = (cx(b.start) - slot / 2.0, cx(b.end) + slot / 2.0);
+            let (y0, y1) = (y(b.top), y(b.bottom));
+            cv.rect(x0, y0, x1 - x0, y1 - y0, rgba(c.boxes, 0.09));
+            cv.line((x0, y0), (x1, y0), 1.0, rgba(c.boxes, 0.9), Some((4.0, 3.0)));
+            cv.line((x0, y1), (x1, y1), 1.0, rgba(c.boxes, 0.9), Some((4.0, 3.0)));
+        }
+
+        // A line through one value per merged candle, broken where a value
+        // is missing (an average needs 50 bars before it starts).
+        let series = |values: &dyn Fn(usize) -> Option<f64>| -> Vec<Vec<(f32, f32)>> {
+            let mut runs = vec![Vec::new()];
+            for s in 0..merged.len() {
+                let i = ((s + 1) * per).min(n) - 1;
+                match values(i) {
+                    Some(v) if v.is_finite() => runs.last_mut().unwrap().push((cx(i), y(v))),
+                    _ if !runs.last().unwrap().is_empty() => runs.push(Vec::new()),
+                    _ => {}
+                }
+            }
+            runs
+        };
+        if let Some(bands) = data.bands {
+            let up = series(&|i| bands[i].map(|b| b.upper));
+            let dn = series(&|i| bands[i].map(|b| b.lower));
+            for (u, d) in up.iter().zip(&dn) {
+                cv.fill_between(u, d, rgba(c.band, 0.18));
+                cv.polyline(u, 1.0, rgba(c.band, 0.9), None);
+                cv.polyline(d, 1.0, rgba(c.band, 0.9), None);
+            }
+        }
+        for (line, color) in [(data.ma_slow, c.ma_slow), (data.ma_fast, c.ma_fast)] {
+            if let Some(v) = line {
+                for run in series(&|i| v[i]) {
+                    cv.polyline(&run, 1.6, rgba(color, 1.0), None);
+                }
+            }
+        }
+
+        let trend = if self.rising { c.up } else { c.down };
+        match data.style {
+            ChartStyle::Line => {
+                let candles = data.candles;
+                for run in series(&|i| Some(candles[i].c)) {
+                    let floor: Vec<(f32, f32)> = run.iter().map(|p| (p.0, plot_h)).collect();
+                    cv.fill_between(&run, &floor, rgba(trend, 0.10));
+                    cv.polyline(&run, 1.8, rgba(trend, 1.0), None);
+                }
+            }
+            ChartStyle::Candles => {
+                let body = (slot * 0.66).floor().max(1.0);
+                let wick = cv.scale.round().max(1.0);
+                for (s, k) in merged.iter().enumerate() {
+                    let x = (s as f32 + 0.5) * slot;
+                    let color = rgba(if k.c >= k.o { c.up } else { c.down }, 1.0);
+                    cv.rect(x - wick / 2.0, y(k.h), wick, y(k.l) - y(k.h), color);
+                    let (top, bot) = (y(k.o.max(k.c)), y(k.o.min(k.c)));
+                    cv.rect(x - body / 2.0, top, body, (bot - top).max(1.0), color);
+                }
+            }
+        }
+
+        // Volume bars along the bottom.
+        if self.vol_rows > 0 {
+            let max_v = merged.iter().map(|k| k.v).fold(0.0, f64::max);
+            let room = h - plot_h - 2.0;
+            if max_v > 0.0 {
+                let bar = (slot * 0.66).floor().max(1.0);
+                for (s, k) in merged.iter().enumerate() {
+                    let bh = (k.v / max_v) as f32 * room;
+                    let x = (s as f32 + 0.5) * slot;
+                    let color = if k.c >= k.o { c.vol_up } else { c.vol_down };
+                    cv.rect(x - bar / 2.0, h - bh, bar, bh, rgba(color, 1.0));
+                }
+            }
+        }
+
+        // The last price as a dashed line across, to meet its axis tag.
+        if let Some(k) = data.candles.last() {
+            let ly = (((hi - k.c) / (hi - lo)) as f32 * self.plot_rows as f32).floor().min(self.plot_rows as f32 - 1.0);
+            let ly = (ly + 0.5) * cell_h;
+            cv.line((0.0, ly), (w, ly), 1.0, rgba(trend, 0.55), Some((2.0, 3.0)));
+        }
+
+        let cols = self.cols as f32;
+        move |i: usize| cx(i) / w * cols
     }
 }
 
@@ -400,7 +596,7 @@ mod tests {
     fn screen(data: &ChartData, w: u16, h: u16) -> String {
         let area = Rect::new(0, 0, w, h);
         let mut buf = Buffer::empty(area);
-        render(data, &colors(), area, &mut buf);
+        render(data, &colors(), area, &mut buf, None);
         (0..h).map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect()
     }
 
@@ -430,6 +626,81 @@ mod tests {
         assert!(s.contains("Jan 01") && s.contains("Jan 30"));
         assert!(s.contains("Vol 3.9K"), "volume pane with its scale");
         assert_eq!(short_number(12_300_000.0), "12.3M");
+    }
+
+    #[test]
+    fn pixel_chart_is_a_picture_with_text_axes() {
+        use crate::graphics::{Gfx, Protocol};
+        use crate::studies;
+        let candles: Vec<Candle> = (0..400)
+            .map(|i| {
+                let f = i as f64;
+                let base = 100.0 + f * 0.08 + (f * 0.11).sin() * 6.0 + (f * 0.031).cos() * 9.0;
+                let c = base + (f * 1.7).sin() * 1.5;
+                Candle {
+                    t: i,
+                    o: base,
+                    c,
+                    h: base.max(c) + 1.2,
+                    l: base.min(c) - 1.2,
+                    v: 1000.0 + (f * 0.9).sin().abs() * 3000.0,
+                }
+            })
+            .collect();
+        let from = 200;
+        let fast = studies::sma(&candles, studies::FAST)[from..].to_vec();
+        let slow = studies::sma(&candles, studies::SLOW)[from..].to_vec();
+        let bands = studies::bollinger(&candles)[from..].to_vec();
+        let boxes: Vec<DarvasBox> = studies::darvas(&candles)
+            .into_iter()
+            .filter(|b| b.end >= from)
+            .map(|b| DarvasBox { start: b.start.max(from) - from, end: b.end - from, ..b })
+            .collect();
+        let shown = &candles[from..];
+        let data = ChartData {
+            candles: shown,
+            style: ChartStyle::Candles,
+            ma_fast: Some(&fast),
+            ma_slow: Some(&slow),
+            bands: Some(&bands),
+            boxes: &boxes,
+            x_labels: vec![(0, "Jan 01".into()), (199, "Jul 19".into())],
+            price_label: |p| format!("{p:.2}"),
+        };
+        let mut gfx = Gfx::new(Protocol::Kitty);
+        gfx.cell = (10, 20);
+        let area = Rect::new(0, 0, 110, 30);
+        let mut buf = Buffer::empty(area);
+        let dark = |r, g, b| Color::Rgb(r, g, b);
+        let colors = Colors {
+            up: dark(38, 208, 124),
+            down: dark(255, 84, 84),
+            axis: dark(118, 118, 118),
+            grid: dark(44, 44, 44),
+            boxes: dark(255, 170, 0),
+            box_fill: dark(38, 30, 12),
+            ma_fast: dark(92, 166, 255),
+            ma_slow: dark(196, 128, 255),
+            band: dark(96, 96, 120),
+            vol_up: dark(34, 96, 66),
+            vol_down: dark(118, 46, 46),
+        };
+        render(&data, &colors, area, &mut buf, Some(&gfx));
+        let pics = gfx.take();
+        assert_eq!(pics.len(), 1);
+        let p = &pics[0];
+        assert_eq!(p.rect, Rect::new(0, 0, 110 - AXIS_W, 29));
+        assert_eq!(p.pixmap.width(), (110 - AXIS_W) as u32 * 10);
+        let text: String =
+            (0..30).map(|y| (0..110).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect();
+        assert!(text.contains("Jan 01") && text.contains("Vol "), "axes stay as text");
+        assert!(!text.contains('┃'), "no text candles under the picture");
+        if let Ok(dir) = std::env::var("SONTARA_SNAPSHOT") {
+            let mut img = tiny_skia::Pixmap::new(p.pixmap.width(), p.pixmap.height()).unwrap();
+            img.fill(tiny_skia::Color::from_rgba8(20, 20, 20, 255));
+            img.draw_pixmap(0, 0, p.pixmap.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
+            img.save_png(format!("{dir}/chart-pixels.png")).unwrap();
+        }
     }
 
     #[test]
