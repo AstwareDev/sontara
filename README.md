@@ -147,9 +147,11 @@ computer only. Sontara keeps the record; it never places trades.
 
 `supply NVDA` (or `supply anthropic`, `sc tsm`) shows who a company depends
 on and who depends on it: suppliers on the left, customers on the right,
-joined by lines that follow the way goods flow. Each link shows what it is
-(chips, power, a data center lease, a contract and its size), how much it
-matters (▰▰▰ critical, ▰▰▱ major, ▰▱▱ minor), how sure it is, and where the
+joined by lines that follow the way goods flow. Suppliers are grouped by what they provide
+(displays, memory, batteries, assembly, chips, power…) and customers by
+what kind of business they are, with each company's home country. Each link
+shows what it is (a part, power, a data center lease, a contract and its
+size), how much it matters (▰▰▰ critical, ▰▰▱ major, ▰▱▱ minor), how sure it is, and where the
 fact comes from. Listed companies show live prices.
 
 - ↑ ↓ pick a company, ← → switch between suppliers and customers
@@ -173,14 +175,17 @@ How sure each link is:
 Where the data comes from:
 
 1. **A curated map** shipped with Sontara (`src/supply/links.toml`): about
-   50 companies across AI labs, clouds, data center sites, power, servers,
-   chips, memory, the foundry and chipmaking equipment, every link with its
-   source and date. It is hand-made, so it is not complete and gets older;
+   80 companies across AI labs, clouds, data center sites, power, servers,
+   phones and cars, chips, displays, memory, batteries, assembly, the
+   foundry and chipmaking equipment, every link with its source and date.
+   Apple alone has more than 30 suppliers on it. It is hand-made, so it is not complete and gets older;
    corrections are welcome.
 2. **SEC EDGAR, free**: the company's latest 10-K or 20-F, read live. US
    companies must disclose any customer worth 10% or more of revenue and any
    sole or limited source of supply; Sontara quotes those sentences word for
-   word and links any company they name. Many filings name customers only as
+   word, along with any sentence about suppliers, manufacturing or customers
+   that names a company, and adds every company named (even ones the curated
+   map doesn't know, by their legal name). Many filings name customers only as
    "Customer A", which Sontara shows as is. The SEC asks programs to say who
    is asking; Sontara sends its name and its maintainer's public GitHub
    address. To send your own email instead, type `sec you@example.com`

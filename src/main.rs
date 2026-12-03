@@ -687,11 +687,13 @@ mod tests {
                     kind: FindingKind::Customer,
                     text: "Customer A accounted for 12% of total revenue.".into(),
                     names: vec![],
+                    others: vec![],
                 },
                 Finding {
                     kind: FindingKind::Supplier,
-                    text: "We rely on a sole source, Lam Research, for etch.".into(),
+                    text: "We rely on a sole source, Lam Research, and Acme Widgets Co., Ltd. for etch.".into(),
                     names: vec!["LRCX".into()],
+                    others: vec!["Acme Widgets Co., Ltd.".into()],
                 },
             ],
         };
@@ -739,6 +741,29 @@ mod tests {
         }
         app.run("supply BTC");
         assert!(app.status.is_error);
+    }
+
+    #[test]
+    fn apple_map_groups_suppliers_by_part() {
+        let mut app = App::new(Config::default());
+        app.run("supply apple");
+        let screen = render(190, 60, &mut app);
+        println!("{screen}");
+        for want in [
+            "DISPLAYS",
+            "MEMORY",
+            "BATTERIES",
+            "ASSEMBLY",
+            "Sony JP",
+            "Corning US",
+            "United States",
+            "CARRIERS AND SELLERS",
+        ] {
+            assert!(screen.contains(want), "missing {want}");
+        }
+        app.run("supply apple tree");
+        let screen = render(180, 62, &mut app);
+        assert!(screen.contains("Displays ·"), "{screen}");
     }
 
     #[test]
