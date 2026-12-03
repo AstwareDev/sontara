@@ -210,10 +210,8 @@ change range, the focused panel's border fades in to violet, tabs fade in
 when you switch, the search box slides down, messages slide in on the
 status bar and then settle, order book
 sizes flash when they change and new trades glow as they land, and the
-ticker tape scrolls when it is wider than the window. Sontara starts with
-its logo while the feeds connect (any key skips it): the star traces
-itself, then the wordmark comes in. In WezTerm it is drawn in pixels with
-the Jost font; elsewhere in Braille dots. Everything works
+ticker tape scrolls when it is wider than the window. Sontara opens
+straight into the dashboard, with no loading screen. Everything works
 the same in plain text terminals. `motion off`, `animations = false` in
 config.toml, or `SONTARA_ANIMATIONS=0` turns it all off.
 
@@ -430,6 +428,5 @@ The Sontara logo is a four-point star drawn with one hairline, with the
 terminal cursor at its centre, next to the lowercase wordmark. The accent
 colour is violet `#9A86FF`. App icons are made by
 [`device/icons/make_icon.py`](device/icons/make_icon.py) (dark: `sontara.png`,
-`sontara.ico`; violet: `sontara-violet.png`). The wordmark uses
-[Jost](https://indestructibletype.com/Jost.html) by Owen Earl, under the SIL
-Open Font License ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)).
+`sontara.ico`; violet: `sontara-violet.png`). The wordmark's typeface is
+[Jost](https://indestructibletype.com/Jost.html), weight 200.

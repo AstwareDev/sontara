@@ -138,13 +138,8 @@ fn main() -> Result<()> {
     }
     if let Some(p) = solo {
         app.set_solo(p);
-    } else {
-        // The wordmark while the feeds connect. Panels opened with `tab`
-        // skip it.
-        app.anim.show_splash();
-        if first_run {
-            app.open_keys(true);
-        }
+    } else if first_run {
+        app.open_keys(true);
     }
     let hub = data::Hub::start(app.crypto_symbols(), app.stock_symbols());
     let result = match hub {
@@ -535,11 +530,6 @@ mod tests {
         use std::time::Duration;
         let mut app = App::new(Config::default());
         app.anim = anim::Anim::new(true);
-        for (i, p) in [0.05f32, 0.15, 0.25, 0.35, 0.45, 0.6, 0.8, 0.98].into_iter().enumerate() {
-            app.anim.set_splash(p);
-            let _ = render_named(&format!("f{i:02}"), 170, 45, &mut app);
-        }
-        app.anim.skip_splash();
         feed_btc_book(&mut app);
         app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
         app.gfx.cell = (9, 17);
@@ -626,18 +616,9 @@ mod tests {
         let _ = render_named("ui-light", 170, 45, &mut light);
         let mut small = setup("dark");
         let _ = render_named("ui-small", 100, 30, &mut small);
-        for (i, p) in [0.2f32, 0.4, 0.6, 1.0].into_iter().enumerate() {
-            let mut a = App::new(Config::default());
-            a.anim = anim::Anim::new(true);
-            a.anim.set_splash(p.min(0.99));
-            let _ = render_named(&format!("splash-text-{i}"), 170, 45, &mut a);
-            a.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
-            a.gfx.cell = (9, 17);
-            let _ = render_named(&format!("splash-pixels-{i}"), 170, 45, &mut a);
-        }
     }
 
-    /// Frames of the logo, tabs and palette moving, for a preview GIF:
+    /// Frames of the tabs and palette moving, for a preview GIF:
     /// `SONTARA_SNAPSHOT=dir cargo test web_ui_motion -- --ignored`.
     #[test]
     #[ignore]
@@ -655,11 +636,6 @@ mod tests {
         app.anim = anim::Anim::new(true);
         app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
         app.gfx.cell = (9, 17);
-        for p in [0.08f32, 0.18, 0.28, 0.38, 0.5, 0.62, 0.74, 0.86, 0.97] {
-            app.anim.set_splash(p);
-            frame(&mut app);
-        }
-        app.anim.skip_splash();
         app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
         for (sym, p, c) in [("AAPL", 231.42, 0.84), ("TSLA", 402.55, -3.12), ("NVDA", 181.2, 2.31)] {
             app.on_update(Update::Quote { symbol: sym.into(), price: p, change_pct: c, source: Source::Alpaca });
@@ -772,21 +748,6 @@ mod tests {
         let row = app.hits.iter().find(|(_, h)| *h == app::Hit::Row(close)).unwrap().0;
         app.on_mouse(click(MouseEventKind::Down(MouseButton::Left), row));
         assert_eq!(app.tabs.len(), 2);
-    }
-
-    #[test]
-    fn start_up_screen_shows_then_any_key_skips_it() {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent};
-        let mut app = App::new(Config::default());
-        app.anim = anim::Anim::new(true);
-        app.anim.show_splash();
-        let screen = render(170, 45, &mut app);
-        assert!(screen.contains("M A R K E T   T E R M I N A L") || screen.contains("any key skips"), "{screen}");
-        assert!(!screen.contains("Watchlist"), "panels wait behind the start-up screen");
-        app.on_key(KeyEvent::from(KeyCode::Char('x')));
-        assert!(!app.typing, "the key that skips the screen does nothing else");
-        let screen = render(170, 45, &mut app);
-        assert!(screen.contains("Watchlist"), "{screen}");
     }
 
     #[test]

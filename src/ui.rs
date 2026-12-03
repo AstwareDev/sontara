@@ -27,9 +27,6 @@ mod book_view;
 #[path = "chrome.rs"]
 pub(crate) mod chrome;
 
-#[path = "brand.rs"]
-pub(crate) mod brand;
-
 /// Colours for one theme. Everything reads its colours from here.
 pub(crate) struct Theme {
     text: Color,
@@ -191,9 +188,6 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.palette_rect = None;
     app.gfx.paper.set(crate::graphics::rgb(t.bg));
     let now = Instant::now();
-    if let Some(p) = app.anim.splash(now) {
-        return brand::draw_splash(f, app, &t, p);
-    }
     app.anim.note_focus(panel_name(app.focus));
     if let Some(ChartState::Ready(_)) = app.chart(app.range) {
         app.anim.note_chart((app.ticker.clone(), app.range.label(), app.chart_style().key()));

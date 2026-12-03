@@ -108,8 +108,6 @@ pub enum Slot {
     SupplyRight = 3,
     /// For the order book panel (depth chart).
     OrderBook = 4,
-    /// The logo on the start-up screen.
-    Splash = 5,
 }
 
 pub struct Picture {
