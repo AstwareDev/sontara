@@ -13,6 +13,7 @@ use crate::command::{self, Command, Range};
 use crate::config::Config;
 use crate::data::book::{self, Book, Print, Side};
 use crate::data::edgar::Filing;
+use crate::data::financials::{Breakdown, Financials};
 use crate::data::fundamentals::Fundamentals;
 use crate::data::history::History;
 use crate::data::movers::Movers;
@@ -37,11 +38,14 @@ pub enum Panel {
     /// The supply chain map. Takes the place of chart, stats, news and
     /// movers while it is open.
     Supply,
+    /// A company's sales, profits and plans. Like the supply map, it takes
+    /// the place of chart, stats, news and movers while it is open.
+    Company,
 }
 
 impl Panel {
     /// Order used by Tab / Shift+Tab: left to right, top to bottom.
-    pub const ORDER: [Panel; 8] = [
+    pub const ORDER: [Panel; 9] = [
         Panel::Watchlist,
         Panel::Portfolio,
         Panel::Chart,
@@ -50,6 +54,7 @@ impl Panel {
         Panel::News,
         Panel::Movers,
         Panel::Supply,
+        Panel::Company,
     ];
 
     /// The word for this panel on the command line (`sontara news`).
@@ -63,6 +68,7 @@ impl Panel {
             Panel::News => "news",
             Panel::Movers => "movers",
             Panel::Supply => "supply",
+            Panel::Company => "company",
         }
     }
 
@@ -76,6 +82,7 @@ impl Panel {
             "news" | "n" => Some(Panel::News),
             "movers" | "mov" => Some(Panel::Movers),
             "supply" | "sc" | "chain" | "deps" => Some(Panel::Supply),
+            "company" | "co" | "fin" | "financials" | "sales" | "revenue" | "fa" => Some(Panel::Company),
             _ => None,
         }
     }
@@ -133,6 +140,12 @@ pub struct App {
     pub filings: HashMap<String, Cached<Filing>>,
     /// Finnhub's supplier and customer lists (paid plans only).
     pub peers: HashMap<String, Cached<Vec<Peer>>>,
+    /// The company view (sales, profits, plans), while it is open.
+    pub company: Option<CompanyView>,
+    /// Quarterly numbers, events and estimates per ticker.
+    pub financials: HashMap<String, Cached<Financials>>,
+    /// Revenue split, outlook and announcements per ticker.
+    pub breakdowns: HashMap<String, Cached<Breakdown>>,
     /// Order book and recent trades for the open ticker.
     pub flow: OrderFlow,
     /// State of the crypto order book connection.
@@ -202,6 +215,34 @@ impl OrderFlow {
 /// The name feeds use for a ticker: `BTC-USD` is `BTC`.
 fn feed_symbol(ticker: &str) -> &str {
     ticker.trim_end_matches("-USD")
+}
+
+/// What the company view highlights. It always shows the open ticker.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CompanyView {
+    /// The highlighted row of the "what's next" list.
+    pub sel: usize,
+}
+
+/// One row of the company view's "what's next" list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeedItem {
+    pub section: FeedSection,
+    pub text: String,
+    /// Where it comes from ("Reuters", "8-K earnings release, 2026-11-19").
+    pub source: String,
+    pub date: Option<chrono::NaiveDate>,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedSection {
+    /// The company's own outlook, from its earnings release.
+    Outlook,
+    /// Launches and plans: from the earnings release and the news.
+    Plans,
+    /// Recent filings, in plain words.
+    Filings,
 }
 
 /// Where the supply chain map is looking, and what is highlighted.
@@ -298,6 +339,9 @@ fn chart_fresh_for(range: Range) -> Duration {
 const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 const MOVERS_FRESH_FOR: Duration = Duration::from_secs(2 * 60);
 const FUNDAMENTALS_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+/// Reports come out a few times a year; estimates and filings move a bit
+/// more often, so check every few hours.
+const COMPANY_FRESH_FOR: Duration = Duration::from_secs(4 * 60 * 60);
 /// Annual reports and supplier lists change a few times a year.
 const FILING_FRESH_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -349,6 +393,9 @@ impl App {
             supply: None,
             filings: HashMap::new(),
             peers: HashMap::new(),
+            company: None,
+            financials: HashMap::new(),
+            breakdowns: HashMap::new(),
             gfx: Gfx::text(),
             flow: OrderFlow::default(),
             book_feed: None,
@@ -386,6 +433,12 @@ impl App {
             }
             Update::Peers { symbol, result } => {
                 self.peers.insert(symbol, Cached::new(loaded(result)));
+            }
+            Update::Financials { symbol, result } => {
+                self.financials.insert(symbol, Cached::new(loaded(result)));
+            }
+            Update::Breakdown { symbol, result } => {
+                self.breakdowns.insert(symbol, Cached::new(loaded(result)));
             }
             Update::Book { symbol, book, source } => {
                 if let Some(flow) = self.flow_for(&symbol) {
@@ -509,6 +562,7 @@ impl App {
             self.outbox.push(Request::Movers);
         }
         self.request_supply();
+        self.request_company();
         // Company numbers are for stocks; they change slowly.
         if !crypto::is_crypto(&self.ticker)
             && due_in(&mut self.fundamentals, &self.ticker.clone(), FUNDAMENTALS_FRESH_FOR)
@@ -654,6 +708,7 @@ impl App {
             KeyCode::Tab => self.cycle_focus(1),
             KeyCode::BackTab => self.cycle_focus(-1),
             _ if self.focus == Panel::Supply && self.supply.is_some() && self.on_supply_key(key) => {}
+            _ if self.focus == Panel::Company && self.company.is_some() && self.on_company_key(key) => {}
             KeyCode::Up if self.focus == Panel::News => self.move_news(-1),
             KeyCode::Down if self.focus == Panel::News => self.move_news(1),
             KeyCode::Enter if self.focus == Panel::News => self.open_story(),
@@ -715,6 +770,8 @@ impl App {
                     }
                 }
             }
+            MouseEventKind::ScrollDown if panel == Panel::Company => self.move_company(1),
+            MouseEventKind::ScrollUp if panel == Panel::Company => self.move_company(-1),
             MouseEventKind::ScrollDown if panel == Panel::Supply => self.move_supply(1),
             MouseEventKind::ScrollUp if panel == Panel::Supply => self.move_supply(-1),
             MouseEventKind::ScrollDown if panel == Panel::News => self.move_news(1),
@@ -808,6 +865,7 @@ impl App {
                 None => self.error(format!("Unknown study \"{s}\". Use box, ma, bb, or off.")),
             },
             Command::Supply(query, tree) => self.open_supply(query, tree),
+            Command::Company(t) => self.open_company(t),
             Command::Tab(which) => self.open_tab(which),
             Command::Hold(h) => self.hold(h),
             Command::Keys => self.open_keys(false),
@@ -833,6 +891,12 @@ impl App {
             return self.open_supply(Some(ticker), None);
         }
         self.supply = None;
+        if let Some(v) = &mut self.company
+            && ticker != self.ticker
+        {
+            // The company view stays open and follows the new ticker.
+            v.sel = 0;
+        }
         if let Some(i) = self.config.watchlist.iter().position(|t| t == &ticker) {
             self.selected = i;
         }
@@ -842,7 +906,7 @@ impl App {
         }
         self.ticker = ticker;
         // A one-panel window keeps its panel.
-        self.focus = self.solo.unwrap_or(Panel::Chart);
+        self.focus = self.solo.unwrap_or(if self.company.is_some() { Panel::Company } else { Panel::Chart });
     }
 
     fn move_pf(&mut self, step: isize) {
@@ -947,6 +1011,9 @@ impl App {
         if panel == Panel::Supply && self.supply.is_none() {
             self.open_supply(Some(self.ticker.clone()), None);
         }
+        if panel == Panel::Company && self.company.is_none() {
+            self.company = Some(CompanyView::default());
+        }
         self.solo = Some(panel);
         self.focus = panel;
         self.info(format!("{} only · q closes this window", panel_title(panel)));
@@ -958,8 +1025,9 @@ impl App {
             None => self.focus,
             Some(Some(p)) => p,
             Some(None) => {
-                return self
-                    .error("Which panel? Use watchlist, portfolio, chart, book, stats, news, movers or supply.");
+                return self.error(
+                    "Which panel? Use watchlist, portfolio, chart, book, stats, news, movers, supply or company.",
+                );
             }
         };
         let subject = match (&self.supply, panel) {
@@ -1006,7 +1074,8 @@ impl App {
             .filter(|p| match p {
                 Panel::Watchlist | Panel::Portfolio => true,
                 Panel::Supply => self.supply.is_some(),
-                _ => self.supply.is_none(),
+                Panel::Company => self.company.is_some() && self.supply.is_none(),
+                _ => self.supply.is_none() && self.company.is_none(),
             })
             .collect()
     }
@@ -1033,6 +1102,7 @@ impl App {
             }
             None => self.supply = Some(SupplyView::new(root.clone(), tree)),
         }
+        self.company = None;
         self.focus = Panel::Supply;
         if graph.company(&root).is_some() {
             self.info(format!(
@@ -1232,6 +1302,145 @@ impl App {
         }
     }
 
+    /// Opens the company view on a ticker (the open one if none is named).
+    fn open_company(&mut self, ticker: Option<String>) {
+        let ticker = ticker.unwrap_or_else(|| self.ticker.clone());
+        if crypto::is_crypto(&ticker) {
+            return self.error(format!("{ticker} is a coin: it has no sales or reports. Try company AAPL."));
+        }
+        self.supply = None;
+        self.company = Some(CompanyView::default());
+        if ticker != self.ticker {
+            self.news_selected = 0;
+        }
+        self.ticker = ticker;
+        self.focus = Panel::Company;
+        self.info(format!(
+            "{}: sales, profits and plans. ↑↓ pick a line, Enter opens its source, Ctrl+O the SEC filings, Esc closes.",
+            self.ticker
+        ));
+    }
+
+    pub fn ticker_financials(&self) -> Option<&Load<Financials>> {
+        self.financials.get(&self.ticker).map(|c| &c.state)
+    }
+
+    pub fn ticker_breakdown(&self) -> Option<&Load<Breakdown>> {
+        self.breakdowns.get(&self.ticker).map(|c| &c.state)
+    }
+
+    fn request_company(&mut self) {
+        if self.company.is_none() || crypto::is_crypto(&self.ticker) {
+            return;
+        }
+        let symbol = self.ticker.clone();
+        let numbers = due_in(&mut self.financials, &symbol, COMPANY_FRESH_FOR);
+        let split = due_in(&mut self.breakdowns, &symbol, COMPANY_FRESH_FOR);
+        if numbers || split {
+            self.outbox.push(Request::Company { symbol, contact: self.config.sec_contact() });
+        }
+    }
+
+    /// The "what's next" list: the company's outlook, its launches and
+    /// plans (earnings release first, then product headlines), and recent
+    /// filings. The screen and the keys both read it, so they agree.
+    pub fn company_feed(&self) -> Vec<FeedItem> {
+        use crate::data::financials::is_plan_headline;
+        let mut out = Vec::new();
+        if let Some(Load::Ready(b)) = self.ticker_breakdown() {
+            for q in &b.outlook {
+                out.push(FeedItem {
+                    section: FeedSection::Outlook,
+                    text: q.text.clone(),
+                    source: q.source.clone(),
+                    date: None,
+                    url: q.url.clone(),
+                });
+            }
+            for q in &b.highlights {
+                out.push(FeedItem {
+                    section: FeedSection::Plans,
+                    text: q.text.clone(),
+                    source: q.source.clone(),
+                    date: None,
+                    url: q.url.clone(),
+                });
+            }
+        }
+        if let Some(Load::Ready(n)) = self.ticker_news() {
+            for h in n.items.iter().filter(|h| is_plan_headline(&h.title)).take(8) {
+                out.push(FeedItem {
+                    section: FeedSection::Plans,
+                    text: h.title.clone(),
+                    source: h.publisher.clone(),
+                    date: chrono::DateTime::from_timestamp(h.time, 0).map(|d| d.date_naive()),
+                    url: h.url.clone(),
+                });
+            }
+        }
+        if let Some(Load::Ready(f)) = self.ticker_financials() {
+            for e in &f.events {
+                out.push(FeedItem {
+                    section: FeedSection::Filings,
+                    text: e.what.clone(),
+                    source: e.form.clone(),
+                    date: Some(e.date),
+                    url: e.url.clone(),
+                });
+            }
+        }
+        out
+    }
+
+    /// Keys for the company view. Returns false for keys it doesn't use.
+    fn on_company_key(&mut self, key: KeyEvent) -> bool {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Up => self.move_company(-1),
+            KeyCode::Down => self.move_company(1),
+            KeyCode::PageUp => self.move_company(-8),
+            KeyCode::PageDown => self.move_company(8),
+            KeyCode::Enter => {
+                let sel = self.company.as_ref().map_or(0, |v| v.sel);
+                match self.company_feed().get(sel).map(|i| i.url.clone()).filter(|u| !u.is_empty()) {
+                    Some(url) => match crate::launch::open_url(&url) {
+                        Ok(()) => self.info("Opened the source in your browser."),
+                        Err(e) => self.error(e),
+                    },
+                    None => self.error("Nothing to open on this line."),
+                }
+            }
+            KeyCode::Char('o') if ctrl => {
+                let url = match self.ticker_financials() {
+                    Some(Load::Ready(f)) => Some(f.filings_url.clone()),
+                    _ => None,
+                };
+                match url {
+                    Some(u) => match crate::launch::open_url(&u) {
+                        Ok(()) => self.info("Opened the SEC filings in your browser."),
+                        Err(e) => self.error(e),
+                    },
+                    None => self.error("The SEC filings haven't loaded yet."),
+                }
+            }
+            KeyCode::Esc if self.solo.is_none() => {
+                self.company = None;
+                self.focus = Panel::Chart;
+                self.info("Closed the company view.");
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn move_company(&mut self, step: isize) {
+        self.focus = Panel::Company;
+        let last = self.company_feed().len().saturating_sub(1) as isize;
+        if let Some(v) = &mut self.company {
+            v.sel = (v.sel as isize + step).clamp(0, last) as usize;
+        }
+    }
+
     fn save_config(&mut self, ok: String) {
         match self.config.save() {
             Ok(()) => self.info(ok),
@@ -1276,6 +1485,7 @@ fn panel_title(p: Panel) -> &'static str {
         Panel::News => "News",
         Panel::Movers => "Movers",
         Panel::Supply => "Supply chain",
+        Panel::Company => "Company",
     }
 }
 

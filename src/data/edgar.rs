@@ -72,7 +72,7 @@ fn user_agent(contact: &str) -> String {
     }
 }
 
-async fn get(client: &reqwest::Client, url: &str, contact: &str) -> Result<String, String> {
+pub(crate) async fn get(client: &reqwest::Client, url: &str, contact: &str) -> Result<String, String> {
     let resp = client
         .get(url)
         .header(reqwest::header::USER_AGENT, user_agent(contact))
@@ -123,7 +123,7 @@ pub fn parse_tickers(text: &str) -> Result<HashMap<String, u64>, String> {
     Ok(rows.into_values().map(|r| (r.ticker.to_ascii_uppercase(), r.cik_str)).collect())
 }
 
-async fn cik(client: &reqwest::Client, ticker: &str, contact: &str) -> Result<u64, String> {
+pub(crate) async fn cik(client: &reqwest::Client, ticker: &str, contact: &str) -> Result<u64, String> {
     let map = CIKS
         .get_or_try_init(|| async {
             parse_tickers(&get(client, "https://www.sec.gov/files/company_tickers.json", contact).await?)
@@ -254,7 +254,7 @@ fn decode_entities(s: &str) -> String {
 }
 
 /// Splits on sentence ends: ". " followed by a capital, "; " or "? ".
-fn sentences(text: &str) -> Vec<&str> {
+pub(crate) fn sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let b = text.as_bytes();
     let mut start = 0;
