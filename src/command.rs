@@ -79,6 +79,8 @@ pub enum Command {
     /// The supply chain map for a company (or the open one), and whether
     /// to show it as a tree.
     Supply(Option<String>, Option<bool>),
+    /// Sales, profits and plans for a company (or the open one).
+    Company(Option<String>),
     Hold(Hold),
     /// The email sent to the SEC when reading filings.
     SecContact(String),
@@ -123,6 +125,12 @@ pub const SPECS: &[Spec] = &[
         usage: "supply NVDA",
         about: "Who a company depends on and who depends on it (add tree for the full chain)",
     },
+    Spec {
+        name: "company",
+        alias: "co",
+        usage: "company NVDA",
+        about: "Sales, profit and margins by quarter, revenue by product and region, outlook and plans",
+    },
     Spec { name: "tab", alias: "pop", usage: "tab news", about: "Open a panel in a new terminal tab or window" },
     Spec {
         name: "sec",
@@ -146,7 +154,11 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
     let Some((&first, args)) = words.split_first() else {
         return Err(ParseError("Type a ticker like AAPL, or a command. Press ? for help.".into()));
     };
-    let head = first.to_ascii_lowercase();
+    let mut head = first.to_ascii_lowercase();
+    // Other words people reach for.
+    if matches!(head.as_str(), "fin" | "financials" | "sales" | "revenue" | "fa" | "earnings") {
+        head = "company".into();
+    }
     let spec = SPECS.iter().find(|s| s.name == head || (!s.alias.is_empty() && s.alias == head));
 
     let need_ticker = |usage: &str| -> Result<String, ParseError> {
@@ -213,6 +225,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             let query = (!words.is_empty()).then(|| words.join(" "));
             Ok(Command::Supply(query, tree))
         }
+        Some("company") => Ok(Command::Company(args.first().map(|t| t.to_ascii_uppercase()))),
         Some("tab") => Ok(Command::Tab(args.first().map(|s| s.to_ascii_lowercase()))),
         Some("sec") => match args.first() {
             Some(e) => Ok(Command::SecContact(e.to_string())),
@@ -370,7 +383,7 @@ mod tests {
     #[test]
     fn autocomplete_matches_prefix() {
         let names: Vec<_> = suggestions("c").iter().map(|s| s.name).collect();
-        assert_eq!(names, ["chart", "compare", "crypto"]);
+        assert_eq!(names, ["chart", "compare", "crypto", "company"]);
         assert!(suggestions("chart A").is_empty());
     }
 }
