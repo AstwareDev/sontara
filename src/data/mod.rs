@@ -10,8 +10,10 @@
 
 pub mod alpaca;
 pub mod binance;
+pub mod book;
 pub mod coinbase;
 pub mod crypto;
+pub mod depth;
 pub mod edgar;
 pub mod finnhub;
 pub mod fundamentals;
@@ -86,6 +88,21 @@ pub enum Update {
         source: Source,
     },
     Feed(Feed, FeedState),
+    /// The resting orders for the open ticker: many levels for crypto, the
+    /// best bid and ask for stocks.
+    Book {
+        symbol: String,
+        book: book::Book,
+        source: Source,
+    },
+    /// Trades that just happened (time and sales).
+    Prints {
+        symbol: String,
+        prints: Vec<book::Print>,
+        source: Source,
+    },
+    /// State of the crypto order book connection.
+    BookFeed(FeedState),
     /// Result of testing a key. Alpaca's two keys are tested as a pair and
     /// reported under `AlpacaId`.
     KeyCheck {
@@ -170,6 +187,8 @@ pub struct Hub {
     pub updates: mpsc::Receiver<Update>,
     crypto_symbols: watch::Sender<Vec<String>>,
     stock_symbols: watch::Sender<Vec<String>>,
+    /// The ticker whose order book and trades are on screen, if any.
+    book_symbol: watch::Sender<Option<String>>,
     /// Bumped when API keys change, so the stock feed reconnects with them.
     keys_changed: watch::Sender<u64>,
     requests: tmpsc::UnboundedSender<Request>,
@@ -187,14 +206,17 @@ impl Hub {
         let (crypto_tx, crypto_rx) = watch::channel(crypto_symbols);
         let (stock_tx, stock_rx) = watch::channel(stock_symbols);
         let (keys_tx, keys_rx) = watch::channel(0);
+        let (book_tx, book_rx) = watch::channel(None);
         let (req_tx, req_rx) = tmpsc::unbounded_channel();
         runtime.spawn(crypto::run(crypto_rx, tx.clone()));
-        runtime.spawn(stocks::run(stock_rx, keys_rx, tx.clone()));
+        runtime.spawn(stocks::run(stock_rx, keys_rx, book_rx.clone(), tx.clone()));
+        runtime.spawn(depth::run(book_rx, tx.clone()));
         runtime.spawn(serve_requests(req_rx, tx));
         Ok(Self {
             updates: rx,
             crypto_symbols: crypto_tx,
             stock_symbols: stock_tx,
+            book_symbol: book_tx,
             keys_changed: keys_tx,
             requests: req_tx,
             _runtime: runtime,
@@ -211,6 +233,15 @@ impl Hub {
                 changed
             });
         }
+    }
+
+    /// Which ticker's order book to follow (None: no book on screen).
+    pub fn set_book(&self, symbol: Option<String>) {
+        self.book_symbol.send_if_modified(|cur| {
+            let changed = *cur != symbol;
+            *cur = symbol;
+            changed
+        });
     }
 
     pub fn request(&self, r: Request) {

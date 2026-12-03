@@ -22,16 +22,22 @@ struct Envelope {
     data: Vec<Trade>,
 }
 
+/// s symbol, p price, v shares, t time in milliseconds.
 #[derive(Deserialize)]
 struct Trade {
     s: String,
     p: f64,
+    #[serde(default)]
+    v: f64,
+    #[serde(default)]
+    t: i64,
 }
 
-/// Trades in one message, as (symbol, price). Pings and other messages give none.
-pub fn parse(text: &str) -> Vec<(String, f64)> {
+/// Trades in one message, as (symbol, price, shares, time in ms). Pings and
+/// other messages give none.
+pub fn parse(text: &str) -> Vec<(String, f64, f64, i64)> {
     match serde_json::from_str::<Envelope>(text) {
-        Ok(env) if env.kind == "trade" => env.data.into_iter().map(|t| (t.s, t.p)).collect(),
+        Ok(env) if env.kind == "trade" => env.data.into_iter().map(|t| (t.s, t.p, t.v, t.t)).collect(),
         _ => Vec::new(),
     }
 }
@@ -71,7 +77,7 @@ mod tests {
     #[test]
     fn parses_trades_and_ignores_pings() {
         let msg = r#"{"type":"trade","data":[{"s":"AAPL","p":231.4,"t":1,"v":10},{"s":"MSFT","p":418.9,"t":1,"v":5}]}"#;
-        assert_eq!(parse(msg), [("AAPL".to_string(), 231.4), ("MSFT".to_string(), 418.9)]);
+        assert_eq!(parse(msg), [("AAPL".to_string(), 231.4, 10.0, 1), ("MSFT".to_string(), 418.9, 5.0, 1)]);
         assert!(parse(r#"{"type":"ping"}"#).is_empty());
     }
 
