@@ -31,21 +31,23 @@ fn l(name: &'static str, program: &str, prefix: &[&str]) -> Launcher {
 /// The launchers to try, best first. `env` reads an environment variable,
 /// so tests can pretend to be any system.
 pub fn launchers(windows: bool, env: impl Fn(&str) -> Option<String>) -> Vec<Launcher> {
-    if windows {
-        return vec![
-            l("a new Windows Terminal tab", "wt.exe", &["-w", "0", "new-tab"]),
-            l("a new window", NEW_CONSOLE, &[]),
-        ];
-    }
     let mut list = Vec::new();
-    if env("TMUX").is_some() {
+    if !windows && env("TMUX").is_some() {
         list.push(l("a new tmux window", "tmux", &["new-window"]));
     }
+    // Inside WezTerm (the Sontara launcher opens it), on any system.
     if env("WEZTERM_PANE").is_some() {
         if env("SONTARA_WEZTERM_SPLIT").is_some_and(|v| !v.is_empty() && v != "0") {
             list.push(l("a split pane", "wezterm", &["cli", "split-pane", "--right", "--percent", "45", "--"]));
         }
         list.push(l("a new WezTerm tab", "wezterm", &["cli", "spawn", "--"]));
+    }
+    if windows {
+        list.extend([
+            l("a new Windows Terminal tab", "wt.exe", &["-w", "0", "new-tab"]),
+            l("a new window", NEW_CONSOLE, &[]),
+        ]);
+        return list;
     }
     if let Some(t) = env("TERMINAL").filter(|t| !t.trim().is_empty()) {
         list.push(Launcher { name: "a new terminal window", program: t, prefix: vec!["-e".into()] });
@@ -170,5 +172,8 @@ mod tests {
             _ => None,
         };
         assert_eq!(launchers(false, kiosk)[0].prefix[..2], ["cli", "split-pane"]);
+        // The Windows launcher opens WezTerm too: panes there, not Windows Terminal.
+        assert_eq!(launchers(true, kiosk)[0].prefix[..2], ["cli", "split-pane"]);
+        assert_eq!(launchers(true, kiosk).last().unwrap().program, NEW_CONSOLE);
     }
 }

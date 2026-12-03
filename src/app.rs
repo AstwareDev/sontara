@@ -1,5 +1,6 @@
 //! App state and input handling. Drawing lives in `ui.rs`.
 
+use crate::anim::Anim;
 use crate::graphics::Gfx;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -139,6 +140,23 @@ pub struct App {
     /// Pictures in the terminal (charts, the supply map), when it can show
     /// them. Text only until main.rs finds out what the terminal supports.
     pub gfx: Gfx,
+    /// Price flashes, chart sweeps and other motion (see `anim.rs`). Off
+    /// until main.rs turns it on, so tests see still frames.
+    pub anim: Anim,
+}
+
+/// Remembers which levels of `new` differ in size from `old` (or are new),
+/// and forgets changes older than a second.
+fn note_changes(changed: &mut HashMap<u64, (Instant, bool)>, old: &Book, new: &Book, now: Instant) {
+    changed.retain(|_, (at, _)| now.duration_since(*at) < Duration::from_secs(1));
+    for (old_side, new_side) in [(&old.bids, &new.bids), (&old.asks, &new.asks)] {
+        for l in new_side {
+            let before = old_side.iter().find(|o| o.price == l.price).map_or(0.0, |o| o.size);
+            if before != l.size {
+                changed.insert(l.price.to_bits(), (now, l.size > before));
+            }
+        }
+    }
 }
 
 /// Most trades kept for the time and sales list and the buy/sell balance.
@@ -157,6 +175,12 @@ pub struct OrderFlow {
     /// Trades, newest first.
     pub prints: VecDeque<Print>,
     pub print_source: Option<Source>,
+    /// Book levels whose size just changed, by price: when, and whether
+    /// the size grew. Drawn as a short flash on the size.
+    pub changed: HashMap<u64, (Instant, bool)>,
+    /// When the last trades arrived, and how many came at once, so the
+    /// newest rows of time and sales can glow as they land.
+    pub fresh: Option<(Instant, usize)>,
 }
 
 impl OrderFlow {
@@ -328,6 +352,7 @@ impl App {
             gfx: Gfx::text(),
             flow: OrderFlow::default(),
             book_feed: None,
+            anim: Anim::off(),
         }
     }
 
@@ -335,6 +360,8 @@ impl App {
     pub fn on_update(&mut self, u: Update) {
         match u {
             Update::Quote { symbol, price, change_pct, source } => {
+                let before = self.quotes.get(&symbol).map(|q| q.price);
+                self.anim.on_price(&symbol, before, price);
                 self.quotes.insert(symbol, LiveQuote { price, change_pct, source });
             }
             Update::KeyCheck { key, result } => {
@@ -362,6 +389,10 @@ impl App {
             }
             Update::Book { symbol, book, source } => {
                 if let Some(flow) = self.flow_for(&symbol) {
+                    let now = Instant::now();
+                    if let Some(old) = &flow.book {
+                        note_changes(&mut flow.changed, old, &book, now);
+                    }
                     flow.book = Some(book);
                     flow.book_source = Some(source);
                     flow.book_at = Some(Instant::now());
@@ -370,6 +401,15 @@ impl App {
             Update::Prints { symbol, prints, source } => {
                 if let Some(flow) = self.flow_for(&symbol) {
                     flow.print_source = Some(source);
+                    if !prints.is_empty() {
+                        // Trades that land within a moment of each other glow together.
+                        let now = Instant::now();
+                        let earlier = flow
+                            .fresh
+                            .filter(|(at, _)| now.duration_since(*at) < Duration::from_millis(150))
+                            .map_or(0, |(_, n)| n);
+                        flow.fresh = Some((now, (earlier + prints.len()).min(MAX_PRINTS)));
+                    }
                     for mut p in prints {
                         if p.side == Side::Unknown {
                             let before = flow.prints.front().map(|q| q.price);
@@ -395,6 +435,15 @@ impl App {
                 self.feeds.insert(feed, state);
             }
         }
+    }
+
+    /// True while order book sizes or new trades are still glowing.
+    pub fn flow_animating(&self, now: Instant) -> bool {
+        self.anim.on
+            && self.order_flow().is_some_and(|f| {
+                f.changed.values().any(|(at, _)| now.duration_since(*at) < crate::anim::FLASH)
+                    || f.fresh.is_some_and(|(at, _)| now.duration_since(at) < crate::anim::FLASH)
+            })
     }
 
     /// The order book panel's data, when it belongs to the open ticker.
@@ -569,6 +618,10 @@ impl App {
             }
             return;
         }
+        // Any key skips the start-up screen.
+        if self.anim.skip_splash() {
+            return;
+        }
         if self.confirm_quit {
             match key.code {
                 KeyCode::Char('q' | 'y') | KeyCode::Enter => self.should_quit = true,
@@ -723,6 +776,11 @@ impl App {
             Command::Theme(t) if t == "dark" || t == "light" => {
                 self.config.theme = t.clone();
                 self.save_config(format!("Theme set to {t}."));
+            }
+            Command::Motion(on) => {
+                self.config.animations = on;
+                self.anim = Anim::new(on);
+                self.save_config(if on { "Animations on.".into() } else { "Animations off.".into() });
             }
             Command::Theme(t) => self.error(format!("Unknown theme \"{t}\". Use dark or light.")),
             Command::View(v) => match ChartStyle::parse(&v) {

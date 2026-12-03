@@ -16,7 +16,10 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 
-use super::Theme;
+use std::time::Instant;
+
+use super::{Theme, mix};
+use crate::anim;
 use crate::app::{App, MAX_PRINTS, OrderFlow, format_money};
 use crate::candles::short_number;
 use crate::data::book::{Book, Level, Print, Side};
@@ -67,7 +70,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     match flow.and_then(|f| f.book.as_ref()) {
         Some(b) if b.full_depth => {
             let ladder = draw_depth(f, app, b, t, ladder);
-            draw_ladder(f, b, t, ladder);
+            draw_ladder(f, app, b, t, ladder);
         }
         Some(b) => draw_top(f, b, flow.and_then(|f| f.book_at), t, ladder),
         None => {
@@ -76,7 +79,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         }
     }
     match flow.filter(|f| !f.prints.is_empty()) {
-        Some(fl) => draw_tape(f, fl, t, tape),
+        Some(fl) => draw_tape(f, app, fl, t, tape),
         None => {
             let msg = waiting_text(app, false);
             f.render_widget(Paragraph::new(msg.styled(t)).wrap(Wrap { trim: true }), tape);
@@ -152,7 +155,25 @@ fn draw_depth(f: &mut Frame, app: &App, b: &Book, t: &Theme, area: Rect) -> Rect
 }
 
 /// The full ladder: asks above, spread, bids below.
-fn draw_ladder(f: &mut Frame, b: &Book, t: &Theme, area: Rect) {
+fn draw_ladder(f: &mut Frame, app: &App, b: &Book, t: &Theme, area: Rect) {
+    let now = Instant::now();
+    // A size that just changed flashes: green when orders were added,
+    // red when they were pulled or filled.
+    let changed = app.order_flow().map(|fl| &fl.changed).filter(|_| app.anim.on);
+    let size_style = |l: &Level| {
+        let base = Style::new().fg(t.text);
+        match changed.and_then(|c| c.get(&l.price.to_bits())) {
+            Some((at, grew)) => {
+                let s = anim::fade(now.saturating_duration_since(*at), anim::FLASH);
+                if s <= 0.0 {
+                    return base;
+                }
+                let glow = if *grew { t.flash_up } else { t.flash_down };
+                base.bg(mix(t.bg, glow, s * 0.85))
+            }
+            None => base,
+        }
+    };
     let per_side = (area.height.saturating_sub(2) / 2) as usize;
     if per_side == 0 {
         return;
@@ -174,7 +195,9 @@ fn draw_ladder(f: &mut Frame, b: &Book, t: &Theme, area: Rect) {
         let frac = if max > 0.0 { l.size / max } else { 0.0 };
         Line::from(vec![
             Span::styled(format!("{:>pw$}", book_price(l.price)), style),
-            Span::styled(format!(" {:>sw$}  ", size(l.size, dp)), Style::new().fg(t.text)),
+            Span::raw(" "),
+            Span::styled(format!("{:>sw$}", size(l.size, dp)), size_style(l)),
+            Span::raw("  "),
             Span::styled(bar(frac, bar_w), Style::new().fg(bar_color)),
         ])
     };
@@ -246,7 +269,13 @@ fn draw_top(f: &mut Frame, b: &Book, at: Option<std::time::Instant>, t: &Theme, 
 
 /// Time and sales, newest first. Trades several times the usual size are
 /// marked ◆ so block trades jump out.
-fn draw_tape(f: &mut Frame, flow: &OrderFlow, t: &Theme, area: Rect) {
+fn draw_tape(f: &mut Frame, app: &App, flow: &OrderFlow, t: &Theme, area: Rect) {
+    // The trades that just landed glow for a moment, then settle.
+    let now = Instant::now();
+    let fresh = flow.fresh.filter(|_| app.anim.on).and_then(|(at, n)| {
+        let s = anim::fade(now.saturating_duration_since(at), anim::FLASH);
+        (s > 0.0).then_some((n, s))
+    });
     let rows = area.height.saturating_sub(1) as usize;
     let shown: Vec<&Print> = flow.prints.iter().take(rows).collect();
     let avg = flow.prints.iter().map(|p| p.size).sum::<f64>() / flow.prints.len().max(1) as f64;
@@ -254,7 +283,7 @@ fn draw_tape(f: &mut Frame, flow: &OrderFlow, t: &Theme, area: Rect) {
     let pw = shown.iter().map(|p| book_price(p.price).len()).max().unwrap_or(6).max(5);
     let sw = shown.iter().map(|p| size(p.size, dp).len()).max().unwrap_or(4).max(4);
     let mut lines = vec![Line::styled(format!("{:<8}  {:>pw$} {:>sw$}", "Time", "Price", "Size"), t.dim)];
-    for p in shown {
+    for (i, p) in shown.into_iter().enumerate() {
         let (arrow, color) = match p.side {
             Side::Buy => ("▲", t.up),
             Side::Sell => ("▼", t.down),
@@ -268,13 +297,25 @@ fn draw_tape(f: &mut Frame, flow: &OrderFlow, t: &Theme, area: Rect) {
         if big {
             size_style = size_style.fg(t.accent).add_modifier(Modifier::BOLD);
         }
-        lines.push(Line::from(vec![
+        let glow = fresh.filter(|(n, _)| i < *n).map(|(_, s)| {
+            let tint = match p.side {
+                Side::Buy => t.flash_up,
+                Side::Sell => t.flash_down,
+                Side::Unknown => t.grid,
+            };
+            mix(t.bg, tint, s * 0.7)
+        });
+        let line = Line::from(vec![
             Span::styled(format!("{when:<8}  "), t.dim),
             Span::styled(format!("{:>pw$}", book_price(p.price)), Style::new().fg(color)),
             Span::styled(format!(" {:>sw$}", size(p.size, dp)), size_style),
             Span::styled(format!(" {arrow}"), Style::new().fg(color)),
             Span::styled(if big { " ◆" } else { "" }, Style::new().fg(t.accent)),
-        ]));
+        ]);
+        lines.push(match glow {
+            Some(bg) => line.patch_style(Style::new().bg(bg)),
+            None => line,
+        });
     }
     f.render_widget(Paragraph::new(lines), area);
 }
