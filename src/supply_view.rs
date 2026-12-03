@@ -32,6 +32,24 @@ pub fn title(app: &App, t: &Theme) -> Line<'static> {
     ])
 }
 
+/// A country code in full, for the centre card.
+fn country_name(code: &str) -> &str {
+    match code {
+        "US" => "United States",
+        "TW" => "Taiwan",
+        "JP" => "Japan",
+        "KR" => "South Korea",
+        "CN" => "China",
+        "NL" => "Netherlands",
+        "DE" => "Germany",
+        "GB" => "United Kingdom",
+        "IN" => "India",
+        "AU" => "Australia",
+        "TH" => "Thailand",
+        other => other,
+    }
+}
+
 /// One colour per kind of business, so the chain reads at a glance.
 fn sector_color(s: Sector, t: &Theme) -> Color {
     let light = t.text == Color::Black;
@@ -41,6 +59,14 @@ fn sector_color(s: Sector, t: &Theme) -> Color {
         Sector::Site => ((200, 160, 110), (130, 90, 40)),
         Sector::Power => ((240, 210, 80), (160, 120, 0)),
         Sector::Servers => ((165, 165, 175), (90, 90, 100)),
+        Sector::Assembly => ((185, 175, 140), (110, 100, 60)),
+        Sector::Devices => ((235, 235, 235), (40, 40, 40)),
+        Sector::Auto => ((255, 190, 140), (170, 90, 30)),
+        Sector::Components => ((220, 175, 60), (140, 100, 0)),
+        Sector::Display => ((115, 135, 255), (40, 60, 190)),
+        Sector::Battery => ((235, 150, 80), (170, 80, 10)),
+        Sector::Materials => ((160, 160, 205), (80, 80, 140)),
+        Sector::Telecom => ((210, 130, 210), (140, 50, 140)),
         Sector::Chips => ((255, 128, 96), (200, 70, 40)),
         Sector::Memory => ((240, 120, 170), (180, 40, 110)),
         Sector::Foundry => ((150, 160, 255), (70, 80, 200)),
@@ -260,8 +286,14 @@ fn draw_card(f: &mut Frame, app: &App, t: &Theme, c: &Company, ups: usize, downs
     if !c.role.is_empty() {
         lines.push(Line::styled(clip(&c.role, inner_w), t.text));
     }
-    let listing = [c.quote.clone(), c.listing.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    lines.push(Line::styled(if listing.is_empty() { "private".to_string() } else { listing }, t.dim));
+    let mut listing: Vec<String> = [c.quote.clone(), c.listing.clone()].into_iter().flatten().collect();
+    if listing.is_empty() {
+        listing.push("private".into());
+    }
+    if let Some(cc) = &c.country {
+        listing.push(country_name(cc).to_string());
+    }
+    lines.push(Line::styled(listing.join(" · "), t.dim));
     let price = price_spans(app, c, t);
     lines.push(if price.is_empty() { Line::styled("no live price", t.dim) } else { Line::from(price) });
     lines.push(Line::from(vec![
@@ -294,52 +326,95 @@ fn draw_side(
         return Vec::new();
     }
     let h = area.height as usize;
-    let per = if edges.len() * 2 <= h { 2 } else { 1 };
-    let fits = (h / per).max(1);
-    // Keep the highlighted one in view.
-    let first = sel.saturating_sub(fits.saturating_sub(1)).min(edges.len().saturating_sub(fits));
-    let shown = edges.len().min(fits);
-    let top = area.y + ((h - shown * per) / 2) as u16;
     let w = area.width as usize;
-    let mut anchors = Vec::new();
-    for (k, (i, e)) in edges.iter().enumerate().skip(first).take(shown).enumerate() {
-        let y = top + (k * per) as u16;
-        anchors.push((i, y));
-        let c = &e.other;
-        let left = vec![
-            Span::styled("▍", sector_color(c.sector, t)),
-            Span::styled(c.name.clone(), Style::new().fg(t.text).bold()),
-        ];
-        let mut right = price_spans(app, c, t);
-        if !right.is_empty() {
-            right.push(Span::raw("  "));
-        }
-        right.push(Span::styled(e.link.strength.meter(), strength_style(e.link.strength, t)));
-        right.push(Span::raw(" "));
-        right.push(Span::styled(e.link.confidence.glyph(), confidence_style(e.link.confidence, t)));
-        let mut line = fit(left, right, w);
-        if i == sel {
-            line = if active {
-                line.patch_style(Style::new().bg(t.box_fill))
-            } else {
-                line.patch_style(Style::new().add_modifier(Modifier::UNDERLINED))
-            };
-        }
-        f.render_widget(line, Rect { x: area.x, y, width: area.width, height: 1 });
-        if per == 2 {
-            let mut detail = vec![Span::raw("  ")];
-            if let Some(share) = &e.link.share {
-                detail.push(Span::styled(format!("{share} · "), Style::new().fg(t.accent)));
+    // What each screen row shows: a group heading, or a company's first
+    // or second line. Two lines per company when everything fits.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Row {
+        Head(usize),
+        Node(usize, bool),
+    }
+    let layout = |per: usize| {
+        let mut rows = Vec::new();
+        for (i, e) in edges.iter().enumerate() {
+            if i == 0 || edges[i - 1].group() != e.group() {
+                rows.push(Row::Head(i));
             }
-            detail.push(Span::styled(e.link.what.clone(), t.dim));
-            f.render_widget(fit(detail, vec![], w), Rect { x: area.x, y: y + 1, width: area.width, height: 1 });
+            rows.push(Row::Node(i, true));
+            if per == 2 {
+                rows.push(Row::Node(i, false));
+            }
+        }
+        rows
+    };
+    let mut rows = layout(2);
+    if rows.len() > h {
+        rows = layout(1);
+    }
+    // Keep the highlighted company in view.
+    let at = rows.iter().position(|r| *r == Row::Node(sel, true)).unwrap_or(0);
+    let first = at.saturating_sub(h.saturating_sub(2)).min(rows.len().saturating_sub(h));
+    let shown = rows.len().saturating_sub(first).min(h);
+    let top = area.y + ((h - shown) / 2) as u16;
+    let mut anchors = Vec::new();
+    for (k, row) in rows.iter().skip(first).take(shown).enumerate() {
+        let y = top + k as u16;
+        let at = Rect { x: area.x, y, width: area.width, height: 1 };
+        match *row {
+            Row::Head(i) => {
+                let group = edges[i].group();
+                let count = edges.iter().filter(|e| e.group() == group).count();
+                let label = vec![
+                    Span::styled(group.to_uppercase(), Style::new().fg(t.title).add_modifier(Modifier::DIM)),
+                    Span::styled(format!(" · {count}"), t.dim),
+                ];
+                let line = fit(label, vec![], w);
+                f.render_widget(line, at);
+            }
+            Row::Node(i, true) => {
+                anchors.push((i, y));
+                let e = &edges[i];
+                let c = &e.other;
+                let mut left = vec![
+                    Span::styled("▍", sector_color(c.sector, t)),
+                    Span::styled(c.name.clone(), Style::new().fg(t.text).bold()),
+                ];
+                if let Some(cc) = &c.country {
+                    left.push(Span::styled(format!(" {cc}"), t.dim));
+                }
+                let mut right = price_spans(app, c, t);
+                if !right.is_empty() {
+                    right.push(Span::raw("  "));
+                }
+                right.push(Span::styled(e.link.strength.meter(), strength_style(e.link.strength, t)));
+                right.push(Span::raw(" "));
+                right.push(Span::styled(e.link.confidence.glyph(), confidence_style(e.link.confidence, t)));
+                let mut line = fit(left, right, w);
+                if i == sel {
+                    line = if active {
+                        line.patch_style(Style::new().bg(t.box_fill))
+                    } else {
+                        line.patch_style(Style::new().add_modifier(Modifier::UNDERLINED))
+                    };
+                }
+                f.render_widget(line, at);
+            }
+            Row::Node(i, false) => {
+                let e = &edges[i];
+                let mut detail = vec![Span::raw("  ")];
+                if let Some(share) = &e.link.share {
+                    detail.push(Span::styled(format!("{share} · "), Style::new().fg(t.accent)));
+                }
+                detail.push(Span::styled(e.link.what.clone(), t.dim));
+                f.render_widget(fit(detail, vec![], w), at);
+            }
         }
     }
     // Scroll marks when the list is longer than the space.
     if first > 0 {
         f.render_widget(Line::styled("▲ more", t.dim).right_aligned(), Rect { height: 1, ..area });
     }
-    if first + shown < edges.len() {
+    if first + shown < rows.len() {
         let y = area.bottom() - 1;
         f.render_widget(Line::styled("▼ more", t.dim).right_aligned(), Rect { y, height: 1, ..area });
     }
@@ -430,7 +505,14 @@ fn draw_tree(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         if r.repeat {
             left.push(Span::styled(" ↺ shown above", t.dim));
         } else {
-            left.push(Span::styled(format!("  {}", r.edge.link.what), t.dim));
+            if let Some(cc) = &c.country {
+                left.push(Span::styled(format!(" {cc}"), t.dim));
+            }
+            left.push(Span::styled(
+                format!("  {} · ", r.edge.group()),
+                Style::new().fg(t.title).add_modifier(Modifier::DIM),
+            ));
+            left.push(Span::styled(r.edge.link.what.clone(), t.dim));
         }
         let mut right = price_spans(app, c, t);
         if !right.is_empty() {
@@ -519,7 +601,8 @@ fn draw_foot(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         Some(Load::Failed(e)) => e.clone(),
     };
     let finnhub = match app.peers_of(&v.root) {
-        None => "not for private companies".to_string(),
+        None if app.supply_company(&v.root).quote.is_none() => "not for private companies".to_string(),
+        None => "waiting…".to_string(),
         Some(Load::Loading) => "loading…".to_string(),
         Some(Load::Ready(p)) => format!("{} companies", p.len()),
         Some(Load::Failed(e)) => e.clone(),
