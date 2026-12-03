@@ -96,12 +96,12 @@ fn theme(name: &str) -> Theme {
             flash_up: Color::Rgb(190, 238, 208),
             flash_down: Color::Rgb(250, 200, 200),
         },
-        // Sontara violet on a deep ink background, the brand colours.
+        // Sontara violet on a near-black ink background, the brand colours.
         _ => Theme {
             text: Color::Rgb(224, 222, 238),
             dim: Color::Rgb(116, 112, 138),
             title: VIOLET,
-            border: Color::Rgb(60, 56, 84),
+            border: Color::Rgb(42, 40, 60),
             focus: VIOLET,
             up: Color::Rgb(38, 208, 124),
             down: Color::Rgb(255, 92, 102),
@@ -109,17 +109,17 @@ fn theme(name: &str) -> Theme {
             boxes: VIOLET,
             ma_fast: Color::Rgb(92, 166, 255),
             ma_slow: Color::Rgb(240, 176, 80),
-            band: Color::Rgb(92, 88, 124),
-            grid: Color::Rgb(32, 30, 46),
-            box_fill: Color::Rgb(30, 25, 58),
-            vol_up: Color::Rgb(30, 92, 66),
-            vol_down: Color::Rgb(112, 44, 54),
-            bg: Color::Rgb(18, 17, 27),
-            window: Color::Rgb(11, 10, 18),
-            raised: Color::Rgb(31, 29, 46),
+            band: Color::Rgb(74, 70, 102),
+            grid: Color::Rgb(21, 20, 31),
+            box_fill: Color::Rgb(21, 17, 42),
+            vol_up: Color::Rgb(22, 74, 53),
+            vol_down: Color::Rgb(90, 34, 43),
+            bg: Color::Rgb(10, 10, 15),
+            window: Color::Rgb(4, 4, 7),
+            raised: Color::Rgb(22, 21, 33),
             subtitle: Color::Rgb(172, 168, 194),
             chip_fg: Color::Rgb(204, 194, 255),
-            chip_bg: Color::Rgb(46, 38, 96),
+            chip_bg: Color::Rgb(36, 30, 78),
             flash_up: Color::Rgb(18, 96, 62),
             flash_down: Color::Rgb(120, 34, 44),
         },
@@ -180,7 +180,7 @@ fn glow_price(line: &mut Line<'static>, i: usize, app: &App, t: &Theme, symbol: 
 /// painted onto it, since Sixel has no soft transparency.
 pub fn background(theme_name: &str) -> (u8, u8, u8) {
     // Pictures sit inside the panels, so this is the panels' colour.
-    if theme_name == "light" { (253, 252, 255) } else { (18, 17, 27) }
+    if theme_name == "light" { (253, 252, 255) } else { (10, 10, 15) }
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -191,14 +191,6 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     app.gfx.paper.set(crate::graphics::rgb(t.bg));
     let now = Instant::now();
     app.anim.note_focus(panel_name(app.focus));
-    if app.company.is_some() && app.supply.is_none() {
-        // The company view's bars grow in when it opens or changes ticker.
-        if let Some(Load::Ready(_)) = app.ticker_financials() {
-            app.anim.note_chart((app.ticker.clone(), "company", ""));
-        }
-    } else if let Some(ChartState::Ready(_)) = app.chart(app.range) {
-        app.anim.note_chart((app.ticker.clone(), app.range.label(), app.chart_style().key()));
-    }
     chrome::paint_window(f.buffer_mut(), &t);
 
     let [top, tape, body, status, footer] = Layout::vertical([
@@ -840,7 +832,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         boxes: &boxes,
         x_labels,
         price_label: format_price,
-        reveal: app.anim.reveal(Instant::now()),
+        reveal: 1.0,
     };
     let colors = candles::Colors {
         up: t.up,
@@ -972,8 +964,8 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
 }
 
 /// The ticker tape: "AAPL 231.42 ▲0.84%  │  MSFT …". Prices glow when
-/// they tick. When it is wider than the window it scrolls slowly, like the
-/// tape on a trading floor; otherwise it stands still.
+/// they tick. It stands still; when it is wider than the window the end
+/// is cut off.
 fn draw_tape(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let now = Instant::now();
     let mut spans: Vec<Span> = Vec::new();
@@ -991,27 +983,7 @@ fn draw_tape(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         spans.push(Span::styled(format!("{arrow}{:.2}% ", q.change_pct.abs()), color));
     }
     let line = Line::from(spans);
-    let width = line.width();
-    let scrolls = app.anim.on && width > area.width as usize;
-    app.anim.tape_scrolls.set(scrolls);
-    if !scrolls {
-        return f.render_widget(line, area);
-    }
-    // Lay the tape out twice, end to end, and show a moving window of it.
-    let gap = Span::styled("   ◆   ", t.accent);
-    let mut cells: Vec<(String, Style)> = Vec::new();
-    for s in line.spans.iter().chain(std::iter::once(&gap)) {
-        for ch in s.content.chars() {
-            cells.push((ch.to_string(), s.style));
-        }
-    }
-    let len = cells.len();
-    let offset = (app.anim.clock(now) * crate::anim::TAPE_SPEED) as usize % len.max(1);
-    let buf = f.buffer_mut();
-    for x in 0..area.width as usize {
-        let (sym, style) = &cells[(offset + x) % len];
-        buf[(area.x + x as u16, area.y)].set_symbol(sym).set_style(*style);
-    }
+    f.render_widget(line, area);
 }
 
 fn draw_status(f: &mut Frame, app: &App, t: &Theme, area: Rect) {

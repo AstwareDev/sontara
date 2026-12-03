@@ -146,7 +146,7 @@ impl Gfx {
             protocol,
             cell: DEFAULT_CELL,
             avoid: Vec::new(),
-            paper: std::cell::Cell::new((18, 17, 27)),
+            paper: std::cell::Cell::new((10, 10, 15)),
             pictures: RefCell::new(Vec::new()),
         }
     }

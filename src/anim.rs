@@ -1,11 +1,9 @@
 //! Motion: short animations that make changes easy to follow.
 //!
 //! - A price flashes green or red for a moment when it ticks up or down.
-//! - A chart sweeps in from the left when it opens or changes range.
 //! - The focused panel's border fades in to violet.
 //! - Tabs fade in when switched; the palette slides down; messages
 //!   slide in on the status bar, then settle.
-//! - The ticker tape scrolls when it is wider than the window.
 //! - Order book sizes flash when they change; new trades glow as they land.
 //!
 //! Everything here is time-based and only says "how far along" something
@@ -14,18 +12,13 @@
 //! did before. `animations = false` in config.toml or
 //! `SONTARA_ANIMATIONS=0` turns them off; so does the `motion off` command.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// How long a price flash lasts.
 pub const FLASH: Duration = Duration::from_millis(900);
-/// How long a chart takes to sweep in.
-pub const REVEAL: Duration = Duration::from_millis(520);
 /// How long a focused border takes to fade in.
 pub const FOCUS: Duration = Duration::from_millis(220);
-/// Ticker tape speed when it scrolls, in cells per second.
-pub const TAPE_SPEED: f32 = 7.0;
 
 /// A price's last move.
 #[derive(Debug, Clone, Copy)]
@@ -34,20 +27,13 @@ struct Tick {
     at: Instant,
 }
 
-/// What identifies "the same chart": when this changes, it sweeps in again.
-pub type ChartKey = (String, &'static str, &'static str);
-
 pub struct Anim {
     /// Off: every animation reads as done.
     pub on: bool,
     started: Instant,
     ticks: HashMap<String, Tick>,
-    chart: Option<ChartKey>,
-    chart_at: Instant,
     focus: Option<String>,
     focus_at: Instant,
-    /// Set while drawing when the ticker tape is too long and scrolls.
-    pub tape_scrolls: Cell<bool>,
 }
 
 impl Default for Anim {
@@ -60,16 +46,7 @@ impl Anim {
     /// No motion: what tests and `motion off` use.
     pub fn off() -> Self {
         let long_ago = Instant::now().checked_sub(Duration::from_secs(60)).unwrap_or_else(Instant::now);
-        Self {
-            on: false,
-            started: long_ago,
-            ticks: HashMap::new(),
-            chart: None,
-            chart_at: long_ago,
-            focus: None,
-            focus_at: long_ago,
-            tape_scrolls: Cell::new(false),
-        }
+        Self { on: false, started: long_ago, ticks: HashMap::new(), focus: None, focus_at: long_ago }
     }
 
     pub fn new(on: bool) -> Self {
@@ -107,23 +84,6 @@ impl Anim {
         let t = self.ticks.get(key)?;
         let s = fade(now.saturating_duration_since(t.at), FLASH);
         (s > 0.0).then_some((t.up, s))
-    }
-
-    /// Call while drawing with the chart on screen. A new ticker, range or
-    /// style, or a chart that just finished loading, starts a sweep.
-    pub fn note_chart(&mut self, key: ChartKey) {
-        if self.chart.as_ref() != Some(&key) {
-            self.chart = Some(key);
-            self.chart_at = Instant::now();
-        }
-    }
-
-    /// How much of the chart to show, 0 to 1, eased.
-    pub fn reveal(&self, now: Instant) -> f32 {
-        if !self.on {
-            return 1.0;
-        }
-        ease_out_cubic(progress(now.saturating_duration_since(self.chart_at), REVEAL))
     }
 
     pub fn note_focus(&mut self, name: &str) {
@@ -171,25 +131,13 @@ impl Anim {
         if !self.on {
             return false;
         }
-        self.reveal(now) < 1.0
-            || self.focus(now) < 1.0
-            || self.ticks.values().any(|t| now.saturating_duration_since(t.at) < FLASH)
-    }
-
-    /// True when something moves slowly all the time (the tape), so the
-    /// screen should redraw a little more often than usual.
-    pub fn idle_motion(&self) -> bool {
-        self.on && self.tape_scrolls.get()
+        self.focus(now) < 1.0 || self.ticks.values().any(|t| now.saturating_duration_since(t.at) < FLASH)
     }
 }
 
 /// Test helpers: put an animation at a chosen point in time.
 #[cfg(test)]
 impl Anim {
-    pub fn set_reveal(&mut self, elapsed: Duration) {
-        self.chart_at = Instant::now().checked_sub(elapsed).unwrap_or(self.chart_at);
-    }
-
     /// Every price tick happened `ago`.
     pub fn set_tick_age(&mut self, ago: Duration) {
         let at = Instant::now().checked_sub(ago).unwrap_or_else(Instant::now);
@@ -227,10 +175,8 @@ mod tests {
     fn off_means_everything_is_finished() {
         let mut a = Anim::off();
         a.on_price("AAPL", Some(1.0), 2.0);
-        a.note_chart(("AAPL".into(), "1y", "candles"));
         let now = Instant::now();
         assert_eq!(a.flash("AAPL", now), None);
-        assert_eq!(a.reveal(now), 1.0);
         assert_eq!(a.focus(now), 1.0);
         assert!(!a.busy(now));
         assert_eq!(a.spinner(now), "");
@@ -252,20 +198,6 @@ mod tests {
         a.on_price("SOL", Some(5.0), 5.0);
         assert_eq!(a.flash("ETH", now), None);
         assert_eq!(a.flash("SOL", now), None);
-    }
-
-    #[test]
-    fn chart_sweeps_in_once_per_change() {
-        let mut a = Anim::new(true);
-        let key = || ("AAPL".to_string(), "1y", "candles");
-        a.note_chart(key());
-        let now = Instant::now();
-        assert!(a.reveal(now) < 0.5);
-        assert_eq!(a.reveal(now + REVEAL), 1.0);
-        // Drawing the same chart again doesn't restart it.
-        let at = a.chart_at;
-        a.note_chart(key());
-        assert_eq!(a.chart_at, at);
     }
 
     #[test]

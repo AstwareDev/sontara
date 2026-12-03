@@ -206,12 +206,11 @@ switches to text until the popup closes.
 ### Motion
 
 Small animations make changes easy to follow: prices glow green or red for
-a moment when they tick, charts sweep in from the left when they open or
-change range, the focused panel's border fades in to violet, tabs fade in
-when you switch, the search box slides down, messages slide in on the
-status bar and then settle, order book
-sizes flash when they change and new trades glow as they land, and the
-ticker tape scrolls when it is wider than the window. Sontara opens
+a moment when they tick, the focused panel's border fades in to violet,
+tabs fade in when you switch, the search box slides down, messages slide
+in on the status bar and then settle, and order book sizes flash when they
+change and new trades glow as they land. Charts appear at once, and the
+ticker tape along the top stands still. Sontara opens
 straight into the dashboard, with no loading screen. Everything works
 the same in plain text terminals. `motion off`, `animations = false` in
 config.toml, or `SONTARA_ANIMATIONS=0` turns it all off.
@@ -220,7 +219,7 @@ config.toml, or `SONTARA_ANIMATIONS=0` turns it all off.
 
 [`device/wezterm.lua`](device/wezterm.lua) sets WezTerm up as a kiosk: one
 fullscreen window running Sontara (restarted if it quits), no tab bar or
-title bar (Sontara draws its own tabs), violet on deep ink, Kitty graphics
+title bar (Sontara draws its own tabs), violet on near-black ink, Kitty graphics
 on. `sontara setup --kiosk` installs it with the Sontara icon and starts it
 at login. `window news` opens a pane
 beside Sontara; Ctrl+Shift+arrows move between panes, Ctrl+Shift+W closes

@@ -576,7 +576,6 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, c: &Chart, area: Rect) {
     if c.kind == Kind::Lines || lo < 0.0 {
         lo -= span * 0.08;
     }
-    let reveal = app.anim.reveal(Instant::now());
     let last = n - 1;
     let slot = plot.width as f32 / n as f32;
 
@@ -649,7 +648,6 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, c: &Chart, area: Rect) {
                     let left = i as f32 * sw + (sw - group) / 2.0;
                     for (j, (color, values)) in series.iter().enumerate() {
                         let Some(v) = values[i] else { continue };
-                        let v = v * reveal as f64;
                         let color = if v < 0.0 { t.down } else { *color };
                         let (top, bottom) = if v >= 0.0 { (y(v), y(0.0)) } else { (y(0.0), y(v)) };
                         let x = left + j as f32 * bw;
@@ -658,12 +656,10 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, c: &Chart, area: Rect) {
                 }
             }
             Kind::Lines => {
-                let shown_n = ((n as f32 * reveal).ceil() as usize).clamp(1, n);
                 for (color, values) in &series {
                     let pts: Vec<(f32, f32)> = values
                         .iter()
                         .enumerate()
-                        .take(shown_n)
                         .filter_map(|(k, v)| Some((k as f32 * sw + sw / 2.0, y((*v)?))))
                         .collect();
                     // A soft wash under a lone line makes it read as an area.
@@ -701,7 +697,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, c: &Chart, area: Rect) {
                     let Some(v) = values[i] else { continue };
                     let color = if v < 0.0 { t.down } else { *color };
                     let color = if i == last { color } else { mix(color, t.bg, 0.35) };
-                    stroke(buf, plot, mid + j as u16, pos(0.0), pos(v * reveal as f64), color);
+                    stroke(buf, plot, mid + j as u16, pos(0.0), pos(v), color);
                 }
             }
         }
@@ -709,12 +705,10 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, c: &Chart, area: Rect) {
             let mut dots = Dots::new(plot);
             let dh = plot.height as i32 * 4;
             let dy = |v: f64| ((hi - v) / (hi - lo) * (dh - 1) as f64).round() as i32;
-            let shown_n = ((n as f32 * reveal).ceil() as usize).clamp(1, n);
             for (color, values) in &series {
                 let pts: Vec<(i32, i32)> = values
                     .iter()
                     .enumerate()
-                    .take(shown_n)
                     .filter_map(|(k, v)| Some((((k as f32 + 0.5) * slot * 2.0) as i32, dy((*v)?))))
                     .collect();
                 for w in pts.windows(2) {
