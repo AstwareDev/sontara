@@ -5,6 +5,9 @@
 //!
 //! - Windows: a new tab in Windows Terminal, or a new console window.
 //! - Linux inside tmux: a new tmux window.
+//! - Inside WezTerm: a new tab in the same window, or a split pane beside
+//!   Sontara when `SONTARA_WEZTERM_SPLIT` is set (the device's kiosk setup
+//!   has no tab bar, so panes are easier to see there).
 //! - Linux desktop: $TERMINAL if set, then the usual terminals in turn.
 
 use std::process::{Command, Stdio};
@@ -37,6 +40,12 @@ pub fn launchers(windows: bool, env: impl Fn(&str) -> Option<String>) -> Vec<Lau
     let mut list = Vec::new();
     if env("TMUX").is_some() {
         list.push(l("a new tmux window", "tmux", &["new-window"]));
+    }
+    if env("WEZTERM_PANE").is_some() {
+        if env("SONTARA_WEZTERM_SPLIT").is_some_and(|v| !v.is_empty() && v != "0") {
+            list.push(l("a split pane", "wezterm", &["cli", "split-pane", "--right", "--percent", "45", "--"]));
+        }
+        list.push(l("a new WezTerm tab", "wezterm", &["cli", "spawn", "--"]));
     }
     if let Some(t) = env("TERMINAL").filter(|t| !t.trim().is_empty()) {
         list.push(Launcher { name: "a new terminal window", program: t, prefix: vec!["-e".into()] });
@@ -149,5 +158,17 @@ mod tests {
         assert_eq!((list[0].program.as_str(), list[1].program.as_str()), ("tmux", "kitty"));
         assert!(list.iter().any(|l| l.program == "gnome-terminal"));
         assert_eq!(launchers(false, |_| None)[0].program, "x-terminal-emulator");
+    }
+
+    #[test]
+    fn wezterm_opens_tabs_or_split_panes() {
+        let list = launchers(false, |k| (k == "WEZTERM_PANE").then(|| "0".to_string()));
+        assert_eq!(list[0].prefix[..2], ["cli", "spawn"]);
+        let kiosk = |k: &str| match k {
+            "WEZTERM_PANE" => Some("0".to_string()),
+            "SONTARA_WEZTERM_SPLIT" => Some("1".to_string()),
+            _ => None,
+        };
+        assert_eq!(launchers(false, kiosk)[0].prefix[..2], ["cli", "split-pane"]);
     }
 }

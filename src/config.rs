@@ -28,6 +28,10 @@ pub struct Config {
     /// Your email, sent to the SEC when reading filings, as it asks of
     /// every program. Optional.
     pub sec_contact: String,
+    /// How charts and maps are drawn: "auto" (pictures when the terminal
+    /// can show them), "kitty", "sixel", or "text". The SONTARA_GRAPHICS
+    /// environment variable overrides it.
+    pub graphics: String,
 }
 
 impl Default for Config {
@@ -39,6 +43,7 @@ impl Default for Config {
             chart_style: "candles".into(),
             studies: vec!["box".into(), "ma".into()],
             sec_contact: String::new(),
+            graphics: "auto".into(),
         }
     }
 }
