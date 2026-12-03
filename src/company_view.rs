@@ -296,6 +296,7 @@ fn overview<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'a
         labels: labels.clone(),
         above: Some(q.iter().map(|(i, _)| fin.yoy(*i, |p| p.revenue)).collect()),
         above_name: "sales y/y",
+        down_is_good: false,
         fmt: Box::new(move |v| money(v, &cur)),
         slot: Slot::CompanyBars,
         reference: None,
@@ -315,6 +316,7 @@ fn overview<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'a
         labels,
         above: None,
         above_name: "",
+        down_is_good: false,
         fmt: Box::new(|v| format!("{v:.0}%")),
         slot: Slot::CompanyMargins,
         reference: None,
@@ -343,6 +345,7 @@ fn cash_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'
         labels: labels.clone(),
         above: None,
         above_name: "",
+        down_is_good: false,
         fmt: money_fmt(cur.clone()),
         slot: Slot::CompanyBars,
         reference: None,
@@ -357,6 +360,7 @@ fn cash_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'
         labels: labels.clone(),
         above: None,
         above_name: "",
+        down_is_good: false,
         fmt: money_fmt(cur.clone()),
         slot: Slot::CompanyMargins,
         reference: None,
@@ -371,6 +375,7 @@ fn cash_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'
         labels: labels.clone(),
         above: None,
         above_name: "",
+        down_is_good: false,
         fmt: money_fmt(cur.clone()),
         slot: Slot::CompanyThird,
         reference: None,
@@ -382,6 +387,7 @@ fn cash_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block<'
         labels,
         above: Some(q.iter().map(|(i, _)| fin.yoy(*i, |p| p.shares)).collect()),
         above_name: "y/y",
+        down_is_good: true,
         fmt: Box::new(short_number),
         slot: Slot::CompanyFourth,
         reference: None,
@@ -412,6 +418,7 @@ fn market_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block
         labels: v.labels.clone(),
         above: None,
         above_name: "",
+        down_is_good: false,
         fmt: Box::new(times),
         slot: Slot::CompanyBars,
         reference: ps_median.map(|m| (m, format!("median {m:.1}×"))),
@@ -423,6 +430,7 @@ fn market_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block
         labels: v.labels.clone(),
         above: None,
         above_name: "",
+        down_is_good: false,
         fmt: Box::new(times),
         slot: Slot::CompanyMargins,
         reference: pe_median.map(|m| (m, format!("median {m:.1}×"))),
@@ -442,6 +450,7 @@ fn market_page<'a>(app: &'a App, t: &'a Theme, fin: &'a Financials) -> Vec<Block
         labels: fin.surprises.iter().map(|s| fin.quarter_label(s.period)).collect(),
         above: Some(fin.surprises.iter().map(|s| growth(s.actual, s.estimate)).collect()),
         above_name: "beat",
+        down_is_good: false,
         fmt: Box::new(move |v| format!("{sign}{v:.2}")),
         slot: Slot::CompanyThird,
         reference: None,
@@ -504,6 +513,8 @@ struct Chart {
     /// A % shown above each period (growth, or a beat), and what it means.
     above: Option<Vec<Option<f64>>>,
     above_name: &'static str,
+    /// True when a fall is the good direction (fewer shares).
+    down_is_good: bool,
     fmt: Box<dyn Fn(f64) -> String>,
     slot: Slot,
     reference: Option<(f64, String)>,
@@ -614,7 +625,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, c: &Chart, area: Rect) {
             } else {
                 format!("{g:+.1}")
             };
-            buf.set_string(centre(&s), above_row.y, &s, Style::new().fg(tone(t, *g)));
+            buf.set_string(centre(&s), above_row.y, &s, Style::new().fg(tone(t, if c.down_is_good { -g } else { *g })));
         }
         if w < 7 && (last - k) % 2 == 1 {
             continue;
