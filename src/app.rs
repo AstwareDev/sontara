@@ -689,10 +689,6 @@ impl App {
             }
             return;
         }
-        // Any key skips the start-up screen.
-        if self.anim.skip_splash() {
-            return;
-        }
         if self.confirm_quit {
             match key.code {
                 KeyCode::Char('q' | 'y') | KeyCode::Enter => self.should_quit = true,
