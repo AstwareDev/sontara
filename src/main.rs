@@ -89,7 +89,7 @@ const USAGE: &str = "\
 Usage: sontara [PANEL] [TICKER]
 
   sontara               the full terminal
-  sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, stats, news, movers
+  sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
                         or supply (sontara supply ANTHROPIC)
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --version
@@ -107,6 +107,9 @@ fn check_feeds() -> Result<()> {
     let stocks = vec!["AAPL".to_string(), "MSFT".to_string()];
     println!("Checking the feeds with {crypto:?} and {stocks:?} for up to 60 seconds...");
     let hub = data::Hub::start(crypto, stocks)?;
+    // The order book feed follows one ticker: test it with Bitcoin.
+    hub.set_book(Some("BTC".into()));
+    let (mut book_seen, mut prints_seen) = (false, 0);
 
     let value = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
     let mut pending = 0;
@@ -147,7 +150,7 @@ fn check_feeds() -> Result<()> {
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     let mut quotes = 0;
     let mut seen = std::collections::HashSet::new();
-    while std::time::Instant::now() < deadline && (seen.len() < 4 || pending > 0) {
+    while std::time::Instant::now() < deadline && (seen.len() < 4 || pending > 0 || !book_seen) {
         match hub.updates.recv_timeout(Duration::from_millis(500)) {
             Ok(data::Update::Quote { symbol, price, change_pct, source }) => {
                 quotes += 1;
@@ -156,6 +159,26 @@ fn check_feeds() -> Result<()> {
                 }
             }
             Ok(data::Update::Feed(feed, state)) => println!("  {} feed: {state:?}", feed.name()),
+            Ok(data::Update::BookFeed(state)) => println!("  order book feed: {state:?}"),
+            Ok(data::Update::Book { symbol, book, source }) => {
+                if !book_seen {
+                    book_seen = true;
+                    let (bid, ask) = (book.best_bid().unwrap_or(0.0), book.best_ask().unwrap_or(0.0));
+                    println!(
+                        "  {symbol} order book from {}: {} bids, {} asks, best {bid} / {ask}",
+                        source.name(),
+                        book.bids.len(),
+                        book.asks.len()
+                    );
+                }
+            }
+            Ok(data::Update::Prints { symbol, prints, source }) => {
+                prints_seen += prints.len();
+                if prints_seen == prints.len() {
+                    let p = prints[0];
+                    println!("  {symbol} first trade from {}: {} @ {} ({:?})", source.name(), p.size, p.price, p.side);
+                }
+            }
             Ok(data::Update::KeyCheck { key, result }) => {
                 pending -= 1;
                 let name = if key == KeyName::Finnhub { "Finnhub" } else { "Alpaca" };
@@ -237,6 +260,14 @@ fn check_feeds() -> Result<()> {
         "Stocks: {}",
         if got(&["AAPL", "MSFT"]) { "prices arrived." } else { "no prices. See the messages above." }
     );
+    println!(
+        "Order book: {}",
+        if book_seen {
+            format!("live, {prints_seen} trades seen.")
+        } else {
+            "no order book. See the messages above.".into()
+        }
+    );
     let _ = quotes;
     Ok(())
 }
@@ -250,14 +281,18 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub) -
         // The watchlist or open ticker may have changed, and charts may need
         // loading or refreshing. Both are cheap when nothing changed.
         hub.set_symbols(app.crypto_symbols(), app.stock_symbols());
+        let book = app.book_symbol();
+        let fast = book.is_some();
+        hub.set_book(book);
         app.request_history();
         app.request_news_and_movers();
         for r in app.outbox.drain(..) {
             hub.request(r);
         }
         terminal.draw(|f| ui::draw(f, &mut app))?;
-        // Wake at least 4 times a second so live prices can redraw.
-        if event::poll(Duration::from_millis(250))? {
+        // Wake at least 4 times a second so live prices can redraw, and 10
+        // times a second while the order book is on screen.
+        if event::poll(Duration::from_millis(if fast { 100 } else { 250 }))? {
             match event::read()? {
                 // Windows reports key presses and releases; only act on presses.
                 Event::Key(key) if key.kind == KeyEventKind::Press => app.on_key(key),
@@ -435,6 +470,124 @@ mod tests {
         app.on_update(Update::Movers(Ok(Movers { gainers: vec![gainer], losers: vec![] })));
         let screen = render(170, 45, &mut app);
         assert!(screen.contains("Movers · US market") && screen.contains("ZZUP"));
+    }
+
+    /// A live BTC book and a few trades, as the feed would send them.
+    fn feed_btc_book(app: &mut App) {
+        use crate::data::book::{Book, Level, Print, Side};
+        use crate::data::{FeedState, Source, Update};
+        app.ticker = "BTC".into();
+        app.on_update(Update::BookFeed(FeedState::Live(Source::Binance)));
+        let lvl = |price: f64, size: f64| Level { price, size };
+        let bids = (0..20).map(|i| lvl(96420.10 - i as f64 * 0.5, 0.2 + (i % 5) as f64 * 0.7)).collect();
+        let mut asks: Vec<Level> =
+            (0..20).map(|i| lvl(96420.20 + i as f64 * 0.5, 0.1 + (i % 4) as f64 * 0.9)).collect();
+        asks[3].size = 12.5; // a wall of sellers
+        let book = Book { bids, asks, full_depth: true };
+        app.on_update(Update::Book { symbol: "BTC".into(), book, source: Source::Binance });
+        let prints = (0..40)
+            .map(|i| Print {
+                price: 96420.10 + (i % 3) as f64 * 0.1,
+                size: if i == 39 { 4.2 } else { 0.01 + (i % 7) as f64 * 0.02 },
+                time_ms: 1_796_270_000_000 + i * 350,
+                side: if i % 3 == 0 { Side::Sell } else { Side::Buy },
+            })
+            .collect();
+        app.on_update(Update::Prints { symbol: "BTC".into(), prints, source: Source::Binance });
+
+        // A year of daily candles for the chart above it.
+        use crate::app::{Chart, ChartState};
+        use crate::data::history::{Candle, History};
+        let mut seed = 11u64;
+        let mut rand = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5
+        };
+        let mut price = 68_000.0;
+        let candles: Vec<Candle> = (0..420)
+            .map(|i| {
+                let o = price;
+                price *= 1.0 + rand() * 0.05 + 0.0009;
+                let (h, l) = (o.max(price) * (1.0 + rand().abs() * 0.02), o.min(price) * (1.0 - rand().abs() * 0.02));
+                Candle { t: 1_764_000_000 + i * 86_400, o, h, l, c: price, v: 2e4 * (1.0 + rand().abs() * 2.0) }
+            })
+            .collect();
+        for range in [command::Range::Year1, command::Range::Day1] {
+            let state = ChartState::Ready(History { candles: candles.clone(), source: Source::Binance });
+            app.charts.insert(("BTC".into(), range), Chart { state, at: std::time::Instant::now() });
+        }
+    }
+
+    #[test]
+    fn order_book_draws_under_the_chart() {
+        let mut app = App::new(Config::default());
+        feed_btc_book(&mut app);
+        assert_eq!(app.book_symbol().as_deref(), Some("BTC"));
+        for (w, h) in [(170, 45), (120, 35)] {
+            let screen = render(w, h, &mut app);
+            println!("--- {w}x{h} ---\n{screen}");
+            assert!(screen.contains("Order book · BTC · Binance"), "{w}x{h}");
+            assert!(screen.contains("96,420.10") && screen.contains("── spread"), "{w}x{h}");
+            assert!(screen.contains("Buyers") && screen.contains("Sellers"), "{w}x{h}");
+            assert!(screen.contains("Key stats") && screen.contains("News"), "{w}x{h}");
+        }
+        // The newest trade is on top and the big one is marked.
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("4.2000 ▼ ◆"), "{screen}");
+        // Another ticker drops BTC's data rather than showing it under the wrong name.
+        app.run("ETH");
+        assert!(app.order_flow().is_none());
+        let screen = render(160, 40, &mut app);
+        assert!(screen.contains("Order book · ETH") && screen.contains("Waiting for the order book"));
+    }
+
+    #[test]
+    fn stocks_show_best_bid_and_ask_not_a_fake_ladder() {
+        use crate::data::book::{Book, Level, Print, Side};
+        use crate::data::{Feed, FeedState, Source, Update};
+        let mut app = App::new(Config::default());
+        // Without keys there is nothing to show yet, and it says why.
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Yahoo)));
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("need a free Alpaca key"), "{screen}");
+
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        let book = Book {
+            bids: vec![Level { price: 231.39, size: 300.0 }],
+            asks: vec![Level { price: 231.42, size: 200.0 }],
+            full_depth: false,
+        };
+        app.on_update(Update::Book { symbol: "AAPL".into(), book, source: Source::Alpaca });
+        // Trades arrive without a side: at the ask is a buy, at the bid a sell.
+        let print = |price| Print { price, size: 100.0, time_ms: 1_796_270_000_000, side: Side::Unknown };
+        let prints = vec![print(231.39), print(231.42)];
+        app.on_update(Update::Prints { symbol: "AAPL".into(), prints, source: Source::Alpaca });
+        let sides: Vec<Side> = app.order_flow().unwrap().prints.iter().map(|p| p.side).collect();
+        assert_eq!(sides, [Side::Buy, Side::Sell]);
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Quotes & trades · AAPL · Alpaca IEX"));
+        assert!(screen.contains("231.39 × 300") && screen.contains("231.42 × 200"));
+        assert!(screen.contains("IEX's best bid and ask only"));
+        assert!(!screen.contains("Price  Size"), "no ladder header for a one-level book");
+    }
+
+    #[test]
+    fn order_book_in_its_own_window() {
+        let mut app = App::new(Config::default());
+        app.set_solo(app::Panel::Book);
+        feed_btc_book(&mut app);
+        let screen = render(80, 24, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Order book · BTC") && !screen.contains("Watchlist"));
+        assert_eq!(app::Panel::parse("depth"), Some(app::Panel::Book));
+        // Typing another ticker keeps this window on the order book.
+        app.run("SOL");
+        assert_eq!(app.focus, app::Panel::Book);
+        // Other one-panel windows don't stream a book.
+        let mut news = App::new(Config::default());
+        news.set_solo(app::Panel::News);
+        assert_eq!(news.book_symbol(), None);
     }
 
     #[test]

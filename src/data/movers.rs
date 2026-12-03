@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     fn snap(symbol: &str, price: f64, prev: f64, vol: f64) -> Snap {
-        Snap { symbol: symbol.into(), price, prev, iex_volume: vol }
+        Snap { symbol: symbol.into(), price, prev, iex_volume: vol, quote: None }
     }
 
     #[test]

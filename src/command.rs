@@ -65,6 +65,8 @@ pub enum Command {
     Compare(Vec<String>),
     Crypto(String),
     Movers,
+    /// The order book and live trades, for a ticker or the open one.
+    Book(Option<String>),
     Theme(String),
     /// "candles" or "line"; checked by the app.
     View(String),
@@ -105,6 +107,7 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "compare", alias: "cmp", usage: "compare AAPL MSFT", about: "Overlay two or more charts" },
     Spec { name: "crypto", alias: "c", usage: "crypto BTC", about: "Open a crypto pair" },
     Spec { name: "movers", alias: "mov", usage: "movers", about: "Top gainers and losers" },
+    Spec { name: "book", alias: "ob", usage: "book BTC", about: "Live order book and trades (under the chart)" },
     Spec { name: "view", alias: "v", usage: "view line", about: "Chart as candles or a line" },
     Spec {
         name: "study",
@@ -176,6 +179,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some("compare") => Err(ParseError("Compare needs two tickers: compare AAPL MSFT".into())),
         Some("crypto") => Ok(Command::Crypto(need_ticker("crypto BTC")?)),
         Some("movers") => Ok(Command::Movers),
+        Some("book") => Ok(Command::Book(args.first().map(|t| t.to_ascii_uppercase()))),
         Some("theme") => {
             Ok(Command::Theme(args.first().map(|s| s.to_ascii_lowercase()).unwrap_or_else(|| "dark".into())))
         }
@@ -325,6 +329,7 @@ mod tests {
         assert_eq!(parse("gp msft 5d"), Ok(Command::Chart("MSFT".into(), Range::Day5)));
         assert_eq!(parse("chart msft"), Ok(Command::Chart("MSFT".into(), Range::Year1)));
         assert_eq!(parse("n"), Ok(Command::News(None)));
+        assert_eq!(parse("ob eth"), Ok(Command::Book(Some("ETH".into()))));
     }
 
     #[test]
