@@ -605,6 +605,11 @@ mod tests {
                     rnd: Some(r * 0.14),
                     cash_ops: Some(r * 0.24),
                     capex: Some(r * 0.06),
+                    buybacks: Some(r * (0.05 + i as f64 * 0.004)),
+                    dividends: Some(0.35e9 + i as f64 * 0.01e9),
+                    shares: Some(2.52e9 - i as f64 * 0.009e9),
+                    cash: Some(9e9 + i as f64 * 0.45e9),
+                    debt: Some(12e9 - i as f64 * 0.25e9),
                     derived: e.ends_with("12-31"),
                 }
             })
@@ -643,6 +648,21 @@ mod tests {
                 .enumerate()
                 .map(|(i, (a, e))| Surprise { period: d(ends[11 + i]), actual: a, estimate: e })
                 .collect(),
+            ratings: (0..6)
+                .map(|m| Ratings {
+                    month: d(&format!("2026-{:02}-01", 7 + m)),
+                    strong_buy: 9 + m,
+                    buy: 14 + m / 2,
+                    hold: 8 - m.min(3),
+                    sell: 2,
+                    strong_sell: 1 - m.min(1),
+                })
+                .collect(),
+            insiders: vec![
+                InsiderTrade { name: "Lee Morgan (CEO)".into(), date: d("2026-11-18"), shares: -40_000.0, price: Some(90.1) },
+                InsiderTrade { name: "Park Robin (director)".into(), date: d("2026-11-10"), shares: 5_000.0, price: Some(84.0) },
+                InsiderTrade { name: "Diaz Sam (CFO)".into(), date: d("2026-09-02"), shares: -12_000.0, price: Some(78.5) },
+            ],
             filings_url: "https://www.sec.gov/".into(),
             notes: Vec::new(),
         };
