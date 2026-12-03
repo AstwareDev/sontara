@@ -128,6 +128,8 @@ pub struct Gfx {
     /// Areas covered by popups this frame. Panels under them draw text, so
     /// the popup stays readable.
     pub avoid: Vec<Rect>,
+    /// The panel colour pictures are painted on (set by `ui` each frame).
+    pub paper: std::cell::Cell<(u8, u8, u8)>,
     pictures: RefCell<Vec<Picture>>,
 }
 
@@ -137,7 +139,13 @@ const DEFAULT_CELL: (u16, u16) = (10, 20);
 
 impl Gfx {
     pub fn new(protocol: Protocol) -> Self {
-        Self { protocol, cell: DEFAULT_CELL, avoid: Vec::new(), pictures: RefCell::new(Vec::new()) }
+        Self {
+            protocol,
+            cell: DEFAULT_CELL,
+            avoid: Vec::new(),
+            paper: std::cell::Cell::new((18, 17, 27)),
+            pictures: RefCell::new(Vec::new()),
+        }
     }
 
     pub fn text() -> Self {
@@ -170,7 +178,13 @@ impl Gfx {
         if w > 8192 || h > 8192 {
             return None;
         }
-        Pixmap::new(w, h).map(|p| Canvas { pixmap: p, scale: (self.cell.1 as f32 / 20.0).max(1.0) })
+        Pixmap::new(w, h).map(|mut p| {
+            // Painted onto the panel colour, so the picture blends in with
+            // the panel around it whatever the terminal's own background.
+            let (r, g, b) = self.paper.get();
+            p.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
+            Canvas { pixmap: p, scale: (self.cell.1 as f32 / 20.0).max(1.0), paper: (r, g, b) }
+        })
     }
 
     /// Shows `canvas` over `area`, and keeps ratatui from writing there.
@@ -178,7 +192,11 @@ impl Gfx {
         let area = area.intersection(buf.area);
         for y in area.top()..area.bottom() {
             for x in area.left()..area.right() {
+                // Keep the panel's background behind the picture, so its
+                // see-through parts match the rest of the panel.
+                let bg = buf[(x, y)].bg;
                 buf[(x, y)].reset();
+                buf[(x, y)].set_bg(bg);
                 buf[(x, y)].set_diff_option(CellDiffOption::Skip);
             }
         }
@@ -198,6 +216,8 @@ impl Gfx {
 pub struct Canvas {
     pub pixmap: Pixmap,
     pub scale: f32,
+    /// The colour it was painted onto.
+    pub paper: (u8, u8, u8),
 }
 
 /// A colour with transparency, from a theme colour.
@@ -657,8 +677,8 @@ mod tests {
 
     #[test]
     fn sixel_output_is_well_formed() {
-        let mut c = Canvas { pixmap: Pixmap::new(20, 13).unwrap(), scale: 1.0 };
-        c.rect(2.0, 2.0, 8.0, 8.0, rgba(Color::Rgb(255, 170, 0), 1.0));
+        let mut c = Canvas { pixmap: Pixmap::new(20, 13).unwrap(), scale: 1.0, paper: (0, 0, 0) };
+        c.rect(2.0, 2.0, 8.0, 8.0, rgba(Color::Rgb(154, 134, 255), 1.0));
         c.polyline(&[(0.0, 12.0), (19.0, 0.0)], 1.0, rgba(Color::Rgb(38, 208, 124), 1.0), None);
         let s = String::from_utf8(sixel(&c.pixmap, (20, 20, 20))).unwrap();
         assert!(s.starts_with("\x1bP0;1;0q\"1;1;20;13#0;2;"));
@@ -668,7 +688,7 @@ mod tests {
 
     #[test]
     fn depth_chart_draws_both_sides() {
-        let mut c = Canvas { pixmap: Pixmap::new(100, 40).unwrap(), scale: 1.0 };
+        let mut c = Canvas { pixmap: Pixmap::new(100, 40).unwrap(), scale: 1.0, paper: (0, 0, 0) };
         let bids = [(99.0, 5.0), (98.0, 10.0)];
         let asks = [(101.0, 4.0), (102.0, 12.0)];
         depth_chart(&mut c, &bids, &asks, Color::Green, Color::Red);

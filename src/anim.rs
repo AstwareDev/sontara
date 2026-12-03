@@ -2,10 +2,11 @@
 //!
 //! - A price flashes green or red for a moment when it ticks up or down.
 //! - A chart sweeps in from the left when it opens or changes range.
-//! - The focused panel's border fades in to amber.
+//! - The focused panel's border fades in to violet.
+//! - Tabs fade in when switched; the palette slides down; messages
+//!   slide in on the status bar, then settle.
 //! - The ticker tape scrolls when it is wider than the window.
 //! - Order book sizes flash when they change; new trades glow as they land.
-//! - A short start-up screen with the Sontara wordmark.
 //!
 //! Everything here is time-based and only says "how far along" something
 //! is (0 to 1); drawing code in `ui` turns that into colours. Turned off,
@@ -23,8 +24,6 @@ pub const FLASH: Duration = Duration::from_millis(900);
 pub const REVEAL: Duration = Duration::from_millis(520);
 /// How long a focused border takes to fade in.
 pub const FOCUS: Duration = Duration::from_millis(220);
-/// How long the start-up screen shows (any key skips it).
-pub const SPLASH: Duration = Duration::from_millis(1700);
 /// Ticker tape speed when it scrolls, in cells per second.
 pub const TAPE_SPEED: f32 = 7.0;
 
@@ -42,8 +41,6 @@ pub struct Anim {
     /// Off: every animation reads as done.
     pub on: bool,
     started: Instant,
-    /// When the start-up screen ends, if it is showing.
-    splash_until: Option<Instant>,
     ticks: HashMap<String, Tick>,
     chart: Option<ChartKey>,
     chart_at: Instant,
@@ -66,7 +63,6 @@ impl Anim {
         Self {
             on: false,
             started: long_ago,
-            splash_until: None,
             ticks: HashMap::new(),
             chart: None,
             chart_at: long_ago,
@@ -88,29 +84,6 @@ impl Anim {
             Some(v) if matches!(v.as_str(), "1" | "on" | "true" | "yes") => true,
             _ => setting,
         }
-    }
-
-    pub fn show_splash(&mut self) {
-        if self.on {
-            self.splash_until = Some(Instant::now() + SPLASH);
-        }
-    }
-
-    /// How far along the start-up screen is (0 to 1), while it shows.
-    pub fn splash(&self, now: Instant) -> Option<f32> {
-        let until = self.splash_until?;
-        if !self.on || now >= until {
-            return None;
-        }
-        let left = until.duration_since(now).as_secs_f32();
-        Some((1.0 - left / SPLASH.as_secs_f32()).clamp(0.0, 1.0))
-    }
-
-    /// Ends the start-up screen. True if it was showing.
-    pub fn skip_splash(&mut self) -> bool {
-        let showing = self.splash(Instant::now()).is_some();
-        self.splash_until = None;
-        showing
     }
 
     /// A new price for `symbol`. Remembers which way it moved.
@@ -170,6 +143,15 @@ impl Anim {
         ease_out_cubic(progress(now.saturating_duration_since(self.focus_at), FOCUS))
     }
 
+    /// How far a transition that started `at` is, 0 to 1, eased. Off:
+    /// always finished.
+    pub fn since(&self, at: Instant, total: Duration, now: Instant) -> f32 {
+        if !self.on {
+            return 1.0;
+        }
+        ease_out_cubic(progress(now.saturating_duration_since(at), total))
+    }
+
     /// Seconds since start, for things that move all the time.
     pub fn clock(&self, now: Instant) -> f32 {
         now.saturating_duration_since(self.started).as_secs_f32()
@@ -189,8 +171,7 @@ impl Anim {
         if !self.on {
             return false;
         }
-        self.splash(now).is_some()
-            || self.reveal(now) < 1.0
+        self.reveal(now) < 1.0
             || self.focus(now) < 1.0
             || self.ticks.values().any(|t| now.saturating_duration_since(t.at) < FLASH)
     }
@@ -205,10 +186,6 @@ impl Anim {
 /// Test helpers: put an animation at a chosen point in time.
 #[cfg(test)]
 impl Anim {
-    pub fn set_splash(&mut self, p: f32) {
-        self.splash_until = Some(Instant::now() + SPLASH.mul_f32(1.0 - p.clamp(0.0, 1.0)));
-    }
-
     pub fn set_reveal(&mut self, elapsed: Duration) {
         self.chart_at = Instant::now().checked_sub(elapsed).unwrap_or(self.chart_at);
     }
@@ -298,19 +275,5 @@ mod tests {
         assert!(Anim::wanted(false, Some("1".into())));
         assert!(Anim::wanted(true, None));
         assert!(Anim::wanted(true, Some("maybe".into())));
-    }
-
-    #[test]
-    fn splash_runs_then_ends() {
-        let mut a = Anim::new(true);
-        a.show_splash();
-        let now = Instant::now();
-        assert!(a.splash(now).is_some());
-        assert_eq!(a.splash(now + SPLASH), None);
-        assert!(a.skip_splash());
-        assert_eq!(a.splash(now), None);
-        let mut off = Anim::off();
-        off.show_splash();
-        assert_eq!(off.splash(now), None);
     }
 }
