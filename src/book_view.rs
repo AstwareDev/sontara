@@ -1,0 +1,369 @@
+//! Drawing the order book panel (a child of `ui`, so it shares its theme).
+//!
+//! Left: the ladder. Sellers' asks on top (cheapest nearest the middle),
+//! the spread in the middle, buyers' bids below. A thin bar after each
+//! level shows how much is waiting there, so walls of orders stand out.
+//! Right: time and sales, the newest trade on top, green when a buyer paid
+//! the ask and red when a seller hit the bid. Bottom: who has been more
+//! aggressive over the last few hundred trades.
+//!
+//! US stocks on free data have no ladder, only the best bid and ask on IEX,
+//! and the panel says so instead of drawing a fake one.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Wrap};
+
+use super::Theme;
+use crate::app::{App, MAX_PRINTS, OrderFlow, format_money};
+use crate::candles::short_number;
+use crate::data::book::{Book, Level, Print, Side};
+use crate::data::{Feed, FeedState, Source, crypto};
+
+pub fn title(app: &App) -> Line<'static> {
+    let crypto = crypto::is_crypto(&app.ticker);
+    let source = app.order_flow().and_then(|f| f.book_source.or(f.print_source));
+    let what = if crypto { "Order book" } else { "Quotes & trades" };
+    match source {
+        Some(Source::Alpaca) => Line::from(format!(" {what} · {} · Alpaca IEX ", app.ticker)),
+        Some(s) => Line::from(format!(" {what} · {} · {} ", app.ticker, s.name())),
+        None => Line::from(format!(" {what} · {} ", app.ticker)),
+    }
+}
+
+pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    if area.height < 3 || area.width < 20 {
+        return;
+    }
+    let flow = app.order_flow();
+    let share = flow.and_then(OrderFlow::buy_share);
+    let pressure_h = u16::from(share.is_some() && area.height >= 8);
+    let [body, pressure] = Layout::vertical([Constraint::Min(2), Constraint::Length(pressure_h)]).areas(area);
+
+    // Nothing yet: one message across the panel.
+    if flow.is_none_or(|f| f.book.is_none() && f.prints.is_empty()) {
+        let msg = waiting_text(app, true);
+        return f.render_widget(Paragraph::new(msg.styled(t)).wrap(Wrap { trim: true }), body);
+    }
+
+    // Side by side when there is room, else the ladder over the tape. The
+    // tape takes what its columns need; the ladder and its bars get the rest.
+    let tape_w = flow.map_or(30, tape_width);
+    let (ladder, tape) = if body.width >= tape_w + 24 {
+        let [l, gap, r] =
+            Layout::horizontal([Constraint::Min(24), Constraint::Length(2), Constraint::Length(tape_w)]).areas(body);
+        for y in gap.y..gap.bottom() {
+            f.buffer_mut()[(gap.x, y)].set_symbol("│").set_fg(t.border);
+        }
+        (l, r)
+    } else {
+        let [l, r] = Layout::vertical([Constraint::Percentage(55), Constraint::Min(3)]).areas(body);
+        (l, r)
+    };
+
+    match flow.and_then(|f| f.book.as_ref()) {
+        Some(b) if b.full_depth => draw_ladder(f, b, t, ladder),
+        Some(b) => draw_top(f, b, flow.and_then(|f| f.book_at), t, ladder),
+        None => {
+            let msg = waiting_text(app, true);
+            f.render_widget(Paragraph::new(msg.styled(t)).wrap(Wrap { trim: true }), ladder);
+        }
+    }
+    match flow.filter(|f| !f.prints.is_empty()) {
+        Some(fl) => draw_tape(f, fl, t, tape),
+        None => {
+            let msg = waiting_text(app, false);
+            f.render_widget(Paragraph::new(msg.styled(t)).wrap(Wrap { trim: true }), tape);
+        }
+    }
+    if let (Some(share), 1) = (share, pressure_h) {
+        let n = flow.map_or(0, |f| f.prints.len());
+        f.render_widget(pressure_line(share, n, pressure.width, t), pressure);
+    }
+}
+
+/// What to say while there is no book (or no trades), depending on the
+/// feed that would send them.
+enum Waiting {
+    Dim(String),
+    Bad(String),
+}
+
+impl Waiting {
+    fn styled(self, t: &Theme) -> Vec<Line<'static>> {
+        match self {
+            Waiting::Dim(s) => vec![Line::styled(s, t.dim)],
+            Waiting::Bad(s) => vec![Line::styled(s, Style::new().fg(t.down))],
+        }
+    }
+}
+
+fn waiting_text(app: &App, book: bool) -> Waiting {
+    if crypto::is_crypto(&app.ticker) {
+        return match &app.book_feed {
+            Some(FeedState::Down(msg)) => Waiting::Bad(msg.clone()),
+            Some(FeedState::Connecting(s)) => Waiting::Dim(format!("Connecting to {}…", s.name())),
+            _ if book => Waiting::Dim("Waiting for the order book…".into()),
+            _ => Waiting::Dim("Waiting for trades…".into()),
+        };
+    }
+    match app.feeds.get(&Feed::Stocks) {
+        Some(FeedState::Live(Source::Alpaca)) if book => Waiting::Dim(
+            "Waiting for a quote from IEX. Outside US market hours there may be none until the open.".into(),
+        ),
+        Some(FeedState::Live(Source::Alpaca | Source::Finnhub)) if !book => {
+            Waiting::Dim("No trades yet. Stocks trade 9:30 to 16:00 New York time.".into())
+        }
+        Some(FeedState::Live(Source::Finnhub)) => Waiting::Dim(
+            "Finnhub sends trades, not bids and asks. Free Alpaca keys add the best bid and ask (type keys).".into(),
+        ),
+        Some(FeedState::Live(Source::Yahoo)) | None if book => Waiting::Dim(
+            "Bids, asks and live trades for stocks need a free Alpaca key (or Finnhub for trades). Type keys to add one."
+                .into(),
+        ),
+        Some(FeedState::Live(_)) | None => Waiting::Dim(String::new()),
+        Some(FeedState::Connecting(s)) => Waiting::Dim(format!("Connecting to {}…", s.name())),
+        Some(FeedState::Down(msg)) => Waiting::Bad(msg.clone()),
+    }
+}
+
+/// The full ladder: asks above, spread, bids below.
+fn draw_ladder(f: &mut Frame, b: &Book, t: &Theme, area: Rect) {
+    let per_side = (area.height.saturating_sub(2) / 2) as usize;
+    if per_side == 0 {
+        return;
+    }
+    let asks: Vec<&Level> = b.asks.iter().take(per_side).collect();
+    let bids: Vec<&Level> = b.bids.iter().take(per_side).collect();
+    let shown = || asks.iter().chain(bids.iter());
+    let dp = size_decimals(shown().map(|l| &l.size));
+    let pw = shown().map(|l| book_price(l.price).len()).max().unwrap_or(6).max(5);
+    let sw = shown().map(|l| size(l.size, dp).len()).max().unwrap_or(4).max(4);
+    let max = shown().map(|l| l.size).fold(0.0, f64::max);
+    let bar_w = (area.width as usize).saturating_sub(pw + sw + 3);
+
+    let row = |l: &Level, best: bool, color, bar_color| {
+        let mut style = Style::new().fg(color);
+        if best {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        let frac = if max > 0.0 { l.size / max } else { 0.0 };
+        Line::from(vec![
+            Span::styled(format!("{:>pw$}", book_price(l.price)), style),
+            Span::styled(format!(" {:>sw$}  ", size(l.size, dp)), Style::new().fg(t.text)),
+            Span::styled(bar(frac, bar_w), Style::new().fg(bar_color)),
+        ])
+    };
+
+    let mut lines = vec![Line::styled(format!("{:>pw$} {:>sw$}", "Price", "Size"), t.dim)];
+    // Leave blank rows above the asks when the book is thin, so the
+    // spread stays in the middle.
+    lines.extend((asks.len()..per_side).map(|_| Line::raw("")));
+    for (i, l) in asks.iter().enumerate().rev() {
+        lines.push(row(l, i == 0, t.down, t.vol_down));
+    }
+    lines.push(spread_line(b, t));
+    for (i, l) in bids.iter().enumerate() {
+        lines.push(row(l, i == 0, t.up, t.vol_up));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+fn spread_line(b: &Book, t: &Theme) -> Line<'static> {
+    match (b.best_bid(), b.best_ask()) {
+        (Some(bid), Some(ask)) => {
+            let spread = ask - bid;
+            let mid = (ask + bid) / 2.0;
+            let dp = price_decimals(mid);
+            Line::from(vec![
+                Span::styled("── spread ", t.dim),
+                Span::styled(format!("{spread:.dp$}"), Style::new().fg(t.accent)),
+                Span::styled(format!(" · {:.3}% ──", spread / mid * 100.0), t.dim),
+            ])
+        }
+        _ => Line::styled("── one side of the book is empty ──", t.dim),
+    }
+}
+
+/// Stocks on free data: the best bid and ask on IEX, with their sizes.
+fn draw_top(f: &mut Frame, b: &Book, at: Option<std::time::Instant>, t: &Theme, area: Rect) {
+    let half = (area.width as usize / 2).saturating_sub(1).max(10);
+    let dp = size_decimals(b.bids.iter().chain(&b.asks).map(|l| &l.size));
+    let side = |l: Option<&Level>| match l {
+        Some(l) => format!("{} × {}", book_price(l.price), size(l.size, dp)),
+        None => "none".into(),
+    };
+    let (bs, asz) = (b.bids.first().map_or(0.0, |l| l.size), b.asks.first().map_or(0.0, |l| l.size));
+    let max = bs.max(asz);
+    let frac = |s: f64| if max > 0.0 { s / max } else { 0.0 };
+    let mut lines = vec![
+        Line::from(vec![Span::styled(format!("{:<half$}", "Bid"), t.dim), Span::styled("Ask", t.dim)]),
+        Line::from(vec![
+            Span::styled(format!("{:<half$}", side(b.bids.first())), Style::new().fg(t.up).bold()),
+            Span::styled(side(b.asks.first()), Style::new().fg(t.down).bold()),
+        ]),
+        Line::from(vec![
+            Span::styled(format!("{:<half$}", bar(frac(bs), half.saturating_sub(2))), t.vol_up),
+            Span::styled(bar(frac(asz), half.saturating_sub(2)), t.vol_down),
+        ]),
+        spread_line(b, t),
+    ];
+    if let Some(at) = at {
+        let secs = at.elapsed().as_secs();
+        let age = if secs < 2 { "quote just now".to_string() } else { format!("quote {secs}s ago") };
+        lines.push(Line::styled(age, t.dim));
+    }
+    lines.push(Line::styled(
+        "IEX's best bid and ask only: free stock data has no deeper book. Crypto shows the full ladder.",
+        t.dim,
+    ));
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), area);
+}
+
+/// Time and sales, newest first. Trades several times the usual size are
+/// marked ◆ so block trades jump out.
+fn draw_tape(f: &mut Frame, flow: &OrderFlow, t: &Theme, area: Rect) {
+    let rows = area.height.saturating_sub(1) as usize;
+    let shown: Vec<&Print> = flow.prints.iter().take(rows).collect();
+    let avg = flow.prints.iter().map(|p| p.size).sum::<f64>() / flow.prints.len().max(1) as f64;
+    let dp = size_decimals(shown.iter().map(|p| &p.size));
+    let pw = shown.iter().map(|p| book_price(p.price).len()).max().unwrap_or(6).max(5);
+    let sw = shown.iter().map(|p| size(p.size, dp).len()).max().unwrap_or(4).max(4);
+    let mut lines = vec![Line::styled(format!("{:<8}  {:>pw$} {:>sw$}", "Time", "Price", "Size"), t.dim)];
+    for p in shown {
+        let (arrow, color) = match p.side {
+            Side::Buy => ("▲", t.up),
+            Side::Sell => ("▼", t.down),
+            Side::Unknown => (" ", t.text),
+        };
+        let big = flow.prints.len() >= 20 && p.size >= avg * 4.0;
+        let when = chrono::DateTime::from_timestamp_millis(p.time_ms)
+            .map(|d| d.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
+            .unwrap_or_default();
+        let mut size_style = Style::new().fg(t.text);
+        if big {
+            size_style = size_style.fg(t.accent).add_modifier(Modifier::BOLD);
+        }
+        lines.push(Line::from(vec![
+            Span::styled(format!("{when:<8}  "), t.dim),
+            Span::styled(format!("{:>pw$}", book_price(p.price)), Style::new().fg(color)),
+            Span::styled(format!(" {:>sw$}", size(p.size, dp)), size_style),
+            Span::styled(format!(" {arrow}"), Style::new().fg(color)),
+            Span::styled(if big { " ◆" } else { "" }, Style::new().fg(t.accent)),
+        ]));
+    }
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// Columns of the tape: time, price, size, arrow and the ◆ mark.
+fn tape_width(flow: &OrderFlow) -> u16 {
+    let recent = || flow.prints.iter().take(60);
+    let dp = size_decimals(recent().map(|p| &p.size));
+    let pw = recent().map(|p| book_price(p.price).len()).max().unwrap_or(6).max(5);
+    let sw = recent().map(|p| size(p.size, dp).len()).max().unwrap_or(4).max(4);
+    (8 + 2 + pw + 1 + sw + 4) as u16
+}
+
+/// "Buyers 62% ━━━━━━━━╸──── 38% Sellers · last 300 trades"
+fn pressure_line(share: f64, trades: usize, width: u16, t: &Theme) -> Line<'static> {
+    let buy = (share * 100.0).round() as u32;
+    let label_l = format!("Buyers {buy}% ");
+    let label_r = format!(" {}% Sellers", 100 - buy);
+    let note = format!(" · last {} trades", trades.min(MAX_PRINTS));
+    let fixed = label_l.chars().count() + label_r.chars().count() + note.chars().count();
+    let w = (width as usize).saturating_sub(fixed).clamp(4, 40);
+    let halves = (share * w as f64 * 2.0).round() as usize;
+    let left: String = "━".repeat(halves / 2) + if halves % 2 == 1 { "╸" } else { "" };
+    let right_w = w.saturating_sub(left.chars().count());
+    Line::from(vec![
+        Span::styled(label_l, Style::new().fg(t.up)),
+        Span::styled(left, Style::new().fg(t.up)),
+        Span::styled("─".repeat(right_w), Style::new().fg(t.down)),
+        Span::styled(label_r, Style::new().fg(t.down)),
+        Span::styled(note, t.dim),
+    ])
+}
+
+/// A thin horizontal bar, half a cell at a time: "━━━╸".
+fn bar(frac: f64, width: usize) -> String {
+    let halves = (frac.clamp(0.0, 1.0) * width as f64 * 2.0).round() as usize;
+    let halves = if frac > 0.0 { halves.max(1) } else { 0 };
+    "━".repeat(halves / 2) + if halves % 2 == 1 { "╸" } else { "" }
+}
+
+/// Prices with enough decimals for the instrument: 96,420.10, 231.42,
+/// 2.3415, 0.00001234.
+pub fn book_price(p: f64) -> String {
+    if p.abs() >= 1000.0 {
+        format_money(p)
+    } else {
+        let dp = price_decimals(p);
+        format!("{p:.dp$}")
+    }
+}
+
+/// How many decimals a column of sizes needs, so the column lines up:
+/// none for whole shares, more for small coin amounts.
+fn size_decimals<'a>(sizes: impl Iterator<Item = &'a f64>) -> usize {
+    let mut dp = 0;
+    for &s in sizes {
+        if s >= 1000.0 || s.fract() == 0.0 {
+            continue;
+        }
+        dp = dp.max(if s >= 1.0 {
+            3
+        } else if s >= 0.001 {
+            4
+        } else {
+            6
+        });
+    }
+    dp
+}
+
+/// A size with the column's decimals; very large ones shortened (2.5M).
+fn size(s: f64, dp: usize) -> String {
+    if s >= 100_000.0 { short_number(s) } else { format!("{s:.dp$}") }
+}
+
+/// Decimals that suit a price: 2 for most, more for coins under $10.
+fn price_decimals(p: f64) -> usize {
+    let a = p.abs();
+    if a >= 10.0 {
+        2
+    } else if a >= 1.0 {
+        4
+    } else if a > 0.0 {
+        ((-a.log10()).floor() as usize + 4).min(10)
+    } else {
+        2
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prices_and_sizes_read_well() {
+        assert_eq!(book_price(96420.1), "96,420.10");
+        assert_eq!(book_price(231.42), "231.42");
+        assert_eq!(book_price(2.34151), "2.3415");
+        assert_eq!(book_price(0.0000123456), "0.00001235");
+        assert_eq!(size_decimals([300.0, 100.0].iter()), 0);
+        assert_eq!(size_decimals([1.25, 3.0].iter()), 3);
+        assert_eq!(size_decimals([1.25, 0.0123].iter()), 4);
+        assert_eq!(size(1.0, 4), "1.0000");
+        assert_eq!(size(2_500_000.0, 0), "2.5M");
+    }
+
+    #[test]
+    fn bars_use_half_cells() {
+        assert_eq!(bar(1.0, 4), "━━━━");
+        assert_eq!(bar(0.5, 3), "━╸");
+        assert_eq!(bar(0.01, 10), "╸", "any size shows at least a sliver");
+        assert_eq!(bar(0.0, 10), "");
+    }
+}

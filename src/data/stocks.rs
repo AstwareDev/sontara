@@ -8,6 +8,10 @@
 //! - Stocks don't trade at night or at weekends, so a quiet stream is
 //!   normal. Instead of treating silence as failure, the connection is
 //!   checked with a ping.
+//!
+//! The stream also feeds the order book panel for the stock that is open:
+//! its trades (time and sales) and, on Alpaca, the best bid and ask on IEX.
+//! Free stock feeds don't publish deeper levels.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
@@ -19,8 +23,10 @@ use tokio::time::{interval, sleep, timeout};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Feed, FeedState, Source, Update, alpaca, crypto::friendly, finnhub, keycheck, send, yahoo};
+use super::book::{Book, Print, Side};
+use super::{Feed, FeedState, Source, Update, alpaca, crypto, finnhub, keycheck, send, yahoo};
 use crate::secrets::{self, KeyName};
+use crypto::friendly;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// With no message for this long, send a ping; a second silence means the
@@ -55,6 +61,7 @@ fn sources(keys: &Keys) -> Vec<Source> {
 pub async fn run(
     mut symbols: watch::Receiver<Vec<String>>,
     mut keys_changed: watch::Receiver<u64>,
+    mut book: watch::Receiver<Option<String>>,
     tx: Sender<Update>,
 ) {
     let client = keycheck::client();
@@ -79,7 +86,7 @@ pub async fn run(
                 return;
             }
             let ended = tokio::select! {
-                e = stream(source, &keys, &syms, &client, &tx) => e,
+                e = stream(source, &keys, &syms, &client, &mut book, &tx) => e,
                 c = symbols.changed() => {
                     if c.is_err() { return; }
                     restart = true;
@@ -142,14 +149,36 @@ fn live(tx: &Sender<Update>, source: Source) -> bool {
     send(tx, Update::Feed(Feed::Stocks, FeedState::Live(source))).is_ok()
 }
 
-async fn stream(source: Source, keys: &Keys, syms: &[String], client: &reqwest::Client, tx: &Sender<Update>) -> Ended {
+/// The stock whose order book is on screen, if it is a stock.
+fn book_stock(book: &watch::Receiver<Option<String>>) -> Option<String> {
+    book.borrow().clone().filter(|s| !crypto::is_crypto(s))
+}
+
+/// Sends one trade to the order book panel. Returns false when the app is closing.
+fn print(tx: &Sender<Update>, symbol: &str, price: f64, size: f64, time_ms: i64, source: Source) -> bool {
+    let prints = vec![Print { price, size, time_ms, side: Side::Unknown }];
+    send(tx, Update::Prints { symbol: symbol.to_string(), prints, source }).is_ok()
+}
+
+fn quote(tx: &Sender<Update>, symbol: &str, book: Book) -> bool {
+    send(tx, Update::Book { symbol: symbol.to_string(), book, source: Source::Alpaca }).is_ok()
+}
+
+async fn stream(
+    source: Source,
+    keys: &Keys,
+    syms: &[String],
+    client: &reqwest::Client,
+    book: &mut watch::Receiver<Option<String>>,
+    tx: &Sender<Update>,
+) -> Ended {
     match source {
         Source::Alpaca => match &keys.alpaca {
-            Some((id, secret)) => stream_alpaca(id, secret, syms, client, tx).await,
+            Some((id, secret)) => stream_alpaca(id, secret, syms, client, book, tx).await,
             None => Ended::failed(false, "no keys"),
         },
         Source::Finnhub => match &keys.finnhub {
-            Some(key) => stream_finnhub(key, syms, client, tx).await,
+            Some(key) => stream_finnhub(key, syms, client, book, tx).await,
             None => Ended::failed(false, "no key"),
         },
         _ => poll_yahoo(syms, client, tx).await,
@@ -161,17 +190,26 @@ async fn stream_alpaca(
     secret: &str,
     syms: &[String],
     client: &reqwest::Client,
+    book: &mut watch::Receiver<Option<String>>,
     tx: &Sender<Update>,
 ) -> Ended {
-    // 1. Last price and yesterday's close, so prices show even when the market is shut.
+    // 1. Last price, yesterday's close and the last quote, so prices show
+    //    even when the market is shut.
     let mut prev: HashMap<String, f64> = HashMap::new();
-    match alpaca::snapshots(client, id, secret, syms).await {
+    let mut quoted = book_stock(book);
+    match alpaca::snaps(client, id, secret, syms).await {
         Ok(list) => {
-            for (sym, price, pc) in list {
-                if !emit(tx, &sym, price, pc, Source::Alpaca) {
+            for s in list {
+                if !emit(tx, &s.symbol, s.price, s.prev, Source::Alpaca) {
                     return Ended::closing();
                 }
-                prev.insert(sym, pc);
+                if quoted.as_ref() == Some(&s.symbol)
+                    && let Some(q) = s.quote
+                    && !quote(tx, &s.symbol, q)
+                {
+                    return Ended::closing();
+                }
+                prev.insert(s.symbol, s.prev);
             }
         }
         Err(e) => return Ended::failed(false, e),
@@ -191,7 +229,39 @@ async fn stream_alpaca(
     let mut pinged = false;
     loop {
         let wait = if authed { IDLE } else { CONNECT_TIMEOUT };
-        let msg = match timeout(wait, ws.next()).await {
+        let next = tokio::select! {
+            n = timeout(wait, ws.next()) => n,
+            c = book.changed() => {
+                if c.is_err() {
+                    return Ended::closing();
+                }
+                // Another ticker opened: move the quotes over without
+                // reconnecting (the free plan allows one connection).
+                let want = book_stock(book);
+                if authed && want != quoted {
+                    let msgs = quoted.iter().map(|s| alpaca::quotes_message(false, s))
+                        .chain(want.iter().map(|s| alpaca::quotes_message(true, s)));
+                    for m in msgs.collect::<Vec<_>>() {
+                        if let Err(e) = ws.send(Message::Text(m.into())).await {
+                            return Ended::failed(true, e);
+                        }
+                    }
+                    // The last quote, so the panel isn't empty until the next one.
+                    if let Some(w) = &want
+                        && let Ok(list) = alpaca::snaps(client, id, secret, std::slice::from_ref(w)).await
+                    {
+                        for s in list {
+                            if let Some(q) = s.quote && !quote(tx, &s.symbol, q) {
+                                return Ended::closing();
+                            }
+                        }
+                    }
+                }
+                quoted = want;
+                continue;
+            }
+        };
+        let msg = match next {
             Err(_) if authed && !pinged => {
                 pinged = true;
                 let _ = ws.send(Message::Ping(Vec::new().into())).await;
@@ -216,7 +286,9 @@ async fn stream_alpaca(
             match m {
                 alpaca::Msg::Authenticated => {
                     authed = true;
-                    if let Err(e) = ws.send(Message::Text(alpaca::subscribe_message(syms).into())).await {
+                    quoted = book_stock(book);
+                    let sub = alpaca::subscribe_message(syms, quoted.as_deref());
+                    if let Err(e) = ws.send(Message::Text(sub.into())).await {
                         return Ended::failed(true, e);
                     }
                     if !live(tx, Source::Alpaca) {
@@ -224,9 +296,17 @@ async fn stream_alpaca(
                     }
                 }
                 alpaca::Msg::Error(code) => return Ended::failed(authed, alpaca::error_text(code)),
-                alpaca::Msg::Trade { symbol, price } => {
+                alpaca::Msg::Trade { symbol, price, size, time_ms } => {
                     let pc = prev.get(&symbol).copied().unwrap_or(price);
                     if !emit(tx, &symbol, price, pc, Source::Alpaca) {
+                        return Ended::closing();
+                    }
+                    if quoted.as_ref() == Some(&symbol) && !print(tx, &symbol, price, size, time_ms, Source::Alpaca) {
+                        return Ended::closing();
+                    }
+                }
+                alpaca::Msg::Quote { symbol, book: b } => {
+                    if quoted.as_ref() == Some(&symbol) && !quote(tx, &symbol, b) {
                         return Ended::closing();
                     }
                 }
@@ -236,7 +316,13 @@ async fn stream_alpaca(
     }
 }
 
-async fn stream_finnhub(key: &str, syms: &[String], client: &reqwest::Client, tx: &Sender<Update>) -> Ended {
+async fn stream_finnhub(
+    key: &str,
+    syms: &[String],
+    client: &reqwest::Client,
+    book: &watch::Receiver<Option<String>>,
+    tx: &Sender<Update>,
+) -> Ended {
     let mut prev: HashMap<String, f64> = HashMap::new();
     for sym in syms {
         match finnhub::quote(client, key, sym).await {
@@ -289,9 +375,15 @@ async fn stream_finnhub(key: &str, syms: &[String], client: &reqwest::Client, tx
             Message::Close(_) => return Ended::failed(true, "Finnhub closed the connection"),
             _ => continue,
         };
-        for (sym, price) in finnhub::parse(text.as_str()) {
+        // Finnhub sends trades only (no bids or asks); the order book
+        // panel shows them as time and sales.
+        let shown = book_stock(book);
+        for (sym, price, size, time_ms) in finnhub::parse(text.as_str()) {
             let pc = prev.get(&sym).copied().unwrap_or(price);
             if !emit(tx, &sym, price, pc, Source::Finnhub) {
+                return Ended::closing();
+            }
+            if shown.as_ref() == Some(&sym) && !print(tx, &sym, price, size, time_ms, Source::Finnhub) {
                 return Ended::closing();
             }
         }
