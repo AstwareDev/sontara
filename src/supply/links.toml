@@ -29,6 +29,7 @@ as_of = "2026-01"
 
 [[company]]
 id = "ANTHROPIC"
+country = "US"
 aliases = ["Anthropic"]
 name = "Anthropic"
 role = "AI lab: Claude models"
@@ -37,6 +38,7 @@ note = "Private: no public filings. Every link comes from company announcements.
 
 [[company]]
 id = "OPENAI"
+country = "US"
 aliases = ["OpenAI"]
 name = "OpenAI"
 role = "AI lab: GPT models, ChatGPT"
@@ -45,6 +47,7 @@ note = "Private: no public filings. Commitments are multi-year and some are lett
 
 [[company]]
 id = "XAI"
+country = "US"
 aliases = ["xAI"]
 name = "xAI"
 role = "AI lab: Grok models"
@@ -55,6 +58,7 @@ note = "Private. Its Colossus site in Memphis is described mostly by press repor
 
 [[company]]
 id = "AMZN"
+country = "US"
 aliases = ["Amazon", "AWS", "Amazon Web Services"]
 name = "Amazon (AWS)"
 role = "Cloud, Trainium chips"
@@ -63,6 +67,7 @@ quote = "AMZN"
 
 [[company]]
 id = "MSFT"
+country = "US"
 aliases = ["Microsoft"]
 name = "Microsoft"
 role = "Azure cloud, Copilot"
@@ -71,6 +76,7 @@ quote = "MSFT"
 
 [[company]]
 id = "GOOGL"
+country = "US"
 aliases = ["Google", "Alphabet"]
 name = "Alphabet (Google)"
 role = "Google Cloud, TPUs"
@@ -79,6 +85,7 @@ quote = "GOOGL"
 
 [[company]]
 id = "ORCL"
+country = "US"
 aliases = ["Oracle"]
 name = "Oracle"
 role = "OCI cloud, Stargate sites"
@@ -87,6 +94,7 @@ quote = "ORCL"
 
 [[company]]
 id = "META"
+country = "US"
 aliases = ["Meta Platforms", "Meta"]
 name = "Meta"
 role = "Own AI data centers"
@@ -95,6 +103,7 @@ quote = "META"
 
 [[company]]
 id = "CRWV"
+country = "US"
 aliases = ["CoreWeave"]
 name = "CoreWeave"
 role = "GPU cloud"
@@ -104,6 +113,7 @@ note = "Microsoft was 62% of CoreWeave's 2024 revenue (S-1). Very concentrated."
 
 [[company]]
 id = "NBIS"
+country = "NL"
 aliases = ["Nebius"]
 name = "Nebius"
 role = "GPU cloud"
@@ -112,6 +122,7 @@ quote = "NBIS"
 
 [[company]]
 id = "FLUIDSTACK"
+country = "GB"
 name = "Fluidstack"
 role = "AI data center builder"
 sector = "cloud"
@@ -121,6 +132,7 @@ note = "Private."
 
 [[company]]
 id = "CRUSOE"
+country = "US"
 name = "Crusoe"
 role = "Builds AI campuses (Abilene)"
 sector = "site"
@@ -128,6 +140,7 @@ note = "Private."
 
 [[company]]
 id = "IREN"
+country = "AU"
 name = "IREN"
 role = "Owns powered sites, GPU cloud"
 sector = "site"
@@ -135,6 +148,7 @@ quote = "IREN"
 
 [[company]]
 id = "APLD"
+country = "US"
 name = "Applied Digital"
 role = "Owns and leases AI campuses"
 sector = "site"
@@ -142,6 +156,7 @@ quote = "APLD"
 
 [[company]]
 id = "CORZ"
+country = "US"
 name = "Core Scientific"
 role = "Owns powered sites, hosts GPUs"
 sector = "site"
@@ -149,6 +164,7 @@ quote = "CORZ"
 
 [[company]]
 id = "GLXY"
+country = "US"
 name = "Galaxy Digital"
 role = "Helios campus, Texas"
 sector = "site"
@@ -158,6 +174,7 @@ quote = "GLXY"
 
 [[company]]
 id = "CEG"
+country = "US"
 aliases = ["Constellation Energy"]
 name = "Constellation"
 role = "Largest US nuclear fleet"
@@ -166,6 +183,7 @@ quote = "CEG"
 
 [[company]]
 id = "TLN"
+country = "US"
 aliases = ["Talen"]
 name = "Talen Energy"
 role = "Susquehanna nuclear plant"
@@ -174,6 +192,7 @@ quote = "TLN"
 
 [[company]]
 id = "NEE"
+country = "US"
 aliases = ["NextEra"]
 name = "NextEra Energy"
 role = "Utility, renewables, nuclear"
@@ -182,6 +201,7 @@ quote = "NEE"
 
 [[company]]
 id = "VST"
+country = "US"
 aliases = ["Vistra"]
 name = "Vistra"
 role = "Power generator, nuclear"
@@ -190,6 +210,7 @@ quote = "VST"
 
 [[company]]
 id = "OKLO"
+country = "US"
 name = "Oklo"
 role = "Small nuclear reactors (planned)"
 sector = "power"
@@ -197,6 +218,7 @@ quote = "OKLO"
 
 [[company]]
 id = "KAIROS"
+country = "US"
 name = "Kairos Power"
 role = "Small nuclear reactors (planned)"
 sector = "power"
@@ -204,6 +226,7 @@ note = "Private."
 
 [[company]]
 id = "GEV"
+country = "US"
 aliases = ["GE Vernova"]
 name = "GE Vernova"
 role = "Gas turbines, grid equipment"
@@ -212,6 +235,7 @@ quote = "GEV"
 
 [[company]]
 id = "SEI"
+country = "US"
 name = "Solaris Energy"
 role = "Mobile gas turbines"
 sector = "power"
@@ -219,6 +243,7 @@ quote = "SEI"
 
 [[company]]
 id = "TAIPOWER"
+country = "TW"
 name = "Taipower"
 role = "Taiwan's state utility"
 sector = "power"
@@ -228,6 +253,7 @@ note = "State owned, not listed."
 
 [[company]]
 id = "DELL"
+country = "US"
 aliases = ["Dell"]
 name = "Dell"
 role = "AI servers and racks"
@@ -236,6 +262,7 @@ quote = "DELL"
 
 [[company]]
 id = "SMCI"
+country = "US"
 aliases = ["Super Micro", "Supermicro"]
 name = "Supermicro"
 role = "AI servers and racks"
@@ -244,16 +271,18 @@ quote = "SMCI"
 
 [[company]]
 id = "FOXCONN"
+country = "TW"
 aliases = ["Hon Hai", "Foxconn"]
 name = "Foxconn (Hon Hai)"
-role = "Builds boards and racks"
-sector = "servers"
+role = "Builds iPhones, servers, racks"
+sector = "assembly"
 listing = "2317.TW"
 
 # ── Chips ─────────────────────────────────────────────────────────────
 
 [[company]]
 id = "NVDA"
+country = "US"
 aliases = ["NVIDIA", "Nvidia"]
 name = "NVIDIA"
 role = "GPUs and AI systems"
@@ -263,6 +292,7 @@ note = "Its 10-K names no AI customers: big direct buyers appear only as Custome
 
 [[company]]
 id = "AMD"
+country = "US"
 aliases = ["Advanced Micro Devices", "AMD"]
 name = "AMD"
 role = "GPUs (Instinct), CPUs (EPYC)"
@@ -271,6 +301,7 @@ quote = "AMD"
 
 [[company]]
 id = "AVGO"
+country = "US"
 aliases = ["Broadcom"]
 name = "Broadcom"
 role = "Custom AI chips, networking"
@@ -279,6 +310,7 @@ quote = "AVGO"
 
 [[company]]
 id = "INTC"
+country = "US"
 aliases = ["Intel"]
 name = "Intel"
 role = "CPUs (Xeon), foundry"
@@ -287,6 +319,7 @@ quote = "INTC"
 
 [[company]]
 id = "MRVL"
+country = "US"
 aliases = ["Marvell"]
 name = "Marvell"
 role = "Custom AI chips, networking"
@@ -295,6 +328,7 @@ quote = "MRVL"
 
 [[company]]
 id = "ARM"
+country = "GB"
 aliases = ["Arm Holdings", "Arm Limited", "Arm Ltd"]
 name = "Arm"
 role = "CPU designs it licenses"
@@ -303,16 +337,18 @@ quote = "ARM"
 
 [[company]]
 id = "AAPL"
+country = "US"
 aliases = ["Apple"]
 name = "Apple"
-role = "Devices, own chip designs"
-sector = "chips"
+role = "iPhone, Mac, own chip designs"
+sector = "devices"
 quote = "AAPL"
 
 # ── Memory ────────────────────────────────────────────────────────────
 
 [[company]]
 id = "SKHYNIX"
+country = "KR"
 aliases = ["SK hynix", "SK Hynix"]
 name = "SK hynix"
 role = "HBM memory leader"
@@ -321,6 +357,7 @@ listing = "000660.KS"
 
 [[company]]
 id = "SAMSUNG"
+country = "KR"
 aliases = ["Samsung"]
 name = "Samsung Electronics"
 role = "Memory, foundry"
@@ -329,6 +366,7 @@ listing = "005930.KS"
 
 [[company]]
 id = "MU"
+country = "US"
 aliases = ["Micron"]
 name = "Micron"
 role = "HBM and DRAM"
@@ -339,6 +377,7 @@ quote = "MU"
 
 [[company]]
 id = "TSM"
+country = "TW"
 aliases = ["TSMC", "Taiwan Semiconductor"]
 name = "TSMC"
 role = "Makes most leading-edge chips"
@@ -351,6 +390,7 @@ note = "Makes nearly every leading-edge AI chip. Its largest customer was about 
 
 [[company]]
 id = "ASML"
+country = "NL"
 aliases = ["ASML"]
 name = "ASML"
 role = "Only maker of EUV scanners"
@@ -360,6 +400,7 @@ note = "The world's only supplier of EUV lithography. No leading-edge chip is ma
 
 [[company]]
 id = "AMAT"
+country = "US"
 aliases = ["Applied Materials"]
 name = "Applied Materials"
 role = "Deposition and etch tools"
@@ -368,6 +409,7 @@ quote = "AMAT"
 
 [[company]]
 id = "LRCX"
+country = "US"
 aliases = ["Lam Research"]
 name = "Lam Research"
 role = "Etch and deposition tools"
@@ -376,6 +418,7 @@ quote = "LRCX"
 
 [[company]]
 id = "KLAC"
+country = "US"
 aliases = ["KLA"]
 name = "KLA"
 role = "Inspection and metrology"
@@ -384,6 +427,7 @@ quote = "KLAC"
 
 [[company]]
 id = "TEL"
+country = "JP"
 aliases = ["Tokyo Electron"]
 name = "Tokyo Electron"
 role = "Coaters, etch, deposition"
@@ -392,6 +436,7 @@ listing = "8035.T"
 
 [[company]]
 id = "ZEISS"
+country = "DE"
 aliases = ["Zeiss", "ZEISS"]
 name = "Carl Zeiss SMT"
 role = "EUV mirrors and optics"
@@ -400,6 +445,7 @@ note = "Private (Zeiss foundation). ASML owns 24.9% of Carl Zeiss SMT."
 
 [[company]]
 id = "TRUMPF"
+country = "DE"
 aliases = ["Trumpf", "TRUMPF"]
 name = "Trumpf"
 role = "EUV drive lasers"
@@ -1192,3 +1238,785 @@ strength = "critical"
 confidence = "announced"
 source = "ASML and Trumpf disclosures"
 date = "2024-06"
+
+# ══ Apple's supply chain ══════════════════════════════════════════════
+# Apple publishes a supplier list each year (its top suppliers, about 98%
+# of direct spend) but not what each one makes or how much it buys. What
+# each supplier makes comes from teardowns and press reports unless a
+# filing or announcement says so.
+
+[[company]]
+id = "LGD"
+name = "LG Display"
+role = "OLED and LCD panels"
+sector = "display"
+quote = "LPL"
+listing = "034220.KS"
+country = "KR"
+aliases = ["LG Display"]
+
+[[company]]
+id = "BOE"
+name = "BOE Technology"
+role = "OLED and LCD panels"
+sector = "display"
+listing = "000725.SZ"
+country = "CN"
+aliases = ["BOE"]
+
+[[company]]
+id = "KIOXIA"
+name = "Kioxia"
+role = "NAND flash (ex-Toshiba Memory)"
+sector = "memory"
+listing = "285A.T"
+country = "JP"
+aliases = ["Kioxia", "KIOXIA", "Toshiba Memory"]
+
+[[company]]
+id = "GLW"
+name = "Corning"
+role = "Cover glass, specialty glass"
+sector = "materials"
+quote = "GLW"
+country = "US"
+aliases = ["Corning"]
+
+[[company]]
+id = "SONY"
+name = "Sony"
+role = "Image sensors"
+sector = "components"
+quote = "SONY"
+listing = "6758.T"
+country = "JP"
+aliases = ["Sony"]
+
+[[company]]
+id = "CRUS"
+name = "Cirrus Logic"
+role = "Audio and power chips"
+sector = "chips"
+quote = "CRUS"
+country = "US"
+aliases = ["Cirrus Logic"]
+note = "Apple is the great majority of Cirrus Logic's revenue, so its stock moves with iPhone orders."
+
+[[company]]
+id = "QCOM"
+name = "Qualcomm"
+role = "Modems, Snapdragon chips"
+sector = "chips"
+quote = "QCOM"
+country = "US"
+aliases = ["Qualcomm", "QUALCOMM"]
+
+[[company]]
+id = "SWKS"
+name = "Skyworks"
+role = "RF front-end chips"
+sector = "chips"
+quote = "SWKS"
+country = "US"
+aliases = ["Skyworks"]
+note = "Apple is most of Skyworks' revenue (10-K names Apple)."
+
+[[company]]
+id = "QRVO"
+name = "Qorvo"
+role = "RF front-end chips"
+sector = "chips"
+quote = "QRVO"
+country = "US"
+aliases = ["Qorvo"]
+
+[[company]]
+id = "TXN"
+name = "Texas Instruments"
+role = "Analog and power chips"
+sector = "chips"
+quote = "TXN"
+country = "US"
+aliases = ["Texas Instruments"]
+
+[[company]]
+id = "MURATA"
+name = "Murata"
+role = "Wi-Fi modules, capacitors"
+sector = "components"
+listing = "6981.T"
+country = "JP"
+aliases = ["Murata"]
+
+[[company]]
+id = "AKM"
+name = "Asahi Kasei (AKM)"
+role = "Compass and magnetic sensors"
+sector = "components"
+listing = "3407.T"
+country = "JP"
+aliases = ["Asahi Kasei", "AKM Semiconductor"]
+
+[[company]]
+id = "LGINNOTEK"
+name = "LG Innotek"
+role = "Camera modules"
+sector = "components"
+listing = "011070.KS"
+country = "KR"
+aliases = ["LG Innotek"]
+
+[[company]]
+id = "LARGAN"
+name = "Largan Precision"
+role = "Camera lenses"
+sector = "components"
+listing = "3008.TW"
+country = "TW"
+aliases = ["Largan"]
+
+[[company]]
+id = "COHR"
+name = "Coherent"
+role = "Lasers (VCSELs), optics"
+sector = "components"
+quote = "COHR"
+country = "US"
+aliases = ["Coherent", "II-VI"]
+
+[[company]]
+id = "SUNWODA"
+name = "Sunwoda"
+role = "Battery cells and packs"
+sector = "battery"
+listing = "300207.SZ"
+country = "CN"
+aliases = ["Sunwoda"]
+
+[[company]]
+id = "DESAY"
+name = "Desay Battery"
+role = "Battery packs"
+sector = "battery"
+listing = "000049.SZ"
+country = "CN"
+aliases = ["Desay"]
+
+[[company]]
+id = "TDK"
+name = "TDK (ATL)"
+role = "Battery cells, components"
+sector = "battery"
+listing = "6762.T"
+country = "JP"
+aliases = ["TDK", "Amperex Technology"]
+
+[[company]]
+id = "PEGATRON"
+name = "Pegatron"
+role = "Device assembly"
+sector = "assembly"
+listing = "4938.TW"
+country = "TW"
+aliases = ["Pegatron"]
+
+[[company]]
+id = "LUXSHARE"
+name = "Luxshare Precision"
+role = "iPhone and AirPods assembly"
+sector = "assembly"
+listing = "002475.SZ"
+country = "CN"
+aliases = ["Luxshare"]
+
+[[company]]
+id = "TATA"
+name = "Tata Electronics"
+role = "iPhone assembly in India"
+sector = "assembly"
+country = "IN"
+aliases = ["Tata Electronics"]
+note = "Private, part of the Tata Group."
+
+[[company]]
+id = "GOERTEK"
+name = "Goertek"
+role = "Acoustics, AirPods assembly"
+sector = "assembly"
+listing = "002241.SZ"
+country = "CN"
+aliases = ["Goertek"]
+
+[[company]]
+id = "LENS"
+name = "Lens Technology"
+role = "Cover glass finishing"
+sector = "materials"
+listing = "300433.SZ"
+country = "CN"
+aliases = ["Lens Technology"]
+
+[[company]]
+id = "AMKR"
+name = "Amkor"
+role = "Chip packaging and test"
+sector = "foundry"
+quote = "AMKR"
+country = "US"
+aliases = ["Amkor"]
+
+[[company]]
+id = "MP"
+name = "MP Materials"
+role = "Rare earths and magnets"
+sector = "materials"
+quote = "MP"
+country = "US"
+aliases = ["MP Materials"]
+
+[[company]]
+id = "VZ"
+name = "Verizon"
+role = "US phone carrier"
+sector = "telecom"
+quote = "VZ"
+country = "US"
+aliases = ["Verizon"]
+
+[[company]]
+id = "T"
+name = "AT&T"
+role = "US phone carrier"
+sector = "telecom"
+quote = "T"
+country = "US"
+aliases = ["AT&T"]
+
+[[company]]
+id = "TMUS"
+name = "T-Mobile"
+role = "US phone carrier"
+sector = "telecom"
+quote = "TMUS"
+country = "US"
+aliases = ["T-Mobile"]
+
+# ── Apple: chips ──
+
+[[link]]
+from = "QCOM"
+to = "AAPL"
+part = "Modems and RF"
+what = "5G modems in most iPhones; Apple is moving to its own C1 modems from 2025"
+strength = "major"
+confidence = "filed"
+source = "Qualcomm 10-K names Apple as a customer over 10% of revenue"
+date = "2025-11"
+
+[[link]]
+from = "AVGO"
+to = "AAPL"
+part = "Modems and RF"
+what = "Wireless and RF components under a multi-year agreement (first one about $15B)"
+strength = "major"
+confidence = "filed"
+source = "Broadcom 8-K (2020) and Apple announcement (2023)"
+date = "2023-05"
+
+[[link]]
+from = "SWKS"
+to = "AAPL"
+part = "Modems and RF"
+what = "RF front-end modules for iPhone"
+strength = "major"
+confidence = "filed"
+source = "Skyworks 10-K names Apple as its largest customer"
+share = "most of Skyworks' revenue"
+date = "2024-11"
+
+[[link]]
+from = "QRVO"
+to = "AAPL"
+part = "Modems and RF"
+what = "RF front-end chips for iPhone"
+strength = "minor"
+confidence = "filed"
+source = "Qorvo 10-K names Apple as its largest customer"
+share = "Qorvo's largest customer, over a third of revenue"
+date = "2025-05"
+
+[[link]]
+from = "CRUS"
+to = "AAPL"
+part = "Audio and power chips"
+what = "Audio codecs, amplifiers and power chips in iPhone"
+strength = "major"
+confidence = "filed"
+source = "Cirrus Logic 10-K names Apple"
+share = "the great majority (roughly 85–90%) of Cirrus Logic's revenue"
+date = "2025-05"
+
+[[link]]
+from = "TXN"
+to = "AAPL"
+part = "Audio and power chips"
+what = "Analog and power chips made in Texas and Utah fabs"
+strength = "minor"
+confidence = "announced"
+source = "Apple American Manufacturing Program announcement"
+date = "2025-08"
+
+[[link]]
+from = "SAMSUNG"
+to = "AAPL"
+part = "Chips"
+what = "New chipmaking technology at Samsung's Austin, Texas fab for Apple devices"
+strength = "minor"
+confidence = "announced"
+source = "Apple American Manufacturing Program announcement"
+date = "2025-08"
+
+[[link]]
+from = "AMKR"
+to = "AAPL"
+part = "Chips"
+what = "Packages Apple chips made at TSMC Arizona; Apple is the first and largest customer of Amkor's Arizona plant"
+strength = "minor"
+confidence = "announced"
+source = "Amkor and Apple announcement"
+date = "2023-11"
+
+# ── Apple: displays and glass ──
+
+[[link]]
+from = "SAMSUNG"
+to = "AAPL"
+part = "Displays"
+what = "OLED panels (Samsung Display): the largest supplier of iPhone screens"
+strength = "critical"
+confidence = "reported"
+source = "Industry reports and teardowns"
+date = "2025-09"
+
+[[link]]
+from = "LGD"
+to = "AAPL"
+part = "Displays"
+what = "OLED panels for iPhone Pro models, iPad and Watch"
+strength = "major"
+confidence = "reported"
+source = "Industry reports and teardowns"
+date = "2025-09"
+
+[[link]]
+from = "BOE"
+to = "AAPL"
+part = "Displays"
+what = "OLED panels for some iPhone models"
+strength = "minor"
+confidence = "reported"
+source = "Industry reports"
+date = "2025-09"
+
+[[link]]
+from = "GLW"
+to = "AAPL"
+part = "Glass"
+what = "Ceramic Shield cover glass, made with Apple funding including in Harrodsburg, Kentucky"
+strength = "major"
+confidence = "announced"
+source = "Apple Advanced Manufacturing Fund announcements ($450M in 2021; more in 2025)"
+date = "2025-08"
+
+[[link]]
+from = "LENS"
+to = "AAPL"
+part = "Glass"
+what = "Cuts and finishes cover glass"
+strength = "minor"
+confidence = "reported"
+source = "Press reports"
+date = "2024-09"
+
+# ── Apple: memory ──
+
+[[link]]
+from = "KIOXIA"
+to = "AAPL"
+part = "Memory"
+what = "NAND flash storage"
+strength = "major"
+confidence = "reported"
+source = "Industry reports; Kioxia appears on Apple's supplier list"
+date = "2025-06"
+
+[[link]]
+from = "SAMSUNG"
+to = "AAPL"
+part = "Memory"
+what = "DRAM and NAND flash"
+strength = "major"
+confidence = "reported"
+source = "Industry reports and teardowns"
+date = "2025-06"
+
+[[link]]
+from = "SKHYNIX"
+to = "AAPL"
+part = "Memory"
+what = "DRAM for iPhone and Mac"
+strength = "minor"
+confidence = "reported"
+source = "Industry reports and teardowns"
+date = "2025-06"
+
+[[link]]
+from = "MU"
+to = "AAPL"
+part = "Memory"
+what = "DRAM for iPhone and Mac"
+strength = "minor"
+confidence = "reported"
+source = "Industry reports and teardowns"
+date = "2025-06"
+
+# ── Apple: cameras and sensors ──
+
+[[link]]
+from = "SONY"
+to = "AAPL"
+part = "Cameras and sensors"
+what = "Image sensors for iPhone cameras, a partnership of more than a decade"
+strength = "critical"
+confidence = "announced"
+source = "Apple CEO statement on visiting Sony's Kumamoto plant"
+date = "2022-12"
+
+[[link]]
+from = "LGINNOTEK"
+to = "AAPL"
+part = "Cameras and sensors"
+what = "Camera modules; Apple is LG Innotek's biggest customer"
+strength = "major"
+confidence = "reported"
+source = "Korean press and analyst reports"
+date = "2025-07"
+
+[[link]]
+from = "LARGAN"
+to = "AAPL"
+part = "Cameras and sensors"
+what = "Camera lenses"
+strength = "major"
+confidence = "reported"
+source = "Industry reports"
+date = "2025-06"
+
+[[link]]
+from = "COHR"
+to = "AAPL"
+part = "Cameras and sensors"
+what = "Lasers (VCSELs) for Face ID and LiDAR, from Sherman, Texas"
+strength = "major"
+confidence = "announced"
+source = "Apple Advanced Manufacturing Fund ($410M to II-VI, now Coherent)"
+date = "2021-05"
+
+[[link]]
+from = "AKM"
+to = "AAPL"
+part = "Cameras and sensors"
+what = "Electronic compass sensors"
+strength = "minor"
+confidence = "reported"
+source = "Teardowns"
+date = "2024-09"
+
+[[link]]
+from = "MURATA"
+to = "AAPL"
+part = "Components"
+what = "Wi-Fi and Bluetooth modules, and many of the tiny capacitors on the board"
+strength = "major"
+confidence = "reported"
+source = "Teardowns and industry reports"
+date = "2024-09"
+
+[[link]]
+from = "MP"
+to = "AAPL"
+part = "Components"
+what = "Recycled rare earth magnets from Texas, under a $500M commitment"
+strength = "minor"
+confidence = "announced"
+source = "Apple and MP Materials announcement"
+date = "2025-07"
+
+# ── Apple: batteries ──
+
+[[link]]
+from = "TDK"
+to = "AAPL"
+part = "Batteries"
+what = "Battery cells through its ATL subsidiary"
+strength = "major"
+confidence = "reported"
+source = "Industry reports"
+date = "2025-06"
+
+[[link]]
+from = "SUNWODA"
+to = "AAPL"
+part = "Batteries"
+what = "Battery cells and packs"
+strength = "major"
+confidence = "reported"
+source = "Industry reports"
+date = "2025-06"
+
+[[link]]
+from = "DESAY"
+to = "AAPL"
+part = "Batteries"
+what = "Battery packs"
+strength = "minor"
+confidence = "reported"
+source = "Industry reports"
+date = "2025-06"
+
+# ── Apple: final assembly ──
+
+[[link]]
+from = "FOXCONN"
+to = "AAPL"
+part = "Assembly"
+what = "Assembles most iPhones, in China and India"
+strength = "critical"
+confidence = "reported"
+source = "Press reports; Foxconn calls Apple its largest customer without naming it"
+date = "2025-09"
+
+[[link]]
+from = "LUXSHARE"
+to = "AAPL"
+part = "Assembly"
+what = "Assembles some iPhones, AirPods and Watch"
+strength = "major"
+confidence = "reported"
+source = "Press reports"
+date = "2025-09"
+
+[[link]]
+from = "PEGATRON"
+to = "AAPL"
+part = "Assembly"
+what = "Assembles some iPhones; sold most of its India plant to Tata"
+strength = "minor"
+confidence = "reported"
+source = "Press reports and Pegatron disclosures"
+date = "2025-01"
+
+[[link]]
+from = "TATA"
+to = "AAPL"
+part = "Assembly"
+what = "Assembles iPhones in India, at the former Wistron and Pegatron plants"
+strength = "major"
+confidence = "announced"
+source = "Tata and Wistron announcements; press reports"
+date = "2025-01"
+
+[[link]]
+from = "GOERTEK"
+to = "AAPL"
+part = "Assembly"
+what = "Speakers, microphones and some AirPods assembly"
+strength = "minor"
+confidence = "reported"
+source = "Press reports"
+date = "2024-06"
+
+# ── Who sells Apple's products, and other money flows ──
+
+[[link]]
+from = "AAPL"
+to = "VZ"
+what = "iPhones sold through Verizon stores and plans"
+strength = "major"
+confidence = "inferred"
+source = "Apple 10-K names carriers as a sales channel without naming them"
+date = "2025-10"
+
+[[link]]
+from = "AAPL"
+to = "T"
+what = "iPhones sold through AT&T stores and plans"
+strength = "major"
+confidence = "inferred"
+source = "Apple 10-K names carriers as a sales channel without naming them"
+date = "2025-10"
+
+[[link]]
+from = "AAPL"
+to = "TMUS"
+what = "iPhones sold through T-Mobile stores and plans"
+strength = "major"
+confidence = "inferred"
+source = "Apple 10-K names carriers as a sales channel without naming them"
+date = "2025-10"
+
+[[link]]
+from = "AAPL"
+to = "GOOGL"
+part = "Search distribution"
+what = "Google is the default search engine on Apple devices; Google paid Apple about $20B for it in 2022"
+strength = "critical"
+confidence = "reported"
+source = "US v. Google court records"
+date = "2024-08"
+
+# ══ Tesla ═════════════════════════════════════════════════════════════
+
+[[company]]
+id = "TSLA"
+name = "Tesla"
+role = "Electric cars, storage, AI"
+sector = "auto"
+quote = "TSLA"
+country = "US"
+aliases = ["Tesla"]
+
+[[company]]
+id = "PANASONIC"
+name = "Panasonic Energy"
+role = "Battery cells"
+sector = "battery"
+listing = "6752.T"
+country = "JP"
+aliases = ["Panasonic"]
+
+[[company]]
+id = "LGES"
+name = "LG Energy Solution"
+role = "Battery cells"
+sector = "battery"
+listing = "373220.KS"
+country = "KR"
+aliases = ["LG Energy Solution"]
+
+[[company]]
+id = "CATL"
+name = "CATL"
+role = "LFP battery cells"
+sector = "battery"
+listing = "300750.SZ"
+country = "CN"
+aliases = ["CATL", "Contemporary Amperex"]
+
+[[link]]
+from = "PANASONIC"
+to = "TSLA"
+part = "Batteries"
+what = "Battery cells from the Nevada Gigafactory, a partnership since 2014"
+strength = "critical"
+confidence = "announced"
+source = "Tesla and Panasonic announcements; Tesla 10-K"
+date = "2025-01"
+
+[[link]]
+from = "LGES"
+to = "TSLA"
+part = "Batteries"
+what = "Battery cells, and a reported $4.3B deal for LFP cells for energy storage"
+strength = "major"
+confidence = "reported"
+source = "LG Energy Solution filing (customer unnamed) and press reports"
+date = "2025-07"
+
+[[link]]
+from = "CATL"
+to = "TSLA"
+part = "Batteries"
+what = "LFP cells for Shanghai-built cars and Megapack"
+strength = "major"
+confidence = "reported"
+source = "Press reports"
+date = "2025-01"
+
+[[link]]
+from = "SAMSUNG"
+to = "TSLA"
+part = "Chips"
+what = "Will make Tesla's AI6 chips in Texas under a $16.5B contract"
+strength = "major"
+confidence = "announced"
+source = "Samsung filing (customer unnamed) and Tesla CEO statement"
+date = "2025-07"
+
+[[link]]
+from = "TSM"
+to = "TSLA"
+what = "Makes Tesla's self-driving computer chips (AI5 in part)"
+strength = "major"
+confidence = "announced"
+source = "Tesla CEO statements"
+date = "2025-07"
+
+[[link]]
+from = "NVDA"
+to = "TSLA"
+what = "GPUs for training self-driving models"
+strength = "major"
+confidence = "announced"
+source = "Tesla earnings calls"
+date = "2025-01"
+
+# ══ More around NVIDIA ════════════════════════════════════════════════
+
+[[company]]
+id = "WISTRON"
+name = "Wistron"
+role = "GPU boards and servers"
+sector = "assembly"
+listing = "3231.TW"
+country = "TW"
+aliases = ["Wistron"]
+
+[[company]]
+id = "FN"
+name = "Fabrinet"
+role = "Optical parts contract maker"
+sector = "assembly"
+quote = "FN"
+country = "TH"
+aliases = ["Fabrinet"]
+
+[[link]]
+from = "WISTRON"
+to = "NVDA"
+part = "Assembly"
+what = "Builds GPU boards and systems"
+strength = "major"
+confidence = "filed"
+source = "NVIDIA 10-K names Wistron among its contract manufacturers"
+date = "2025-02"
+
+[[link]]
+from = "FN"
+to = "NVDA"
+part = "Assembly"
+what = "Makes optical networking parts for NVIDIA"
+strength = "minor"
+confidence = "filed"
+source = "NVIDIA 10-K names Fabrinet; Fabrinet's 10-K lists NVIDIA as a major customer"
+date = "2025-02"
+
+[[link]]
+from = "COHR"
+to = "NVDA"
+part = "Networking"
+what = "Optical transceivers for AI clusters"
+strength = "minor"
+confidence = "reported"
+source = "Press and analyst reports"
+date = "2025-06"

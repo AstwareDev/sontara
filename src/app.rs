@@ -1,7 +1,7 @@
 //! App state and input handling. Drawing lives in `ui.rs`.
 
 use crate::graphics::Gfx;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -10,6 +10,7 @@ use ratatui::layout::{Position, Rect};
 use crate::candles::ChartStyle;
 use crate::command::{self, Command, Range};
 use crate::config::Config;
+use crate::data::book::{self, Book, Print, Side};
 use crate::data::edgar::Filing;
 use crate::data::fundamentals::Fundamentals;
 use crate::data::history::History;
@@ -27,6 +28,8 @@ pub enum Panel {
     Watchlist,
     Portfolio,
     Chart,
+    /// Bids, asks and the latest trades for the open ticker, under the chart.
+    Book,
     Stats,
     News,
     Movers,
@@ -37,8 +40,16 @@ pub enum Panel {
 
 impl Panel {
     /// Order used by Tab / Shift+Tab: left to right, top to bottom.
-    pub const ORDER: [Panel; 7] =
-        [Panel::Watchlist, Panel::Portfolio, Panel::Chart, Panel::Stats, Panel::News, Panel::Movers, Panel::Supply];
+    pub const ORDER: [Panel; 8] = [
+        Panel::Watchlist,
+        Panel::Portfolio,
+        Panel::Chart,
+        Panel::Book,
+        Panel::Stats,
+        Panel::News,
+        Panel::Movers,
+        Panel::Supply,
+    ];
 
     /// The word for this panel on the command line (`sontara news`).
     pub fn key(self) -> &'static str {
@@ -46,6 +57,7 @@ impl Panel {
             Panel::Watchlist => "watchlist",
             Panel::Portfolio => "portfolio",
             Panel::Chart => "chart",
+            Panel::Book => "book",
             Panel::Stats => "stats",
             Panel::News => "news",
             Panel::Movers => "movers",
@@ -58,6 +70,7 @@ impl Panel {
             "watchlist" | "watch" | "w" => Some(Panel::Watchlist),
             "portfolio" | "pf" | "hold" | "holdings" => Some(Panel::Portfolio),
             "chart" | "gp" => Some(Panel::Chart),
+            "book" | "ob" | "depth" | "orders" | "dom" | "ladder" | "tape" | "trades" => Some(Panel::Book),
             "stats" | "keystats" | "signals" => Some(Panel::Stats),
             "news" | "n" => Some(Panel::News),
             "movers" | "mov" => Some(Panel::Movers),
@@ -119,9 +132,52 @@ pub struct App {
     pub filings: HashMap<String, Cached<Filing>>,
     /// Finnhub's supplier and customer lists (paid plans only).
     pub peers: HashMap<String, Cached<Vec<Peer>>>,
+    /// Order book and recent trades for the open ticker.
+    pub flow: OrderFlow,
+    /// State of the crypto order book connection.
+    pub book_feed: Option<FeedState>,
     /// Pictures in the terminal (charts, the supply map), when it can show
     /// them. Text only until main.rs finds out what the terminal supports.
     pub gfx: Gfx,
+}
+
+/// Most trades kept for the time and sales list and the buy/sell balance.
+pub const MAX_PRINTS: usize = 300;
+
+/// The order book panel's data, for one ticker. Replaced when another
+/// ticker opens.
+#[derive(Debug, Clone, Default)]
+pub struct OrderFlow {
+    /// The feed's name for the ticker (`BTC`, `AAPL`).
+    pub symbol: String,
+    pub book: Option<Book>,
+    pub book_source: Option<Source>,
+    /// When the book last changed, to show how fresh it is.
+    pub book_at: Option<Instant>,
+    /// Trades, newest first.
+    pub prints: VecDeque<Print>,
+    pub print_source: Option<Source>,
+}
+
+impl OrderFlow {
+    /// Share of traded size started by buyers among the kept trades whose
+    /// side is known, from 0 to 1. None until there are any.
+    pub fn buy_share(&self) -> Option<f64> {
+        let (mut buy, mut sell) = (0.0, 0.0);
+        for p in &self.prints {
+            match p.side {
+                Side::Buy => buy += p.size,
+                Side::Sell => sell += p.size,
+                Side::Unknown => {}
+            }
+        }
+        (buy + sell > 0.0).then(|| buy / (buy + sell))
+    }
+}
+
+/// The name feeds use for a ticker: `BTC-USD` is `BTC`.
+fn feed_symbol(ticker: &str) -> &str {
+    ticker.trim_end_matches("-USD")
 }
 
 /// Where the supply chain map is looking, and what is highlighted.
@@ -270,6 +326,8 @@ impl App {
             filings: HashMap::new(),
             peers: HashMap::new(),
             gfx: Gfx::text(),
+            flow: OrderFlow::default(),
+            book_feed: None,
         }
     }
 
@@ -302,6 +360,31 @@ impl App {
             Update::Peers { symbol, result } => {
                 self.peers.insert(symbol, Cached::new(loaded(result)));
             }
+            Update::Book { symbol, book, source } => {
+                if let Some(flow) = self.flow_for(&symbol) {
+                    flow.book = Some(book);
+                    flow.book_source = Some(source);
+                    flow.book_at = Some(Instant::now());
+                }
+            }
+            Update::Prints { symbol, prints, source } => {
+                if let Some(flow) = self.flow_for(&symbol) {
+                    flow.print_source = Some(source);
+                    for mut p in prints {
+                        if p.side == Side::Unknown {
+                            let before = flow.prints.front().map(|q| q.price);
+                            p.side = book::classify(p.price, flow.book.as_ref(), before);
+                            // Same price as the trade before: same side as it.
+                            if p.side == Side::Unknown {
+                                p.side = flow.prints.front().map_or(Side::Unknown, |q| q.side);
+                            }
+                        }
+                        flow.prints.push_front(p);
+                    }
+                    flow.prints.truncate(MAX_PRINTS);
+                }
+            }
+            Update::BookFeed(state) => self.book_feed = Some(state),
             Update::Feed(feed, state) => {
                 let was_down = matches!(self.feeds.get(&feed), Some(FeedState::Down(_)));
                 if let FeedState::Down(msg) = &state {
@@ -312,6 +395,30 @@ impl App {
                 self.feeds.insert(feed, state);
             }
         }
+    }
+
+    /// The order book panel's data, when it belongs to the open ticker.
+    pub fn order_flow(&self) -> Option<&OrderFlow> {
+        (self.flow.symbol == feed_symbol(&self.ticker)).then_some(&self.flow)
+    }
+
+    /// The order data for `symbol`, starting fresh if the open ticker
+    /// changed. None if the data is for a ticker no longer open.
+    fn flow_for(&mut self, symbol: &str) -> Option<&mut OrderFlow> {
+        let open = feed_symbol(&self.ticker);
+        if symbol != open {
+            return None;
+        }
+        if self.flow.symbol != open {
+            self.flow = OrderFlow { symbol: open.to_string(), ..OrderFlow::default() };
+        }
+        Some(&mut self.flow)
+    }
+
+    /// The ticker whose order book should stream: the open one, while the
+    /// order book is on screen.
+    pub fn book_symbol(&self) -> Option<String> {
+        self.panels().contains(&Panel::Book).then(|| feed_symbol(&self.ticker).to_string())
     }
 
     /// The best price we have for a symbol. Live while its feed is up and
@@ -605,6 +712,14 @@ impl App {
             }
             Command::Compare(ts) => self.info(format!("Compare {} is coming in a later step.", ts.join(", "))),
             Command::Movers => self.focus = Panel::Movers,
+            Command::Book(t) => {
+                if let Some(t) = t {
+                    self.open(t);
+                }
+                if self.solo.is_none() || self.solo == Some(Panel::Book) {
+                    self.focus = Panel::Book;
+                }
+            }
             Command::Theme(t) if t == "dark" || t == "light" => {
                 self.config.theme = t.clone();
                 self.save_config(format!("Theme set to {t}."));
@@ -668,7 +783,8 @@ impl App {
             self.news_selected = 0;
         }
         self.ticker = ticker;
-        self.focus = Panel::Chart;
+        // A one-panel window keeps its panel.
+        self.focus = self.solo.unwrap_or(Panel::Chart);
     }
 
     fn move_pf(&mut self, step: isize) {
@@ -784,7 +900,8 @@ impl App {
             None => self.focus,
             Some(Some(p)) => p,
             Some(None) => {
-                return self.error("Which panel? Use watchlist, portfolio, chart, stats, news, movers or supply.");
+                return self
+                    .error("Which panel? Use watchlist, portfolio, chart, book, stats, news, movers or supply.");
             }
         };
         let subject = match (&self.supply, panel) {
@@ -1096,6 +1213,7 @@ fn panel_title(p: Panel) -> &'static str {
         Panel::Watchlist => "Watchlist",
         Panel::Portfolio => "Portfolio",
         Panel::Chart => "Chart",
+        Panel::Book => "Order book",
         Panel::Stats => "Key stats",
         Panel::News => "News",
         Panel::Movers => "Movers",

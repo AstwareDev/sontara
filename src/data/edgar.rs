@@ -53,6 +53,9 @@ pub struct Finding {
     pub text: String,
     /// Companies from the curated map named in it (their keys).
     pub names: Vec<String>,
+    /// Other companies it names by their legal name ("Hon Hai Precision
+    /// Industry Co., Ltd."), which the curated map doesn't have.
+    pub others: Vec<String>,
 }
 
 /// Used when no `sec` contact is set.
@@ -292,39 +295,158 @@ fn is_supply_reliance(lower: &str) -> bool {
     SUPPLY_WORDS.iter().any(|w| lower.contains(w))
 }
 
+/// Words that mark a sentence about where things come from. Such a
+/// sentence only counts when it names a company.
+const SOURCING_WORDS: [&str; 12] = [
+    "supplier",
+    "vendor",
+    "contract manufactur",
+    "foundr",
+    "manufactured by",
+    "manufacture our",
+    "assemble",
+    "assembly",
+    "outsourc",
+    "we purchase",
+    "we rely on",
+    "we depend on",
+];
+
+fn is_sourcing(lower: &str) -> bool {
+    SOURCING_WORDS.iter().any(|w| lower.contains(w))
+}
+
+/// Endings of legal company names in filings.
+const SUFFIXES: [&str; 16] = [
+    "Inc.",
+    "Inc",
+    "Incorporated",
+    "Corporation",
+    "Corp.",
+    "Company",
+    "Co.",
+    "Co.,",
+    "Ltd.",
+    "Ltd",
+    "Limited",
+    "LLC",
+    "plc",
+    "N.V.",
+    "AG",
+    "S.A.",
+];
+
+/// Words that start a name but aren't part of one.
+const NOT_NAMES: [&str; 8] = ["The", "Our", "We", "Such", "These", "Certain", "Other", "In"];
+
+/// Legal company names in a sentence: up to five capitalised words ending
+/// in a suffix like "Inc." or "Co., Ltd.".
+pub fn legal_names(sentence: &str) -> Vec<String> {
+    let words: Vec<&str> = sentence.split_whitespace().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i].trim_end_matches([',', ';', ')', ':']);
+        let w =
+            if w.ends_with("Inc.") || w.ends_with("Ltd.") || w.ends_with("Co.") { w } else { w.trim_end_matches('.') };
+        if i > 0 && SUFFIXES.contains(&w) {
+            // Walk back over capitalised words (and "&", "of", "and").
+            let mut start = i;
+            while start > 0 && i - start < 6 {
+                let prev = words[start - 1].trim_start_matches('(');
+                let joins = matches!(prev, "&" | "of" | "and");
+                let capital = prev.chars().next().is_some_and(|c| c.is_uppercase() || c.is_ascii_digit());
+                let ends_clause = prev.ends_with('.') && !prev.ends_with("Co.") || prev.ends_with(';');
+                if !(capital || joins) || ends_clause {
+                    break;
+                }
+                start -= 1;
+            }
+            while start < i && matches!(words[start], "&" | "of" | "and") {
+                start += 1;
+            }
+            while start < i && NOT_NAMES.contains(&words[start]) {
+                start += 1;
+            }
+            // "Co., Ltd." ends the name one word later.
+            let mut end = i;
+            if w == "Co." && words.get(i + 1).is_some_and(|n| n.trim_end_matches([',', ';', ')']).starts_with("Ltd")) {
+                end = i + 1;
+            }
+            if start < i {
+                let name = words[start..=end]
+                    .join(" ")
+                    .trim_start_matches('(')
+                    .trim_end_matches([',', ';', ')', ':'])
+                    .to_string();
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The sentences that say who the company depends on, word for word, with
-/// any curated companies they name. At most 12, customers first.
+/// the companies they name. Kept: customer revenue shares, sole or limited
+/// sources, and any sentence about suppliers, manufacturing or customers
+/// that names a company. At most 30, the most useful first.
 pub fn extract(text: &str, own_ticker: &str) -> Vec<Finding> {
     let graph = Graph::curated();
-    let own = graph.find(own_ticker).map(|c| c.id.clone());
+    let own = graph.find(own_ticker);
+    let own_terms: Vec<&str> = own.map(|c| c.terms()).unwrap_or_default();
+    let own_id = own.map(|c| c.id.clone());
     let mut found: Vec<Finding> = Vec::new();
     for s in sentences(text) {
-        if s.len() < 40 || s.len() > 700 {
+        if s.len() < 40 || s.len() > 700 || found.iter().any(|f| f.text == s) {
             continue;
         }
         let lower = s.to_lowercase();
-        let kind = if is_customer_concentration(&lower) {
-            FindingKind::Customer
-        } else if is_supply_reliance(&lower) {
-            FindingKind::Supplier
-        } else {
-            continue;
-        };
-        if found.iter().any(|f| f.text == s) {
+        let concentration = is_customer_concentration(&lower);
+        let reliance = is_supply_reliance(&lower);
+        let sourcing = is_sourcing(&lower);
+        // Sentences about rivals name companies too, but they aren't links.
+        let rivals = lower.contains("compet");
+        let sourcing = sourcing && !rivals;
+        let customer_talk = lower.contains("customer") && !rivals;
+        if !(concentration || reliance || sourcing || customer_talk) {
             continue;
         }
         let names: Vec<String> = graph
             .companies
             .iter()
-            .filter(|c| Some(&c.id) != own.as_ref())
+            .filter(|c| Some(&c.id) != own_id.as_ref())
             .filter(|c| c.terms().iter().any(|t| mentions(s, t)))
             .map(|c| c.id.clone())
             .collect();
-        found.push(Finding { kind, text: s.to_string(), names });
+        // Legal names the curated map doesn't already cover, and not the filer itself.
+        let others: Vec<String> = legal_names(s)
+            .into_iter()
+            .filter(|n| !own_terms.iter().any(|t| n.contains(t)))
+            .filter(|n| !graph.companies.iter().any(|c| c.terms().iter().any(|t| n.contains(t))))
+            .collect();
+        let named = !names.is_empty() || !others.is_empty();
+        let kind = if concentration {
+            FindingKind::Customer
+        } else if reliance || (sourcing && named) {
+            FindingKind::Supplier
+        } else if customer_talk && named {
+            FindingKind::Customer
+        } else {
+            continue;
+        };
+        found.push(Finding { kind, text: s.to_string(), names, others });
     }
-    // Customer shares first, then named suppliers, then the rest.
-    found.sort_by_key(|f| (f.kind != FindingKind::Customer, f.names.is_empty()));
-    found.truncate(12);
+    // Customer shares first, then sentences that name companies, then the rest.
+    found.sort_by_key(|f| {
+        let named = !f.names.is_empty() || !f.others.is_empty();
+        (!(f.kind == FindingKind::Customer && f.text.contains('%')), !named)
+    });
+    found.truncate(30);
     found
 }
 
@@ -382,6 +504,25 @@ mod tests {
         let (form, date, url) = latest_annual(1045810, list).unwrap();
         assert_eq!((form.as_str(), date.as_str()), ("10-K", "2025-02-26"));
         assert_eq!(url, "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm");
+    }
+
+    #[test]
+    fn finds_legal_names() {
+        let s = "We purchase panels from Acme Display Co., Ltd. and Widget Holdings, Inc., and the Company relies on Foo & Bar Corporation (\"Foo\").";
+        assert_eq!(legal_names(s), ["Acme Display Co., Ltd.", "Widget Holdings, Inc.", "Foo & Bar Corporation"]);
+        assert!(legal_names("Our products are sold worldwide by the Company.").is_empty());
+    }
+
+    #[test]
+    fn names_any_supplier_in_sourcing_sentences() {
+        let text = "Our iPhones are assembled by Hon Hai Precision Industry Co., Ltd. and Zeta Assembly Corporation in Asia. \
+            We compete with Intel Corporation and Qualcomm Incorporated in many markets around the world. \
+            Sales to our customers are made through many channels around the world every single day.";
+        let f = extract(text, "AAPL");
+        assert_eq!(f.len(), 1, "{f:#?}");
+        assert_eq!(f[0].kind, FindingKind::Supplier);
+        assert_eq!(f[0].names, ["FOXCONN"]);
+        assert_eq!(f[0].others, ["Zeta Assembly Corporation"]);
     }
 
     #[test]

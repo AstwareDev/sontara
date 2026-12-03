@@ -20,6 +20,9 @@ use crate::studies::{self, Study, Tone};
 #[path = "supply_view.rs"]
 mod supply_view;
 
+#[path = "book_view.rs"]
+mod book_view;
+
 /// Colours for one theme. Everything reads its colours from here.
 struct Theme {
     text: Color,
@@ -217,32 +220,42 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
         panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Supply, map);
     } else if area.width >= 160 {
-        // Trader: watchlist | chart over stats | news over movers.
+        // Trader: watchlist | chart over the order book | stats, news, movers.
         let [left, mid, right] =
             Layout::horizontal([Constraint::Percentage(22), Constraint::Percentage(52), Constraint::Percentage(26)])
                 .areas(area);
-        let [chart, stats] = Layout::vertical([Constraint::Percentage(68), Constraint::Percentage(32)]).areas(mid);
-        let [news, movers] = Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)]).areas(right);
+        let [chart, book] = Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)]).areas(mid);
+        let [stats, news, movers] = Layout::vertical([
+            Constraint::Length(stats_height(right.height)),
+            Constraint::Fill(1),
+            Constraint::Length(8),
+        ])
+        .areas(right);
         let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
         panel(f, app, t, Panel::Watchlist, watch);
         panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Chart, chart);
+        panel(f, app, t, Panel::Book, book);
         panel(f, app, t, Panel::Stats, stats);
         panel(f, app, t, Panel::News, news);
         panel(f, app, t, Panel::Movers, movers);
     } else if area.width >= 100 {
-        // Medium: news and movers share the right column, focus picks one.
+        // Medium: chart over the order book; stats on the right over news
+        // or movers (focus picks which).
         let [left, mid, right] =
-            Layout::horizontal([Constraint::Percentage(26), Constraint::Percentage(46), Constraint::Percentage(28)])
+            Layout::horizontal([Constraint::Percentage(24), Constraint::Percentage(48), Constraint::Percentage(28)])
                 .areas(area);
-        let [chart, stats] = Layout::vertical([Constraint::Percentage(68), Constraint::Percentage(32)]).areas(mid);
+        let [chart, book] = Layout::vertical([Constraint::Percentage(62), Constraint::Percentage(38)]).areas(mid);
+        let [stats, side_area] =
+            Layout::vertical([Constraint::Length(stats_height(right.height)), Constraint::Fill(1)]).areas(right);
         let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
         panel(f, app, t, Panel::Watchlist, watch);
         panel(f, app, t, Panel::Portfolio, holdings);
         panel(f, app, t, Panel::Chart, chart);
+        panel(f, app, t, Panel::Book, book);
         panel(f, app, t, Panel::Stats, stats);
         let side = if app.focus == Panel::Movers { Panel::Movers } else { Panel::News };
-        panel(f, app, t, side, right);
+        panel(f, app, t, side, side_area);
     } else {
         // Small: one panel at a time, Tab switches.
         let [tabs, main] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
@@ -265,11 +278,18 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
     }
 }
 
+/// Key stats in a side column: its numbers and signals need about 19 rows,
+/// but never more than half the column.
+fn stats_height(column: u16) -> u16 {
+    19.min(column / 2).max(8)
+}
+
 fn panel_name(p: Panel) -> &'static str {
     match p {
         Panel::Watchlist => "Watchlist",
         Panel::Portfolio => "Portfolio",
         Panel::Chart => "Chart",
+        Panel::Book => "Order book",
         Panel::Stats => "Key stats",
         Panel::News => "News",
         Panel::Movers => "Movers",
@@ -300,6 +320,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
             _ => Line::from(" Movers · your watchlist "),
         },
         Panel::Supply => supply_view::title(app, t),
+        Panel::Book => book_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
     let block = Block::bordered()
@@ -317,6 +338,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::News => draw_news(f, app, t, inner),
         Panel::Movers => draw_movers(f, app, t, inner),
         Panel::Supply => supply_view::draw(f, app, t, inner),
+        Panel::Book => book_view::draw(f, app, t, inner),
     }
 }
 
@@ -335,7 +357,7 @@ fn draw_news(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let sel = app.news_selected.min(n.items.len() - 1);
     let focused = app.focus == Panel::News;
     // The detail box under the list: full title, publisher, hint.
-    let detail_h = if focused && area.height >= 10 { 4 } else { 0 };
+    let detail_h = if focused && area.height >= 8 { 4 } else { 0 };
     let [list, detail] = Layout::vertical([Constraint::Min(1), Constraint::Length(detail_h)]).areas(area);
 
     let today = chrono::Local::now().date_naive();
@@ -954,6 +976,10 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         ("Tab", "Next panel (Shift+Tab goes back)"),
         ("↑ ↓  Enter", "Pick a watchlist row or a story, and open it"),
         ("← →", "Change chart range"),
+        (
+            "Order book",
+            "Asks red above, bids green below, bars show size; trades ▲ bought at the ask, ▼ sold at the bid",
+        ),
         ("Supply map", "↑↓ pick, ←→ side, Enter follow, Backspace back, Space tree, Ctrl+O filings"),
         ("Mouse", "Click a panel or a watchlist row; scroll the watchlist"),
         ("● ◌ ·", "Price is live, last known (feed reconnecting), or sample data"),

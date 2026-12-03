@@ -24,8 +24,8 @@
 //!    opened, a popup appeared) makes the next frame redraw everything, so
 //!    no stale pixels are left behind.
 //!
-//! The order book panel can use the same path: draw into a canvas, then
-//! `show(Slot::OrderBook, ...)`. [`depth_chart`] is ready for it.
+//! The order book panel uses the same path for its depth chart
+//! ([`depth_chart`], `Slot::OrderBook`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -107,7 +107,6 @@ pub enum Slot {
     SupplyLeft = 2,
     SupplyRight = 3,
     /// For the order book panel (depth chart).
-    #[allow(dead_code)]
     OrderBook = 4,
 }
 
@@ -348,7 +347,6 @@ impl Canvas {
 /// Market depth for the order book panel: cumulative size on each side of
 /// the mid price, as two filled steps. `bids` and `asks` are (price, size),
 /// best price first.
-#[allow(dead_code)] // the order book panel is being built separately
 pub fn depth_chart(canvas: &mut Canvas, bids: &[(f64, f64)], asks: &[(f64, f64)], up: Color, down: Color) {
     let (Some(bb), Some(ba)) = (bids.first(), asks.first()) else { return };
     let lo = bids.last().map_or(bb.0, |b| b.0);

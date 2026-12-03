@@ -15,6 +15,8 @@ Where prices come from, in the order they are tried:
 | --- | --- | --- | --- |
 | US stocks | Alpaca stream (needs free keys) | Finnhub stream (needs a free key) | Yahoo, every 15 seconds (no key) |
 | Crypto | Binance stream | Coinbase stream | |
+| Order book, crypto (20 levels a side + every trade) | Binance stream | Coinbase stream | |
+| Order book, stocks (best bid and ask on IEX + every trade) | Alpaca stream (needs keys) | Finnhub (trades only, needs a key) | |
 | Charts, stocks | Alpaca bars (needs keys) | Yahoo | |
 | Charts, crypto | Binance | Yahoo | |
 | News, stocks | Finnhub (needs key) | Alpaca (needs keys) | Yahoo |
@@ -55,6 +57,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `hold add AAPL 10 @ 180` | `pf` | Record a holding (`hold sell AAPL 5 @ 200`, `hold sell AAPL all`, `hold rm AAPL`) |
 | `crypto BTC` | `c` | Open a crypto pair |
 | `movers` | `mov` | Top gainers and losers |
+| `book BTC` | `ob` | Jump to the live order book and trades (under the chart) |
 | `view line` | `v` | Chart as candles (default) or a line |
 | `study bb` | `st` | Toggle a chart overlay: `box` (Darvas), `ma` (50/200), `bb` (Bollinger), or `off` |
 | `tab news` | `pop` | Open a panel in a new terminal tab or window |
@@ -101,6 +104,34 @@ extra bars in front so the 200-day average covers the whole chart. Volume
 bars sit under the candles when the source reports volume. These are
 reading aids, not advice.
 
+## Order book and time and sales
+
+Under the chart, the **Order book** panel shows who wants to buy and sell
+the open ticker right now, updating ten times a second:
+
+- **The ladder** (left): sellers' asks in red above, buyers' bids in green
+  below, the spread in the middle. The thin bar after each level shows how
+  much is waiting there, so a wall of orders stands out at a glance.
+- **Time and sales** (right): every trade as it happens, newest on top.
+  `▲` green means a buyer paid the ask, `▼` red means a seller hit the bid.
+  Trades four or more times the usual size are marked `◆`.
+- **Buyers vs sellers** (bottom): of the last few hundred trades, how much
+  of the volume was started by buyers and how much by sellers.
+
+What free data can show:
+
+| | Ladder | Trades |
+| --- | --- | --- |
+| Crypto | 20 levels a side, Binance (Coinbase if Binance is blocked) | Every trade, with its side from the exchange |
+| US stocks, Alpaca keys | Best bid and ask on IEX only | Every IEX trade; side worked out from the quote |
+| US stocks, Finnhub key only | None | Trades; side worked out from the price moves |
+| US stocks, no keys | None | None (Yahoo only gives a delayed price) |
+
+Full stock depth (every exchange, every level) is a paid feed, so for
+stocks the panel shows the best bid and ask and says so, rather than
+drawing a ladder it can't fill. `sontara book BTC` or `tab book` opens the
+panel on its own, full height, in its own terminal.
+
 ## Pictures in the terminal
 
 Terminals that can show images get real pictures instead of characters:
@@ -144,9 +175,11 @@ computer only. Sontara keeps the record; it never places trades.
 
 `supply NVDA` (or `supply anthropic`, `sc tsm`) shows who a company depends
 on and who depends on it: suppliers on the left, customers on the right,
-joined by lines that follow the way goods flow. Each link shows what it is
-(chips, power, a data center lease, a contract and its size), how much it
-matters (▰▰▰ critical, ▰▰▱ major, ▰▱▱ minor), how sure it is, and where the
+joined by lines that follow the way goods flow. Suppliers are grouped by what they provide
+(displays, memory, batteries, assembly, chips, power…) and customers by
+what kind of business they are, with each company's home country. Each link
+shows what it is (a part, power, a data center lease, a contract and its
+size), how much it matters (▰▰▰ critical, ▰▰▱ major, ▰▱▱ minor), how sure it is, and where the
 fact comes from. Listed companies show live prices.
 
 - ↑ ↓ pick a company, ← → switch between suppliers and customers
@@ -170,14 +203,17 @@ How sure each link is:
 Where the data comes from:
 
 1. **A curated map** shipped with Sontara (`src/supply/links.toml`): about
-   50 companies across AI labs, clouds, data center sites, power, servers,
-   chips, memory, the foundry and chipmaking equipment, every link with its
-   source and date. It is hand-made, so it is not complete and gets older;
+   80 companies across AI labs, clouds, data center sites, power, servers,
+   phones and cars, chips, displays, memory, batteries, assembly, the
+   foundry and chipmaking equipment, every link with its source and date.
+   Apple alone has more than 30 suppliers on it. It is hand-made, so it is not complete and gets older;
    corrections are welcome.
 2. **SEC EDGAR, free**: the company's latest 10-K or 20-F, read live. US
    companies must disclose any customer worth 10% or more of revenue and any
    sole or limited source of supply; Sontara quotes those sentences word for
-   word and links any company they name. Many filings name customers only as
+   word, along with any sentence about suppliers, manufacturing or customers
+   that names a company, and adds every company named (even ones the curated
+   map doesn't know, by their legal name). Many filings name customers only as
    "Customer A", which Sontara shows as is. The SEC asks programs to say who
    is asking; Sontara sends its name and its maintainer's public GitHub
    address. To send your own email instead, type `sec you@example.com`
@@ -194,7 +230,7 @@ most companies don't name customers below 10% of revenue.
 Any panel can run on its own, full size, in its own terminal:
 
 ```sh
-sontara chart TSLA      # or: watchlist, portfolio, stats, news, movers, supply
+sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply
 ```
 
 Inside Sontara, `tab news` does it for you: it opens a new Windows Terminal
@@ -256,6 +292,7 @@ src/
 ├── keys_form.rs The key screen: typing, pasting, saving, test results
 ├── supply/     The supply chain map: the curated links.toml and the graph
 ├── supply_view.rs Draws the map and tree views
+├── book_view.rs Draws the order book ladder and time and sales
 ├── data/       Live feeds, run in the background
 │   ├── mod.rs      The Hub: starts the feeds, passes updates to the UI
 │   ├── crypto.rs   Fallback loop: Binance, then Coinbase, then retry
@@ -270,6 +307,8 @@ src/
 │   ├── edgar.rs    Reads supplier and customer sentences from SEC filings
 │   ├── supply.rs   Finnhub's supply chain lists (paid plans)
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
+│   ├── depth.rs    Crypto order book feed: Binance, then Coinbase
+│   ├── book.rs     Order book and trade messages from Binance and Coinbase
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
 └── sample.rs   Placeholder price shown (marked ·) until a feed connects
@@ -308,6 +347,7 @@ differences between Linux terminals and Windows Terminal.
 - [x] Candlestick charts, Darvas boxes, 50/200 averages, RSI, Bollinger bands
 - [x] Any panel in its own terminal tab or window
 - [x] Cleaner movers, focused news, volume, daily signals, company numbers, portfolio
+- [x] Live order book and time and sales under the chart
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
 
