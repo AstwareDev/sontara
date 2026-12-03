@@ -273,6 +273,42 @@ fn feed_symbol(ticker: &str) -> &str {
 pub struct CompanyView {
     /// The highlighted row of the "what's next" list.
     pub sel: usize,
+    /// Which page of the view is showing.
+    pub page: CompanyPage,
+}
+
+/// The company view's pages, switched with ← and →.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompanyPage {
+    /// Sales, profit, margins, revenue split, what's next.
+    #[default]
+    Overview,
+    /// Cash flow, cash and debt, buybacks and dividends, share count.
+    Cash,
+    /// Valuation against its own history, earnings against forecasts,
+    /// analyst ratings and insider trades.
+    Market,
+}
+
+impl CompanyPage {
+    pub const ALL: [CompanyPage; 3] = [CompanyPage::Overview, CompanyPage::Cash, CompanyPage::Market];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CompanyPage::Overview => "Overview",
+            CompanyPage::Cash => "Cash & shareholders",
+            CompanyPage::Market => "Valuation & Wall Street",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "overview" | "sales" => Some(Self::Overview),
+            "cash" | "debt" | "buybacks" | "dividends" | "shareholders" => Some(Self::Cash),
+            "market" | "valuation" | "analysts" | "insiders" | "street" => Some(Self::Market),
+            _ => None,
+        }
+    }
 }
 
 /// One row of the company view's "what's next" list.
@@ -1192,7 +1228,7 @@ impl App {
                 self.focus = Panel::Chart;
                 self.info(format!("Every panel for {}.", self.ticker));
             }
-            Command::Company(t) => self.open_company(t),
+            Command::Company(t, page) => self.open_company(t, page),
             Command::Window(what, ticker) => self.open_window(what, ticker),
             Command::Hold(h) => self.hold(h),
             Command::Keys => self.open_keys(false),
@@ -1640,21 +1676,24 @@ impl App {
     }
 
     /// Opens the company view on a ticker (the open one if none is named).
-    fn open_company(&mut self, ticker: Option<String>) {
+    fn open_company(&mut self, ticker: Option<String>, page: Option<CompanyPage>) {
         let ticker = ticker.unwrap_or_else(|| self.ticker.clone());
         if crypto::is_crypto(&ticker) {
             return self.error(format!("{ticker} is a coin: it has no sales or reports. Try company AAPL."));
         }
         self.supply = None;
-        self.company = Some(CompanyView::default());
+        // An open view keeps its page unless another is asked for.
+        let page = page.or(self.company.as_ref().map(|v| v.page)).unwrap_or_default();
+        self.company = Some(CompanyView { sel: 0, page });
         if ticker != self.ticker {
             self.news_selected = 0;
         }
         self.ticker = ticker;
         self.focus = Panel::Company;
         self.info(format!(
-            "{}: sales, profits and plans. ↑↓ pick a line, Enter opens its source, Ctrl+O the SEC filings, Esc closes.",
-            self.ticker
+            "{} · {}. ← → turns the page, ↑↓ picks a line, Enter opens its source, Esc closes.",
+            self.ticker,
+            page.name()
         ));
     }
 
@@ -1674,7 +1713,12 @@ impl App {
         let numbers = due_in(&mut self.financials, &symbol, COMPANY_FRESH_FOR);
         let split = due_in(&mut self.breakdowns, &symbol, COMPANY_FRESH_FOR);
         if numbers || split {
-            self.outbox.push(Request::Company { symbol, contact: self.config.sec_contact() });
+            self.outbox.push(Request::Company { symbol: symbol.clone(), contact: self.config.sec_contact() });
+        }
+        // Five years of prices, for valuation against the company's own history.
+        let key = (symbol.clone(), Range::Year5);
+        if due_in(&mut self.charts, &key, chart_fresh_for(Range::Year5)) {
+            self.outbox.push(Request::History { symbol, range: Range::Year5 });
         }
     }
 
@@ -1735,6 +1779,8 @@ impl App {
         match key.code {
             KeyCode::Up => self.move_company(-1),
             KeyCode::Down => self.move_company(1),
+            KeyCode::Left if key.modifiers.is_empty() => self.turn_company_page(-1),
+            KeyCode::Right if key.modifiers.is_empty() => self.turn_company_page(1),
             KeyCode::PageUp => self.move_company(-8),
             KeyCode::PageDown => self.move_company(8),
             KeyCode::Enter => {
@@ -1768,6 +1814,15 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    fn turn_company_page(&mut self, step: isize) {
+        let Some(v) = &mut self.company else { return };
+        let all = CompanyPage::ALL;
+        let i = all.iter().position(|p| *p == v.page).unwrap_or(0) as isize;
+        v.page = all[(i + step).rem_euclid(all.len() as isize) as usize];
+        let name = v.page.name();
+        self.info(format!("{name} · ← → turns the page"));
     }
 
     fn move_company(&mut self, step: isize) {

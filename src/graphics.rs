@@ -111,6 +111,9 @@ pub enum Slot {
     /// The company view: sales and profit bars, and the margin lines.
     CompanyBars = 5,
     CompanyMargins = 6,
+    /// The company view's third and fourth charts (pages with four).
+    CompanyThird = 7,
+    CompanyFourth = 8,
 }
 
 pub struct Picture {

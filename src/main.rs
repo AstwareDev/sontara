@@ -605,6 +605,11 @@ mod tests {
                     rnd: Some(r * 0.14),
                     cash_ops: Some(r * 0.24),
                     capex: Some(r * 0.06),
+                    buybacks: Some(r * (0.05 + i as f64 * 0.004)),
+                    dividends: Some(0.35e9 + i as f64 * 0.01e9),
+                    shares: Some(2.52e9 - i as f64 * 0.009e9),
+                    cash: Some(9e9 + i as f64 * 0.45e9),
+                    debt: Some(12e9 - i as f64 * 0.25e9),
                     derived: e.ends_with("12-31"),
                 }
             })
@@ -643,6 +648,36 @@ mod tests {
                 .enumerate()
                 .map(|(i, (a, e))| Surprise { period: d(ends[11 + i]), actual: a, estimate: e })
                 .collect(),
+            ratings: (0..6)
+                .map(|m| Ratings {
+                    month: d(&format!("2026-{:02}-01", 7 + m)),
+                    strong_buy: 9 + m,
+                    buy: 14 + m / 2,
+                    hold: 8 - m.min(3),
+                    sell: 2,
+                    strong_sell: 1 - m.min(1),
+                })
+                .collect(),
+            insiders: vec![
+                InsiderTrade {
+                    name: "Lee Morgan (CEO)".into(),
+                    date: d("2026-11-18"),
+                    shares: -40_000.0,
+                    price: Some(90.1),
+                },
+                InsiderTrade {
+                    name: "Park Robin (director)".into(),
+                    date: d("2026-11-10"),
+                    shares: 5_000.0,
+                    price: Some(84.0),
+                },
+                InsiderTrade {
+                    name: "Diaz Sam (CFO)".into(),
+                    date: d("2026-09-02"),
+                    shares: -12_000.0,
+                    price: Some(78.5),
+                },
+            ],
             filings_url: "https://www.sec.gov/".into(),
             notes: Vec::new(),
         };
@@ -713,6 +748,17 @@ mod tests {
         app.on_update(Update::News { symbol: "EXR".into(), result: Ok(News { items, source: Source::Finnhub }) });
         app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
         app.on_update(Update::Quote { symbol: "EXR".into(), price: 92.40, change_pct: 1.8, source: Source::Alpaca });
+        // Five years of weekly prices, for valuation against its own past.
+        let start = d("2021-12-03").and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        let candles = (0..260)
+            .map(|w| {
+                let x = w as f64;
+                let c = 38.0 + x * 0.2 + (x / 9.0).sin() * 6.0 + (x / 31.0).sin() * 9.0;
+                data::history::Candle::flat(start + w * 7 * 86_400, c)
+            })
+            .collect();
+        let history = data::history::History { candles, source: Source::Yahoo };
+        app.on_update(Update::History { symbol: "EXR".into(), range: command::Range::Year5, result: Ok(history) });
     }
 
     #[test]
@@ -758,9 +804,48 @@ mod tests {
         let slots: Vec<_> = app.gfx.take().iter().map(|p| p.slot).collect();
         assert!(slots.contains(&graphics::Slot::CompanyBars) && slots.contains(&graphics::Slot::CompanyMargins));
 
-        // The list: down moves the highlight, Esc closes the view.
+        // The cash page: cash flow, cash and debt, payouts, share count.
         let key = |c| ratatui::crossterm::event::KeyEvent::from(c);
         use ratatui::crossterm::event::KeyCode;
+        app.on_key(key(KeyCode::Right));
+        assert_eq!(app.company.as_ref().unwrap().page, app::CompanyPage::Cash);
+        let screen = render_named("company-cash-pixels", 170, 45, &mut app);
+        for want in [
+            "Cash flow by quarter",
+            "Cash and debt",
+            "Paid to shareholders",
+            "Share count",
+            "In plain words",
+            "Net cash",
+            "Fewer shares",
+            "dividends",
+        ] {
+            assert!(screen.contains(want), "missing {want:?}\n{screen}");
+        }
+        let mut term = Terminal::new(TestBackend::new(170, 45)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let slots: Vec<_> = app.gfx.take().iter().map(|p| p.slot).collect();
+        assert!(slots.contains(&graphics::Slot::CompanyThird) && slots.contains(&graphics::Slot::CompanyFourth));
+        // The market page: valuation history, forecasts, ratings, insiders.
+        app.on_key(key(KeyCode::Right));
+        assert_eq!(app.company.as_ref().unwrap().page, app::CompanyPage::Market);
+        let screen = render_named("company-market-pixels", 170, 45, &mut app);
+        for want in [
+            "Price to sales, against its own history",
+            "median",
+            "Earnings per share against forecasts",
+            "What analysts say",
+            "Cheap or dear?",
+            "Insider trades",
+            "Lee Morgan",
+        ] {
+            assert!(screen.contains(want), "missing {want:?}\n{screen}");
+        }
+        // Round the pages back to the start.
+        app.on_key(key(KeyCode::Right));
+        assert_eq!(app.company.as_ref().unwrap().page, app::CompanyPage::Overview);
+
+        // The list: down moves the highlight, Esc closes the view.
         app.on_key(key(KeyCode::Down));
         assert_eq!(app.company.as_ref().unwrap().sel, 1);
         // Typing another ticker keeps the view and follows it.
@@ -776,6 +861,11 @@ mod tests {
             sample_company(&mut app);
             let s = render(w, h, &mut app);
             assert!(s.contains("Sales and profit"), "{w}x{h}\n{s}");
+            for page in ["cash", "market"] {
+                app.run(&format!("company EXR {page}"));
+                let s = render(w, h, &mut app);
+                assert!(s.contains(if page == "cash" { "Cash flow" } else { "Price to sales" }), "{page} {w}x{h}\n{s}");
+            }
         }
         let mut app = App::new(Config::default());
         app.ticker = "EXR".into();
@@ -783,8 +873,23 @@ mod tests {
         sample_company(&mut app);
         let s = render_named("company-text", 170, 45, &mut app);
         assert!(s.contains("Where sales come from"));
+        app.company.as_mut().unwrap().page = app::CompanyPage::Cash;
+        let s = render_named("company-cash-text", 170, 45, &mut app);
+        assert!(s.contains("Paid to shareholders"));
+        app.company.as_mut().unwrap().page = app::CompanyPage::Market;
+        let s = render_named("company-market-text", 170, 45, &mut app);
+        assert!(s.contains("What analysts say"));
         assert!(app::Panel::parse("sales") == Some(app::Panel::Company));
-        assert_eq!(command::parse("revenue nvda"), Ok(command::Command::Company(Some("NVDA".into()))));
+        assert_eq!(command::parse("revenue nvda"), Ok(command::Command::Company(Some("NVDA".into()), None)));
+        assert_eq!(
+            command::parse("company nvda cash"),
+            Ok(command::Command::Company(Some("NVDA".into()), Some(app::CompanyPage::Cash)))
+        );
+        assert_eq!(
+            command::parse("co C"),
+            Ok(command::Command::Company(Some("C".into()), None)),
+            "Citigroup, not a page"
+        );
     }
 
     /// Frames of the animations as HTML, for a preview:
