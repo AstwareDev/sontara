@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph, Wrap};
 use std::time::Instant;
 
 use crate::app::{App, Badge, ChartState, Load, Panel, format_money, signed_money};
@@ -24,11 +24,13 @@ mod supply_view;
 #[path = "book_view.rs"]
 mod book_view;
 
+#[path = "chrome.rs"]
+pub(crate) mod chrome;
 #[path = "company_view.rs"]
 mod company_view;
 
 /// Colours for one theme. Everything reads its colours from here.
-struct Theme {
+pub(crate) struct Theme {
     text: Color,
     dim: Color,
     title: Color,
@@ -47,11 +49,15 @@ struct Theme {
     box_fill: Color,
     vol_up: Color,
     vol_down: Color,
-    /// The window background (what the terminal is set to).
+    /// Inside the panels (cards). Flashes and glows fade from this.
     bg: Color,
+    /// Around the panels: the window itself, the top bar and the footer.
+    window: Color,
+    /// Popups, hovered rows and the search box: one step lighter.
+    raised: Color,
     /// Titles of panels that don't have focus.
     subtitle: Color,
-    /// Key hints in the footer: the key's chip.
+    /// Key hints in the footer, the active tab and selected rows.
     chip_fg: Color,
     chip_bg: Color,
     /// Behind a price for a moment after it ticks up or down.
@@ -59,57 +65,63 @@ struct Theme {
     flash_down: Color,
 }
 
+/// The Sontara violet.
+pub const VIOLET: Color = Color::Rgb(154, 134, 255);
+
 fn theme(name: &str) -> Theme {
     match name {
         "light" => Theme {
-            text: Color::Black,
-            dim: Color::DarkGray,
-            title: Color::Blue,
-            border: Color::Gray,
-            focus: Color::Red,
-            up: Color::Green,
-            down: Color::Red,
-            accent: Color::Rgb(196, 98, 0),
-            boxes: Color::Rgb(196, 98, 0),
+            text: Color::Rgb(24, 22, 36),
+            dim: Color::Rgb(112, 108, 132),
+            title: Color::Rgb(88, 64, 220),
+            border: Color::Rgb(208, 204, 226),
+            focus: Color::Rgb(108, 84, 240),
+            up: Color::Rgb(0, 150, 80),
+            down: Color::Rgb(210, 40, 50),
+            accent: Color::Rgb(88, 64, 220),
+            boxes: Color::Rgb(108, 84, 240),
             ma_fast: Color::Rgb(30, 90, 200),
-            ma_slow: Color::Rgb(140, 50, 170),
-            band: Color::Rgb(150, 150, 170),
-            grid: Color::Rgb(225, 225, 225),
-            box_fill: Color::Rgb(255, 241, 220),
+            ma_slow: Color::Rgb(196, 120, 0),
+            band: Color::Rgb(150, 146, 176),
+            grid: Color::Rgb(232, 230, 242),
+            box_fill: Color::Rgb(238, 234, 255),
             vol_up: Color::Rgb(160, 210, 180),
             vol_down: Color::Rgb(230, 170, 170),
-            bg: Color::Rgb(255, 255, 255),
-            subtitle: Color::Rgb(70, 70, 70),
-            chip_fg: Color::Rgb(120, 60, 0),
-            chip_bg: Color::Rgb(246, 228, 196),
+            bg: Color::Rgb(253, 252, 255),
+            window: Color::Rgb(240, 238, 248),
+            raised: Color::Rgb(232, 228, 248),
+            subtitle: Color::Rgb(70, 66, 92),
+            chip_fg: Color::Rgb(74, 53, 200),
+            chip_bg: Color::Rgb(226, 220, 255),
             flash_up: Color::Rgb(190, 238, 208),
             flash_down: Color::Rgb(250, 200, 200),
         },
-        // Amber on charcoal: warm, easy on the eyes, and the colour people
-        // expect from a market terminal.
+        // Sontara violet on a deep ink background, the brand colours.
         _ => Theme {
-            text: Color::Rgb(218, 218, 212),
-            dim: Color::Rgb(118, 118, 118),
-            title: Color::Rgb(255, 170, 0),
-            border: Color::Rgb(68, 68, 68),
-            focus: Color::Rgb(255, 170, 0),
+            text: Color::Rgb(224, 222, 238),
+            dim: Color::Rgb(116, 112, 138),
+            title: VIOLET,
+            border: Color::Rgb(60, 56, 84),
+            focus: VIOLET,
             up: Color::Rgb(38, 208, 124),
-            down: Color::Rgb(255, 84, 84),
-            accent: Color::Rgb(255, 170, 0),
-            boxes: Color::Rgb(255, 170, 0),
+            down: Color::Rgb(255, 92, 102),
+            accent: VIOLET,
+            boxes: VIOLET,
             ma_fast: Color::Rgb(92, 166, 255),
-            ma_slow: Color::Rgb(196, 128, 255),
-            band: Color::Rgb(96, 96, 120),
-            grid: Color::Rgb(44, 44, 44),
-            box_fill: Color::Rgb(38, 30, 12),
-            vol_up: Color::Rgb(34, 96, 66),
-            vol_down: Color::Rgb(118, 46, 46),
-            bg: Color::Rgb(20, 20, 20),
-            subtitle: Color::Rgb(176, 172, 160),
-            chip_fg: Color::Rgb(255, 190, 70),
-            chip_bg: Color::Rgb(56, 42, 12),
-            flash_up: Color::Rgb(18, 104, 62),
-            flash_down: Color::Rgb(128, 34, 34),
+            ma_slow: Color::Rgb(240, 176, 80),
+            band: Color::Rgb(92, 88, 124),
+            grid: Color::Rgb(32, 30, 46),
+            box_fill: Color::Rgb(30, 25, 58),
+            vol_up: Color::Rgb(30, 92, 66),
+            vol_down: Color::Rgb(112, 44, 54),
+            bg: Color::Rgb(18, 17, 27),
+            window: Color::Rgb(11, 10, 18),
+            raised: Color::Rgb(31, 29, 46),
+            subtitle: Color::Rgb(172, 168, 194),
+            chip_fg: Color::Rgb(204, 194, 255),
+            chip_bg: Color::Rgb(46, 38, 96),
+            flash_up: Color::Rgb(18, 96, 62),
+            flash_down: Color::Rgb(120, 34, 44),
         },
     }
 }
@@ -167,16 +179,17 @@ fn glow_price(line: &mut Line<'static>, i: usize, app: &App, t: &Theme, symbol: 
 /// The terminal background each theme expects. Pictures sent as Sixel are
 /// painted onto it, since Sixel has no soft transparency.
 pub fn background(theme_name: &str) -> (u8, u8, u8) {
-    if theme_name == "light" { (255, 255, 255) } else { (20, 20, 20) }
+    // Pictures sit inside the panels, so this is the panels' colour.
+    if theme_name == "light" { (253, 252, 255) } else { (18, 17, 27) }
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let t = theme(&app.config.theme);
     app.panel_rects.clear();
+    app.hits.clear();
+    app.palette_rect = None;
+    app.gfx.paper.set(crate::graphics::rgb(t.bg));
     let now = Instant::now();
-    if let Some(p) = app.anim.splash(now) {
-        return draw_splash(f, &t, p);
-    }
     app.anim.note_focus(panel_name(app.focus));
     if app.company.is_some() && app.supply.is_none() {
         // The company view's bars grow in when it opens or changes ticker.
@@ -186,9 +199,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     } else if let Some(ChartState::Ready(_)) = app.chart(app.range) {
         app.anim.note_chart((app.ticker.clone(), app.range.label(), app.chart_style().key()));
     }
+    chrome::paint_window(f.buffer_mut(), &t);
 
-    let [cmd, tape, body, status, footer] = Layout::vertical([
-        Constraint::Length(3),
+    let [top, tape, body, status, footer] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(6),
         Constraint::Length(1),
@@ -197,32 +211,38 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     .areas(f.area());
 
     // Popups drawn this frame. Panels underneath fall back to text, since
-    // a picture would cover the popup.
+    // a picture would cover the popup (and wouldn't dim with the rest).
+    let modal = app.typing || app.show_help || app.keys_form.is_some();
     app.gfx.avoid.clear();
-    if app.typing {
-        app.gfx.avoid.extend(suggestions_rect(app, f.area(), cmd));
+    if modal {
+        app.gfx.avoid.push(f.area());
     }
-    if app.show_help {
-        app.gfx.avoid.push(centered(f.area(), 84, 32));
-    }
-    if app.keys_form.is_some() {
-        app.gfx.avoid.push(centered(f.area(), 84, 22));
+    if let Some(m) = &app.menu {
+        app.gfx.avoid.push(Rect::new(m.at.x.saturating_sub(50), m.at.y.saturating_sub(12), 100, 24));
     }
 
-    draw_command_bar(f, app, &t, cmd);
+    chrome::draw_top_bar(f, app, &t, top);
     draw_tape(f, app, &t, tape);
     draw_body(f, app, &t, body);
+    chrome::fade_in(f.buffer_mut(), &t, body, app.anim.since(app.tab_at, chrome::TAB_FADE, now));
     draw_status(f, app, &t, status);
     draw_footer(f, app, &t, footer);
 
+    if modal {
+        let p = if app.typing { app.anim.since(app.palette_at, chrome::PALETTE_IN, now) } else { 1.0 };
+        chrome::backdrop(f.buffer_mut(), &t, p);
+    }
     if app.typing {
-        draw_suggestions(f, app, &t, cmd);
+        chrome::draw_palette(f, app, &t);
     }
     if app.show_help {
         draw_help(f, &t);
     }
     if let Some(form) = &app.keys_form {
         draw_keys_form(f, form, &t);
+    }
+    if app.menu.is_some() {
+        chrome::draw_menu(f, app, &t);
     }
 }
 
@@ -363,9 +383,10 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
             .iter()
             .enumerate()
             .flat_map(|(i, p)| {
-                let label = format!(" {} {} ", i + 1, panel_name(*p));
+                let _ = i;
+                let label = format!(" {} ", panel_name(*p));
                 let s = if *p == app.focus {
-                    Span::styled(label, Style::new().fg(Color::Black).bg(t.title).bold())
+                    Span::styled(label, Style::new().fg(t.chip_fg).bg(t.chip_bg).bold())
                 } else {
                     Span::styled(label, Style::new().fg(t.dim))
                 };
@@ -424,15 +445,36 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Book => book_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
-    // The focused panel's border fades in to amber; the others stay quiet,
-    // with lighter titles, so the eye lands on the one taking keys.
-    let border = if focused { mix(t.border, t.focus, app.anim.focus(Instant::now())) } else { t.border };
+    // Panels are cards. The focused one's border fades in to violet; a
+    // hovered one lights up a little; the rest stay quiet.
+    let hover = chrome::is_hovered(app, area);
+    let border = if focused {
+        mix(t.border, t.focus, app.anim.focus(Instant::now()))
+    } else if hover {
+        mix(t.border, t.focus, 0.35)
+    } else {
+        t.border
+    };
     let block = Block::bordered()
-        .border_type(if focused { BorderType::Thick } else { BorderType::Rounded })
+        .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(border))
+        .style(Style::new().bg(t.bg))
+        .padding(Padding::horizontal(1))
         .title(title.fg(if focused { t.title } else { t.subtitle }).bold());
     let inner = block.inner(area);
     f.render_widget(block, area);
+    // The chart's ranges in its title are buttons.
+    if p == Panel::Chart {
+        let mut x = area.x + 1 + format!(" {} ", app.ticker).chars().count() as u16;
+        for r in Range::ALL {
+            let rect = Rect::new(x, area.y, 4, 1).intersection(area);
+            if r != app.range && chrome::is_hovered(app, rect) {
+                f.buffer_mut().set_style(rect, Style::new().fg(t.text).bg(t.raised));
+            }
+            app.hits.push((rect, crate::app::Hit::Range(r)));
+            x += 4;
+        }
+    }
 
     match p {
         Panel::Watchlist => draw_watchlist(f, app, t, inner),
@@ -558,7 +600,7 @@ fn chart_title(app: &App, t: &Theme) -> Line<'static> {
     for r in Range::ALL {
         let label = format!(" {} ", r.label());
         spans.push(if r == app.range {
-            Span::styled(label, Style::new().fg(Color::Black).bg(t.accent))
+            Span::styled(label, Style::new().fg(t.chip_fg).bg(t.chip_bg))
         } else {
             Span::styled(label, Style::new().fg(t.dim).remove_modifier(Modifier::BOLD))
         });
@@ -571,9 +613,10 @@ fn chart_title(app: &App, t: &Theme) -> Line<'static> {
 /// price right-aligned in the middle so the columns line up.
 fn row(width: u16, sym: &str, price: &str, pct: f64, t: &Theme) -> Line<'static> {
     let (arrow, color) = if pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
-    let change = format!("{arrow} {pct:+.2}%");
     let w = width as usize;
-    let change_w = (change.chars().count() + 1).max(10);
+    // Narrow columns drop the arrow; the colour still says which way.
+    let change = if w < 26 { format!("{pct:+.2}%") } else { format!("{arrow} {pct:+.2}%") };
+    let change_w = (change.chars().count() + 1).max(if w < 26 { 7 } else { 10 });
     let left_w = w.saturating_sub(change_w).max(sym.len() + price.len() + 1);
     let price_col = left_w.saturating_sub(sym.len());
     Line::from(vec![
@@ -585,6 +628,7 @@ fn row(width: u16, sym: &str, price: &str, pct: f64, t: &Theme) -> Line<'static>
 
 fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let now = Instant::now();
+    let hover = chrome::hover_row(app, area).map(|r| r as usize);
     let lines: Vec<Line> = app
         .config
         .watchlist
@@ -593,10 +637,25 @@ fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         .map(|(i, sym)| {
             let q = app.price(sym);
             let (mark, mark_style) = badge_mark(q.badge, t);
-            let mut line = row(area.width.saturating_sub(2), sym, &format_price(q.price), q.change_pct, t);
+            let mut line = row(area.width.saturating_sub(3), sym, &format_price(q.price), q.change_pct, t);
             glow_price(&mut line, 1, app, t, sym, now);
             line.spans.insert(0, Span::styled(format!("{mark} "), mark_style));
-            if i == app.selected { line.patch_style(Style::new().add_modifier(Modifier::REVERSED)) } else { line }
+            // The open row is highlighted, with a violet bar on its left;
+            // the row under the mouse lights up.
+            let selected = i == app.selected;
+            line.spans.insert(0, Span::styled(if selected { "▌" } else { " " }, Style::new().fg(t.accent)));
+            if selected {
+                let w = line.width();
+                let fill = (area.width as usize).saturating_sub(w);
+                line.spans.push(Span::raw(" ".repeat(fill)));
+                line.patch_style(Style::new().bg(t.chip_bg))
+            } else if hover == Some(i) {
+                let w = line.width();
+                line.spans.push(Span::raw(" ".repeat((area.width as usize).saturating_sub(w))));
+                line.patch_style(Style::new().bg(t.raised))
+            } else {
+                line
+            }
         })
         .collect();
     let mut lines = lines;
@@ -955,75 +1014,6 @@ fn draw_tape(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     }
 }
 
-fn draw_command_bar(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
-    let mut block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(Style::new().fg(if app.typing { t.accent } else { t.border }))
-        .title(Line::from(vec![
-            Span::styled(" ◆ ", t.accent),
-            Span::styled("SONTARA ", Style::new().fg(t.title).bold()),
-        ]));
-    // The local time on the right, when there's room for it.
-    if area.width >= 60 {
-        let clock = chrono::Local::now().format(" %a %d %b  %H:%M:%S ").to_string();
-        block = block.title(Line::styled(clock, t.dim).right_aligned());
-    }
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let line = if app.typing {
-        Line::from(vec![Span::styled("› ", t.accent), Span::styled(app.input.clone(), t.text)])
-    } else {
-        Line::from(vec![
-            Span::styled("› ", t.dim),
-            Span::styled("Type a ticker or command   ", t.dim),
-            Span::styled("Ctrl+K", t.text),
-            Span::styled(" lists every command", t.dim),
-        ])
-    };
-    f.render_widget(line, inner);
-    if app.typing {
-        f.set_cursor_position((inner.x + 2 + app.input.chars().count() as u16, inner.y));
-    }
-}
-
-/// Autocomplete list under the command bar. Empty input shows every command.
-fn suggestion_list(app: &App) -> Vec<&'static command::Spec> {
-    if app.input.trim().is_empty() { command::SPECS.iter().collect() } else { command::suggestions(&app.input) }
-}
-
-/// Where the autocomplete list goes, if it has anything to show.
-fn suggestions_rect(app: &App, screen: Rect, cmd: Rect) -> Option<Rect> {
-    let n = suggestion_list(app).len() as u16;
-    if n == 0 {
-        return None;
-    }
-    let height = (n + 2).min(screen.height.saturating_sub(cmd.bottom()));
-    Some(Rect { x: cmd.x + 2, y: cmd.bottom(), width: cmd.width.saturating_sub(4).min(72), height })
-}
-
-fn draw_suggestions(f: &mut Frame, app: &App, t: &Theme, cmd: Rect) {
-    let list = suggestion_list(app);
-    let Some(area) = suggestions_rect(app, f.area(), cmd) else { return };
-    let lines: Vec<Line> = list
-        .iter()
-        .map(|s| {
-            Line::from(vec![
-                Span::styled(format!("{:<20}", s.usage), Style::new().fg(t.accent)),
-                Span::styled(s.about, t.text),
-            ])
-        })
-        .collect();
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_style(Style::new().fg(t.accent))
-                .title(" Tab completes · Enter runs · Esc cancels ".fg(t.dim)),
-        ),
-        area,
-    );
-}
-
 fn draw_status(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let mut spans = Vec::new();
     for feed in [Feed::Stocks, Feed::Crypto] {
@@ -1042,8 +1032,7 @@ fn draw_status(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let feed = Line::from(spans);
     let feed_w = feed.width() as u16;
     let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(feed_w)]).areas(area);
-    let style = if app.status.is_error { Style::new().fg(t.down).bold() } else { Style::new().fg(t.dim) };
-    f.render_widget(Line::styled(format!(" {}", app.status.text), style), left);
+    chrome::status_message(f, app, t, left);
     f.render_widget(feed, right);
 }
 
@@ -1067,21 +1056,24 @@ fn badge_text(b: Badge) -> String {
 /// Key hints for what works right now, so nobody has to memorise them.
 fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let hints: &[(&str, &str)] = if app.typing {
-        &[("Enter", "Run"), ("Tab", "Complete"), ("Esc", "Cancel")]
+        // The palette shows its own keys.
+        &[]
     } else {
         match app.focus {
             Panel::Watchlist => &[
                 ("?", "Help"),
-                ("/", "Command"),
+                ("Ctrl+K", "Search"),
                 ("↑↓", "Select"),
                 ("Enter", "Open"),
                 ("Tab", "Next panel"),
                 ("q", "Quit"),
             ],
-            Panel::Chart => &[("?", "Help"), ("/", "Command"), ("←→", "Range"), ("Tab", "Next panel"), ("q", "Quit")],
+            Panel::Chart => {
+                &[("?", "Help"), ("Ctrl+K", "Search"), ("←→", "Range"), ("Tab", "Next panel"), ("q", "Quit")]
+            }
             Panel::Portfolio => &[
                 ("?", "Help"),
-                ("/", "Command"),
+                ("Ctrl+K", "Search"),
                 ("↑↓", "Select"),
                 ("Enter", "Open"),
                 ("Tab", "Next panel"),
@@ -1089,13 +1081,13 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
             ],
             Panel::News => &[
                 ("?", "Help"),
-                ("/", "Command"),
+                ("Ctrl+K", "Search"),
                 ("↑↓", "Story"),
                 ("Enter", "Open in browser"),
                 ("Tab", "Next panel"),
                 ("q", "Quit"),
             ],
-            _ => &[("?", "Help"), ("/", "Command"), ("Tab", "Next panel"), ("q", "Quit")],
+            _ => &[("?", "Help"), ("Ctrl+K", "Search"), ("Tab", "Next panel"), ("q", "Quit")],
         }
     };
     let spans: Vec<Span> = hints
@@ -1109,104 +1101,84 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
             ]
         })
         .collect();
-    f.render_widget(Line::from(spans), area);
+    let line = Line::from(spans);
+    // Tab keys on the right, when there's room for them.
+    let tab_hints: Vec<Span> = [("Ctrl+T", "New tab"), ("Ctrl+W", "Close"), ("1-9", "Switch")]
+        .iter()
+        .flat_map(|(k, v)| {
+            [
+                Span::styled(format!(" {k} "), Style::new().fg(t.chip_fg).bg(t.chip_bg)),
+                Span::styled(format!(" {v}  "), t.dim),
+            ]
+        })
+        .collect();
+    let tabs = Line::from(tab_hints);
+    if !app.typing && area.width as usize >= line.width() + tabs.width() + 4 {
+        let w = tabs.width() as u16;
+        let [l, r] = Layout::horizontal([Constraint::Min(0), Constraint::Length(w)]).areas(area);
+        f.render_widget(line, l);
+        f.render_widget(tabs, r);
+    } else {
+        f.render_widget(line, area);
+    }
 }
 
 fn draw_help(f: &mut Frame, t: &Theme) {
-    let area = centered(f.area(), 84, 32);
-    let mut lines = vec![Line::styled("Commands (type them in the bar at the top)", Style::new().fg(t.title).bold())];
+    let screen = f.area();
+    let two = screen.width >= 120;
+    let area = centered(screen, if two { 132 } else { 84 }, 36);
+    let head = |s: &str| Line::styled(s.to_string(), Style::new().fg(t.title).bold());
+    let mut cmds = vec![head("Commands"), Line::styled("Type them after Ctrl+K, or just start typing", t.dim)];
     for s in command::SPECS {
         let alias = if s.alias.is_empty() { String::new() } else { format!("[{}]", s.alias) };
-        lines.push(Line::from(vec![
+        cmds.push(Line::from(vec![
             Span::styled(format!("  {:<20}", s.usage), Style::new().fg(t.accent)),
             Span::styled(format!("{alias:<7}"), t.dim),
             Span::styled(s.about, t.text),
         ]));
     }
-    lines.push(Line::raw(""));
-    lines.push(Line::styled("Keys", Style::new().fg(t.title).bold()));
-    for (k, v) in [
-        ("/  Ctrl+K", "Type a command (or just start typing a ticker)"),
-        ("Tab", "Next panel (Shift+Tab goes back)"),
-        ("↑ ↓  Enter", "Pick a watchlist row or a story, and open it"),
-        ("← →", "Change chart range"),
-        (
-            "Order book",
-            "Asks red above, bids green below, bars show size; trades ▲ bought at the ask, ▼ sold at the bid",
-        ),
-        ("Supply map", "↑↓ pick, ←→ side, Enter follow, Backspace back, Space tree, Ctrl+O filings"),
-        ("Mouse", "Click a panel or a watchlist row; scroll the watchlist"),
-        ("● ◌ ·", "Price is live, last known (feed reconnecting), or sample data"),
-        ("q", "Quit (asks first)"),
-    ] {
-        lines.push(Line::from(vec![Span::styled(format!("  {k:<14}"), t.accent), Span::styled(v, t.text)]));
-    }
-    f.render_widget(Clear, area);
-    f.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Thick)
-                .border_style(Style::new().fg(t.title))
-                .title(" Help · press any key to close ".fg(t.title).bold()),
-        ),
-        area,
-    );
-}
-
-/// The start-up screen: the SONTARA wordmark sweeps in letter by letter
-/// in amber, with a thin bar filling underneath while the feeds connect.
-fn draw_splash(f: &mut Frame, t: &Theme, p: f32) {
-    use crate::anim::ease_out_cubic;
-    let area = f.area();
-    f.render_widget(Block::new().style(Style::new().bg(t.bg)), area);
-    // Five rows per letter, drawn with half blocks so they look smooth.
-    const WORD: [&str; 5] = [
-        "▄▀▀▀▀ ▄▀▀▀▄ █▄  █ ▀▀█▀▀ ▄▀▀▀▄ █▀▀▀▄ ▄▀▀▀▄",
-        "█     █   █ █▀▄ █   █   █   █ █   █ █   █",
-        " ▀▀▀▄ █   █ █ ▀▄█   █   █▀▀▀█ █▀▀▀▄ █▀▀▀█",
-        "    █ █   █ █  ▀█   █   █   █ █  ▀▄ █   █",
-        "▀▀▀▀   ▀▀▀  ▀   ▀   ▀   ▀   ▀ ▀   ▀ ▀   ▀",
+    let key = |k: &str, v: &str| {
+        Line::from(vec![Span::styled(format!("  {k:<16}"), t.accent), Span::styled(v.to_string(), t.text)])
+    };
+    let mut keys = vec![
+        head("Tabs"),
+        key("Ctrl+T", "New tab (then type what goes in it)"),
+        key("Ctrl+W", "Close the tab · reopen brings it back"),
+        key("1-8  9", "Go to tab 1-8 · the last tab (also Alt+1-9)"),
+        key("Ctrl+Tab  Alt+→", "Next tab (Ctrl+Shift+Tab, Alt+← back)"),
+        key("Alt+Shift+← →", "Move the tab left or right"),
+        key("Mouse", "Click a tab, drag it, middle-click closes,"),
+        key("", "right-click for duplicate or its own window"),
+        Line::raw(""),
+        head("Keys"),
+        key("Ctrl+K  /", "Search everything: tickers, tabs, actions"),
+        key("Tab", "Next panel (Shift+Tab goes back)"),
+        key("↑ ↓  Enter", "Pick a row or a story, and open it"),
+        key("← →", "Change chart range (or click 1d 5d 1m…)"),
+        key("Ctrl+Click", "A watchlist ticker opens in a new tab"),
+        key("Supply map", "↑↓ pick, ←→ side, Enter follow, Backspace back,"),
+        key("", "Space tree, Ctrl+O filings"),
+        key("Order book", "Asks red above, bids green below; ▲ bought, ▼ sold"),
+        key("● ◌ ·", "Price is live, last known, or sample data"),
+        key("q", "Quit (asks first)"),
     ];
-    let w = WORD[0].chars().count() as u16;
-    let h = WORD.len() as u16 + 6;
-    if area.width < w + 2 || area.height < h {
-        let line = Line::styled("SONTARA", Style::new().fg(t.title).bold()).centered();
-        return f.render_widget(line, Rect { y: area.y + area.height / 2, height: 1, ..area });
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(t.accent))
+        .style(Style::new().bg(t.raised))
+        .title(" Help · press any key to close ".fg(t.title).bold());
+    f.render_widget(Clear, area);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if two {
+        let [l, r] = Layout::horizontal([Constraint::Percentage(56), Constraint::Percentage(44)]).areas(inner);
+        f.render_widget(Paragraph::new(cmds), l);
+        f.render_widget(Paragraph::new(keys), r);
+    } else {
+        cmds.push(Line::raw(""));
+        cmds.append(&mut keys);
+        f.render_widget(Paragraph::new(cmds), inner);
     }
-    let x0 = area.x + (area.width - w) / 2;
-    let y0 = area.y + (area.height - h) / 2;
-    // A bright edge sweeps across; letters behind it settle to amber.
-    let sweep = ease_out_cubic((p / 0.6).min(1.0)) * (w as f32 + 8.0);
-    let bright = mix(t.title, Color::Rgb(255, 236, 190), 0.8);
-    let buf = f.buffer_mut();
-    for (row, text) in WORD.iter().enumerate() {
-        for (col, ch) in text.chars().enumerate() {
-            if ch == ' ' {
-                continue;
-            }
-            let d = sweep - col as f32;
-            if d < 0.0 {
-                continue;
-            }
-            let color = mix(bright, t.title, (d / 8.0).min(1.0));
-            let color = mix(t.bg, color, (d / 2.0).min(1.0));
-            buf[(x0 + col as u16, y0 + row as u16)].set_char(ch).set_fg(color);
-        }
-    }
-    let fade_in = ((p - 0.35) / 0.3).clamp(0.0, 1.0);
-    let tag = "M A R K E T   T E R M I N A L";
-    let tag_x = x0 + (w.saturating_sub(tag.chars().count() as u16)) / 2;
-    buf.set_string(tag_x, y0 + 6, tag, Style::new().fg(mix(t.bg, t.subtitle, fade_in)));
-    // The loading bar, in thin half-cell steps.
-    let bar_w = w as usize;
-    let halves = (ease_out_cubic(p) * bar_w as f32 * 2.0) as usize;
-    let filled = "━".repeat(halves / 2) + if halves % 2 == 1 { "╸" } else { "" };
-    let rest = "─".repeat(bar_w.saturating_sub(filled.chars().count()));
-    buf.set_string(x0, y0 + 8, &filled, Style::new().fg(t.accent));
-    buf.set_string(x0 + filled.chars().count() as u16, y0 + 8, rest, Style::new().fg(t.grid));
-    let hint = "connecting to live prices · any key skips";
-    let hint_x = x0 + (w.saturating_sub(hint.chars().count() as u16)) / 2;
-    buf.set_string(hint_x, y0 + 10, hint, Style::new().fg(mix(t.bg, t.dim, fade_in)));
 }
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {

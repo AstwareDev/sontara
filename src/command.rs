@@ -74,8 +74,15 @@ pub enum Command {
     View(String),
     /// Toggle an overlay ("box", "ma", "bb"), or "off" to clear them all.
     Study(String),
-    /// Open a panel (or the focused one) in a new terminal window or tab.
-    Tab(Option<String>),
+    /// Tabs inside Sontara: open, switch, close, bring back.
+    Tab(TabCmd),
+    CloseTab,
+    Reopen,
+    /// Move a panel (or this tab) to its own terminal window: what to
+    /// show (a panel name or "dashboard") and the ticker.
+    Window(Option<String>, Option<String>),
+    /// Show every panel in this tab again.
+    Dashboard,
     /// The supply chain map for a company (or the open one), and whether
     /// to show it as a tree.
     Supply(Option<String>, Option<bool>),
@@ -87,6 +94,18 @@ pub enum Command {
     Keys,
     Help,
     Quit,
+}
+
+/// `tab`, `tab news TSLA`, `tab next`, `tab 3`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TabCmd {
+    /// A new tab: one panel (None: the dashboard) and a ticker (None:
+    /// the one open now).
+    New(Option<crate::app::Panel>, Option<String>),
+    Next,
+    Prev,
+    /// Go to a tab by its number, counting from 1.
+    Go(usize),
 }
 
 /// One row of the command reference: used for autocomplete, the help
@@ -131,7 +150,21 @@ pub const SPECS: &[Spec] = &[
         usage: "company NVDA",
         about: "Sales, profit and margins by quarter, revenue by product and region, outlook and plans",
     },
-    Spec { name: "tab", alias: "pop", usage: "tab news", about: "Open a panel in a new terminal tab or window" },
+    Spec {
+        name: "tab",
+        alias: "",
+        usage: "tab news TSLA",
+        about: "New tab: a ticker, a panel, or both (tab next, tab 2 switch)",
+    },
+    Spec { name: "close", alias: "", usage: "close", about: "Close this tab (Ctrl+W)" },
+    Spec { name: "reopen", alias: "", usage: "reopen", about: "Bring back the last closed tab" },
+    Spec { name: "dashboard", alias: "home", usage: "dashboard", about: "Show every panel in this tab" },
+    Spec {
+        name: "window",
+        alias: "pop",
+        usage: "window news",
+        about: "Move this tab, or open a panel, in its own terminal window",
+    },
     Spec {
         name: "sec",
         alias: "",
@@ -226,7 +259,14 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Ok(Command::Supply(query, tree))
         }
         Some("company") => Ok(Command::Company(args.first().map(|t| t.to_ascii_uppercase()))),
-        Some("tab") => Ok(Command::Tab(args.first().map(|s| s.to_ascii_lowercase()))),
+        Some("tab") => parse_tab(args).map(Command::Tab),
+        Some("close") => Ok(Command::CloseTab),
+        Some("reopen") => Ok(Command::Reopen),
+        Some("dashboard") => Ok(Command::Dashboard),
+        Some("window") => {
+            let what = args.first().map(|s| s.to_ascii_lowercase());
+            Ok(Command::Window(what, args.get(1).map(|t| t.to_ascii_uppercase())))
+        }
         Some("sec") => match args.first() {
             Some(e) => Ok(Command::SecContact(e.to_string())),
             None => Err(ParseError("Try: sec you@example.com (the SEC asks programs to say who is asking)".into())),
@@ -239,6 +279,29 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Some(s) => ParseError(format!("Unknown command \"{first}\". Did you mean \"{}\"?", s.name)),
             None => ParseError(format!("Unknown command \"{first}\". Press ? to see every command.")),
         }),
+    }
+}
+
+fn parse_tab(args: &[&str]) -> Result<TabCmd, ParseError> {
+    use crate::app::Panel;
+    let Some(first) = args.first() else { return Ok(TabCmd::New(None, None)) };
+    let word = first.to_ascii_lowercase();
+    let ticker = |i: usize| args.get(i).map(|t| t.to_ascii_uppercase());
+    match word.as_str() {
+        "next" | "n" | ">" => Ok(TabCmd::Next),
+        "prev" | "previous" | "p" | "<" => Ok(TabCmd::Prev),
+        "new" | "dashboard" | "home" | "all" => Ok(TabCmd::New(None, ticker(1))),
+        w if w.chars().all(|c| c.is_ascii_digit()) => match w.parse::<usize>() {
+            Ok(n) if n >= 1 => Ok(TabCmd::Go(n)),
+            _ => Err(ParseError("Tabs count from 1: tab 1, tab 2...".into())),
+        },
+        w => match Panel::parse(w) {
+            Some(p) => Ok(TabCmd::New(Some(p), ticker(1))),
+            None if looks_like_ticker(first) => Ok(TabCmd::New(None, ticker(0))),
+            None => Err(ParseError(format!(
+                "\"{first}\" isn't a ticker or a panel. Try: tab TSLA, tab news, or tab news TSLA"
+            ))),
+        },
     }
 }
 
@@ -274,15 +337,6 @@ fn parse_hold(args: &[&str]) -> Result<Hold, ParseError> {
         "rm" | "remove" | "del" => Ok(Hold::Remove(symbol)),
         _ => Err(help()),
     }
-}
-
-/// Commands whose name or alias starts with what has been typed so far.
-pub fn suggestions(input: &str) -> Vec<&'static Spec> {
-    let head = input.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
-    if head.is_empty() || input.contains(' ') {
-        return Vec::new();
-    }
-    SPECS.iter().filter(|s| s.name.starts_with(&head) || (!s.alias.is_empty() && s.alias.starts_with(&head))).collect()
 }
 
 fn looks_like_ticker(s: &str) -> bool {
@@ -370,6 +424,19 @@ mod tests {
     }
 
     #[test]
+    fn tab_commands() {
+        use crate::app::Panel;
+        assert_eq!(parse("tab"), Ok(Command::Tab(TabCmd::New(None, None))));
+        assert_eq!(parse("tab tsla"), Ok(Command::Tab(TabCmd::New(None, Some("TSLA".into())))));
+        assert_eq!(parse("tab news tsla"), Ok(Command::Tab(TabCmd::New(Some(Panel::News), Some("TSLA".into())))));
+        assert_eq!(parse("tab 3"), Ok(Command::Tab(TabCmd::Go(3))));
+        assert_eq!(parse("tab next"), Ok(Command::Tab(TabCmd::Next)));
+        assert_eq!(parse("pop news"), Ok(Command::Window(Some("news".into()), None)));
+        assert_eq!(parse("close"), Ok(Command::CloseTab));
+        assert!(parse("tab 0").is_err());
+    }
+
+    #[test]
     fn typos_get_a_suggestion() {
         let err = parse("nws aapl").unwrap_err();
         assert!(err.0.contains("Did you mean \"news\""), "{}", err.0);
@@ -378,12 +445,5 @@ mod tests {
     #[test]
     fn bad_range_explains_itself() {
         assert!(parse("chart AAPL 3w").unwrap_err().0.contains("1d, 5d"));
-    }
-
-    #[test]
-    fn autocomplete_matches_prefix() {
-        let names: Vec<_> = suggestions("c").iter().map(|s| s.name).collect();
-        assert_eq!(names, ["chart", "compare", "crypto", "company"]);
-        assert!(suggestions("chart A").is_empty());
     }
 }

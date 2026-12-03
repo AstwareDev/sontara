@@ -9,7 +9,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, Mo
 use ratatui::layout::{Position, Rect};
 
 use crate::candles::ChartStyle;
-use crate::command::{self, Command, Range};
+use crate::command::{self, Command, Range, TabCmd};
 use crate::config::Config;
 use crate::data::book::{self, Book, Print, Side};
 use crate::data::edgar::Filing;
@@ -20,10 +20,12 @@ use crate::data::movers::Movers;
 use crate::data::news::News;
 use crate::data::{Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
+use crate::palette::{self, Action, Item};
 use crate::portfolio::{self, Portfolio};
 use crate::sample;
 use crate::studies::Study;
 use crate::supply::{self, Company, Edge, Graph, Peer, TreeRow};
+use crate::tabs::Tab;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -91,6 +93,29 @@ impl Panel {
 pub struct Status {
     pub text: String,
     pub is_error: bool,
+    /// When it was set, so it can pop up as a toast for a moment.
+    pub at: Instant,
+}
+
+/// Something on screen the mouse can click, found where it was drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Tab(usize),
+    TabClose(usize),
+    NewTab,
+    /// The search box in the top bar.
+    Search,
+    Range(Range),
+    /// A row of the palette or of a menu.
+    Row(usize),
+}
+
+/// A small right-click menu.
+pub struct Menu {
+    /// Where it opens (the click).
+    pub at: Position,
+    pub items: Vec<Item>,
+    pub sel: usize,
 }
 
 pub struct App {
@@ -156,6 +181,32 @@ pub struct App {
     /// Price flashes, chart sweeps and other motion (see `anim.rs`). Off
     /// until main.rs turns it on, so tests see still frames.
     pub anim: Anim,
+    /// Open tabs (see `tabs.rs`). The active one's live state is the
+    /// fields above; its entry here is only up to date while inactive.
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    /// Closed tabs and where they were, newest last, for `reopen`.
+    pub closed: Vec<(usize, Tab)>,
+    /// When the active tab last changed, for the fade between tabs.
+    pub tab_at: Instant,
+    /// Where the mouse is, for hover highlights.
+    pub hover: Option<Position>,
+    /// Clickable things drawn last frame, bottom to top.
+    pub hits: Vec<(Rect, Hit)>,
+    /// Highlighted row in the palette, and when it opened.
+    pub palette_sel: usize,
+    pub palette_at: Instant,
+    /// Where the palette was drawn, so a click outside closes it.
+    pub palette_rect: Option<Rect>,
+    pub menu: Option<Menu>,
+    /// A tab being dragged to a new place.
+    pub drag: Option<usize>,
+    /// The active tab was just made by Ctrl+T and the palette is open to
+    /// fill it: what is picked there goes in this tab, not another new one.
+    pub fresh_tab: bool,
+    /// Rounded tab ends (Powerline glyphs). On for WezTerm, which always
+    /// has the font for them.
+    pub round_tabs: bool,
 }
 
 /// Remembers which levels of `new` differ in size from `old` (or are new),
@@ -262,7 +313,7 @@ pub struct SupplyView {
 }
 
 impl SupplyView {
-    fn new(root: String, tree: bool) -> Self {
+    pub(crate) fn new(root: String, tree: bool) -> Self {
         Self { root, back: Vec::new(), downstream: false, sel: [0, 0], tree, tree_sel: 0 }
     }
 }
@@ -376,6 +427,7 @@ impl App {
             status: Status {
                 text: "Connecting to live prices. Type a ticker to open it, or press ? for help.".into(),
                 is_error: false,
+                at: Instant::now(),
             },
             panel_rects: Vec::new(),
             quotes: HashMap::new(),
@@ -400,7 +452,26 @@ impl App {
             flow: OrderFlow::default(),
             book_feed: None,
             anim: Anim::off(),
+            tabs: Vec::new(),
+            active: 0,
+            closed: Vec::new(),
+            tab_at: Instant::now() - Duration::from_secs(5),
+            hover: None,
+            hits: Vec::new(),
+            palette_sel: 0,
+            palette_at: Instant::now() - Duration::from_secs(5),
+            palette_rect: None,
+            menu: None,
+            drag: None,
+            fresh_tab: false,
+            round_tabs: false,
         }
+        .with_first_tab()
+    }
+
+    fn with_first_tab(mut self) -> Self {
+        self.tabs = vec![self.snapshot()];
+        self
     }
 
     /// Applies one message from the data feeds.
@@ -672,10 +743,6 @@ impl App {
             }
             return;
         }
-        // Any key skips the start-up screen.
-        if self.anim.skip_splash() {
-            return;
-        }
         if self.confirm_quit {
             match key.code {
                 KeyCode::Char('q' | 'y') | KeyCode::Enter => self.should_quit = true,
@@ -686,8 +753,18 @@ impl App {
             }
             return;
         }
+        if !self.typing {
+            self.fresh_tab = false;
+        }
+        if self.menu.is_some() {
+            self.on_menu_key(key);
+            return;
+        }
         if self.typing {
             self.on_typing_key(key);
+            return;
+        }
+        if self.on_tab_key(key) {
             return;
         }
         if self.show_help {
@@ -698,7 +775,7 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('c') if ctrl => self.should_quit = true,
-            KeyCode::Char('k') if ctrl => self.start_typing(""),
+            KeyCode::Char('k' | 'p') if ctrl => self.start_typing(""),
             KeyCode::Char('/' | ':') => self.start_typing(""),
             KeyCode::Char('?') => self.show_help = true,
             KeyCode::Char('q') => {
@@ -727,47 +804,277 @@ impl App {
         }
     }
 
-    fn on_typing_key(&mut self, key: KeyEvent) {
+    /// Keys for tabs, which work from anywhere but the palette and forms.
+    /// True if the key was used.
+    fn on_tab_key(&mut self, key: KeyEvent) -> bool {
+        let m = key.modifiers;
+        let ctrl = m.contains(KeyModifiers::CONTROL);
+        let alt = m.contains(KeyModifiers::ALT);
+        let shift = m.contains(KeyModifiers::SHIFT);
         match key.code {
-            KeyCode::Esc => {
-                self.typing = false;
-                self.input.clear();
+            KeyCode::Char('t' | 'T') if ctrl && shift => self.reopen_tab(),
+            KeyCode::Char('T') if ctrl => self.reopen_tab(),
+            KeyCode::Char('t') if ctrl => self.ctrl_t(),
+            KeyCode::Char('w') if ctrl => self.close_tab(self.active),
+            KeyCode::Tab if ctrl && shift => self.cycle_tab(-1),
+            KeyCode::BackTab if ctrl => self.cycle_tab(-1),
+            KeyCode::Tab if ctrl => self.cycle_tab(1),
+            KeyCode::PageDown if ctrl && shift => self.move_tab(1),
+            KeyCode::PageUp if ctrl && shift => self.move_tab(-1),
+            KeyCode::PageDown if ctrl => self.cycle_tab(1),
+            KeyCode::PageUp if ctrl => self.cycle_tab(-1),
+            KeyCode::Right if alt && shift => self.move_tab(1),
+            KeyCode::Left if alt && shift => self.move_tab(-1),
+            KeyCode::Right if alt => self.cycle_tab(1),
+            KeyCode::Left if alt => self.cycle_tab(-1),
+            // 1 to 8 pick a tab, 9 the last one, as in a web browser.
+            KeyCode::Char(c @ '1'..='9') if !ctrl => {
+                let n = c as usize - '1' as usize;
+                self.switch_tab(if c == '9' { self.tabs.len() - 1 } else { n });
             }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Ctrl+T: a new tab on the same ticker, with the palette open to
+    /// pick what goes in it.
+    fn ctrl_t(&mut self) {
+        let before = self.tabs.len();
+        self.new_tab(None, None);
+        if self.tabs.len() > before {
+            self.start_typing("");
+            self.fresh_tab = true;
+            self.info("New tab. Type a ticker or pick a panel, or press Esc to keep this one.");
+        }
+    }
+
+    fn on_typing_key(&mut self, key: KeyEvent) {
+        let m = key.modifiers;
+        let ctrl = m.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => self.close_palette(),
             KeyCode::Enter => {
-                let line = std::mem::take(&mut self.input);
-                self.typing = false;
-                if !line.trim().is_empty() {
-                    self.run(&line);
-                }
+                let new_tab = m.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL);
+                self.palette_run(new_tab);
+            }
+            KeyCode::Up => self.move_palette(-1),
+            KeyCode::Down => self.move_palette(1),
+            KeyCode::Char('p') if ctrl => self.move_palette(-1),
+            KeyCode::Char('n') if ctrl => self.move_palette(1),
+            KeyCode::PageUp => self.move_palette(-8),
+            KeyCode::PageDown => self.move_palette(8),
+            KeyCode::Char('u') if ctrl => {
+                self.input.clear();
+                self.palette_sel = 0;
             }
             KeyCode::Tab => {
-                if let Some(s) = command::suggestions(&self.input).first() {
-                    self.input = format!("{} ", s.name);
+                let list = palette::items(self, &self.input);
+                let fill = list.get(self.palette_sel).and_then(|it| match (&it.fill, &it.action) {
+                    (Some(f), _) => Some(f.clone()),
+                    (None, Action::Line(l)) => Some(format!("{l} ")),
+                    _ => None,
+                });
+                if let Some(f) = fill {
+                    self.input = f;
+                    self.palette_sel = 0;
                 }
             }
             KeyCode::Backspace => {
                 self.input.pop();
+                self.palette_sel = 0;
             }
-            KeyCode::Char(c) => self.input.push(c),
+            KeyCode::Char(c) if !ctrl => {
+                self.input.push(c);
+                self.palette_sel = 0;
+            }
             _ => {}
         }
     }
 
+    pub fn close_palette(&mut self) {
+        self.fresh_tab = false;
+        self.typing = false;
+        self.input.clear();
+        self.palette_sel = 0;
+    }
+
+    fn move_palette(&mut self, step: isize) {
+        let n = palette::items(self, &self.input).len() as isize;
+        if n > 0 {
+            self.palette_sel = (self.palette_sel as isize + step).clamp(0, n - 1) as usize;
+        }
+    }
+
+    /// Runs the highlighted palette row (or what was typed, if nothing
+    /// matches). `new_tab`: in a new tab, when the row can.
+    fn palette_run(&mut self, new_tab: bool) {
+        let list = palette::items(self, &self.input);
+        let line = std::mem::take(&mut self.input);
+        let sel = self.palette_sel;
+        let fresh = self.fresh_tab;
+        self.close_palette();
+        self.fresh_tab = fresh;
+        match list.into_iter().nth(sel) {
+            Some(it) => match (new_tab, it.new_tab) {
+                (true, Some(l)) => self.run(&l),
+                _ => self.act(it.action),
+            },
+            None if !line.trim().is_empty() => self.run(&line),
+            None => {}
+        }
+        self.fresh_tab = false;
+    }
+
+    pub fn act(&mut self, a: Action) {
+        match a {
+            Action::Line(l) => self.run(&l),
+            Action::Goto(i) => self.switch_tab(i),
+            Action::Tab(act, i) => self.tab_act(act, i),
+        }
+    }
+
+    fn on_menu_key(&mut self, key: KeyEvent) {
+        let Some(menu) = &mut self.menu else { return };
+        let n = menu.items.len();
+        match key.code {
+            KeyCode::Up => menu.sel = menu.sel.saturating_sub(1),
+            KeyCode::Down => menu.sel = (menu.sel + 1).min(n.saturating_sub(1)),
+            KeyCode::Enter => {
+                let a = menu.items.get(menu.sel).map(|it| it.action.clone());
+                self.menu = None;
+                if let Some(a) = a {
+                    self.act(a);
+                }
+            }
+            _ => self.menu = None,
+        }
+    }
+
+    /// The topmost clickable thing at `pos`.
+    pub fn hit_at(&self, pos: Position) -> Option<Hit> {
+        self.hits.iter().rev().find(|(r, _)| r.contains(pos)).map(|(_, h)| *h)
+    }
+
     pub fn on_mouse(&mut self, m: MouseEvent) {
+        use MouseEventKind::{Down, Drag, Moved, ScrollDown, ScrollUp, Up};
         let pos = Position::new(m.column, m.row);
+        let hit = self.hit_at(pos);
+        match m.kind {
+            Moved => {
+                self.hover = Some(pos);
+                // Hovering a palette or menu row highlights it, as on the web.
+                if let Some(Hit::Row(i)) = hit {
+                    match &mut self.menu {
+                        Some(menu) => menu.sel = i,
+                        None if self.typing => self.palette_sel = i,
+                        None => {}
+                    }
+                }
+                return;
+            }
+            Drag(MouseButton::Left) => {
+                self.hover = Some(pos);
+                if let (Some(from), Some(Hit::Tab(to))) = (self.drag, hit)
+                    && from != to
+                {
+                    self.move_tab_to(from, to);
+                    self.drag = Some(to);
+                }
+                return;
+            }
+            Up(_) => {
+                self.drag = None;
+                return;
+            }
+            _ => {}
+        }
+        // A menu or the palette takes every click while open; a click
+        // anywhere else closes it.
+        if let Some(menu) = &self.menu {
+            if let (Down(MouseButton::Left), Some(Hit::Row(i))) = (m.kind, hit) {
+                let a = menu.items.get(i).map(|it| it.action.clone());
+                self.menu = None;
+                if let Some(a) = a {
+                    self.act(a);
+                }
+            } else if matches!(m.kind, Down(_)) {
+                self.menu = None;
+            }
+            return;
+        }
+        if self.typing {
+            match (m.kind, hit) {
+                (Down(MouseButton::Left), Some(Hit::Row(i))) => {
+                    self.palette_sel = i;
+                    self.palette_run(m.modifiers.contains(KeyModifiers::CONTROL));
+                }
+                (ScrollDown, _) => self.move_palette(1),
+                (ScrollUp, _) => self.move_palette(-1),
+                (Down(_), _) if !self.palette_rect.is_some_and(|r| r.contains(pos)) => self.close_palette(),
+                _ => {}
+            }
+            return;
+        }
+        if self.show_help {
+            if matches!(m.kind, Down(_)) {
+                self.show_help = false;
+            }
+            return;
+        }
+        match (m.kind, hit) {
+            (Down(MouseButton::Left), Some(Hit::Tab(i))) => {
+                self.switch_tab(i);
+                self.drag = Some(i);
+                return;
+            }
+            (Down(MouseButton::Left), Some(Hit::TabClose(i))) => return self.close_tab(i),
+            (Down(MouseButton::Middle), Some(Hit::Tab(i) | Hit::TabClose(i))) => return self.close_tab(i),
+            (Down(MouseButton::Right), Some(Hit::Tab(i) | Hit::TabClose(i))) => {
+                let items = palette::tab_menu(self, i);
+                self.menu = Some(Menu { at: pos, items, sel: 0 });
+                return;
+            }
+            (Down(MouseButton::Left), Some(Hit::NewTab)) => return self.ctrl_t(),
+            (Down(MouseButton::Left), Some(Hit::Search)) => return self.start_typing(""),
+            (Down(MouseButton::Left), Some(Hit::Range(r))) => {
+                self.range = r;
+                self.focus = Panel::Chart;
+                return;
+            }
+            (ScrollDown, Some(Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab)) => return self.cycle_tab(1),
+            (ScrollUp, Some(Hit::Tab(_) | Hit::TabClose(_) | Hit::NewTab)) => return self.cycle_tab(-1),
+            _ => {}
+        }
         let Some(&(panel, rect)) = self.panel_rects.iter().find(|(_, r)| r.contains(pos)) else {
             return;
         };
+        // Rows start one line below the panel's top border.
+        let watch_row = (panel == Panel::Watchlist && m.row > rect.y)
+            .then(|| (m.row - rect.y - 1) as usize)
+            .and_then(|r| self.config.watchlist.get(r).cloned().map(|t| (r, t)));
         match m.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
+            Down(MouseButton::Left) => {
                 self.focus = panel;
-                // Rows start one line below the panel's top border.
-                if panel == Panel::Watchlist && m.row > rect.y {
-                    let row = (m.row - rect.y - 1) as usize;
-                    if row < self.config.watchlist.len() {
+                if let Some((row, t)) = watch_row {
+                    if m.modifiers.contains(KeyModifiers::CONTROL) {
+                        // Ctrl+click opens it in a new tab, like a link.
+                        self.new_tab(None, Some(t));
+                    } else {
                         self.selected = row;
                         self.open_selected();
                     }
+                }
+            }
+            Down(MouseButton::Middle) => {
+                if let Some((_, t)) = watch_row {
+                    self.new_tab(None, Some(t));
+                }
+            }
+            Down(MouseButton::Right) => {
+                if let Some((row, t)) = watch_row {
+                    self.selected = row;
+                    self.menu = Some(Menu { at: pos, items: palette::ticker_menu(&t), sel: 0 });
                 }
             }
             MouseEventKind::ScrollDown if panel == Panel::Company => self.move_company(1),
@@ -864,9 +1171,29 @@ impl App {
                 }
                 None => self.error(format!("Unknown study \"{s}\". Use box, ma, bb, or off.")),
             },
-            Command::Supply(query, tree) => self.open_supply(query, tree),
+            Command::Supply(query, tree) => {
+                // A one-panel tab becomes the map.
+                if self.solo.is_some_and(|p| p != Panel::Supply) {
+                    self.solo = Some(Panel::Supply);
+                }
+                self.open_supply(query, tree)
+            }
+            Command::Tab(TabCmd::New(solo, ticker)) => self.new_tab(solo, ticker),
+            Command::Tab(TabCmd::Next) => self.cycle_tab(1),
+            Command::Tab(TabCmd::Prev) => self.cycle_tab(-1),
+            Command::Tab(TabCmd::Go(n)) if n <= self.tabs.len() => self.switch_tab(n - 1),
+            Command::Tab(TabCmd::Go(n)) => self.error(format!("There's no tab {n}: {} open.", self.tabs.len())),
+            Command::CloseTab => self.close_tab(self.active),
+            Command::Reopen => self.reopen_tab(),
+            Command::Dashboard => {
+                self.solo = None;
+                self.supply = None;
+                self.company = None;
+                self.focus = Panel::Chart;
+                self.info(format!("Every panel for {}.", self.ticker));
+            }
             Command::Company(t) => self.open_company(t),
-            Command::Tab(which) => self.open_tab(which),
+            Command::Window(what, ticker) => self.open_window(what, ticker),
             Command::Hold(h) => self.hold(h),
             Command::Keys => self.open_keys(false),
             Command::SecContact(email) => {
@@ -1001,9 +1328,14 @@ impl App {
         }
     }
 
-    fn start_typing(&mut self, seed: &str) {
+    pub fn start_typing(&mut self, seed: &str) {
+        if !self.typing {
+            self.palette_at = Instant::now();
+        }
         self.typing = true;
         self.input = seed.to_string();
+        self.palette_sel = 0;
+        self.menu = None;
     }
 
     /// Shows only `panel`, full screen. Used for windows opened with `tab`.
@@ -1019,23 +1351,28 @@ impl App {
         self.info(format!("{} only · q closes this window", panel_title(panel)));
     }
 
-    /// Opens a panel (the focused one if none is named) in a new terminal.
-    fn open_tab(&mut self, which: Option<String>) {
-        let panel = match which.as_deref().map(Panel::parse) {
-            None => self.focus,
-            Some(Some(p)) => p,
-            Some(None) => {
-                return self.error(
-                    "Which panel? Use watchlist, portfolio, chart, book, stats, news, movers, supply or company.",
-                );
-            }
+    /// `window`: moves this tab to its own terminal; `window news [T]`
+    /// opens one panel (or `dashboard`) there instead.
+    fn open_window(&mut self, what: Option<String>, ticker: Option<String>) {
+        let Some(what) = what else { return self.pop_out(self.active) };
+        let key = match what.as_str() {
+            "dashboard" | "all" | "home" => "dashboard".to_string(),
+            w => match Panel::parse(w) {
+                Some(p) => p.key().to_string(),
+                None => {
+                    return self.error(
+                        "Which panel? Use dashboard, watchlist, portfolio, chart, book, stats, news, movers, supply or company.",
+                    );
+                }
+            },
         };
-        let subject = match (&self.supply, panel) {
-            (Some(v), Panel::Supply) => v.root.clone(),
-            _ => self.ticker.clone(),
+        let subject = match (&self.supply, key.as_str()) {
+            (Some(v), "supply") if ticker.is_none() => v.root.clone(),
+            _ => ticker.unwrap_or_else(|| self.ticker.clone()),
         };
-        match crate::launch::open(&[panel.key().to_string(), subject]) {
-            Ok(place) => self.info(format!("Opened {} in {place}.", panel_title(panel))),
+        let name = if key == "dashboard" { "Dashboard".to_string() } else { capitalise(&key) };
+        match crate::launch::open(&[key, subject.clone()]) {
+            Ok(place) => self.info(format!("Opened {name} · {subject} in {place}.")),
             Err(e) => self.error(e),
         }
     }
@@ -1082,7 +1419,7 @@ impl App {
 
     /// Opens the supply chain map on a company (the open ticker if none
     /// is named), as a map or a tree.
-    fn open_supply(&mut self, query: Option<String>, tree: Option<bool>) {
+    pub(crate) fn open_supply(&mut self, query: Option<String>, tree: Option<bool>) {
         let graph = Graph::curated();
         let query = query.or_else(|| self.supply.as_ref().map(|v| v.root.clone())).unwrap_or(self.ticker.clone());
         let root = match graph.find(&query) {
@@ -1448,12 +1785,12 @@ impl App {
         }
     }
 
-    fn info(&mut self, text: impl Into<String>) {
-        self.status = Status { text: text.into(), is_error: false };
+    pub(crate) fn info(&mut self, text: impl Into<String>) {
+        self.status = Status { text: text.into(), is_error: false, at: Instant::now() };
     }
 
-    fn error(&mut self, text: impl Into<String>) {
-        self.status = Status { text: text.into(), is_error: true };
+    pub(crate) fn error(&mut self, text: impl Into<String>) {
+        self.status = Status { text: text.into(), is_error: true, at: Instant::now() };
     }
 }
 
