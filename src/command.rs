@@ -68,6 +68,8 @@ pub enum Command {
     /// The order book and live trades, for a ticker or the open one.
     Book(Option<String>),
     Theme(String),
+    /// Animations on or off.
+    Motion(bool),
     /// "candles" or "line"; checked by the app.
     View(String),
     /// Toggle an overlay ("box", "ma", "bb"), or "off" to clear them all.
@@ -129,6 +131,7 @@ pub const SPECS: &[Spec] = &[
         about: "Your email for SEC filing requests (the SEC asks)",
     },
     Spec { name: "theme", alias: "", usage: "theme dark", about: "Switch colour theme (dark, light)" },
+    Spec { name: "motion", alias: "", usage: "motion off", about: "Turn animations on or off" },
     Spec { name: "keys", alias: "", usage: "keys", about: "Add or update API keys" },
     Spec { name: "help", alias: "?", usage: "help", about: "Show every command and key" },
     Spec { name: "quit", alias: "q", usage: "quit", about: "Leave Sontara" },
@@ -183,6 +186,11 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some("theme") => {
             Ok(Command::Theme(args.first().map(|s| s.to_ascii_lowercase()).unwrap_or_else(|| "dark".into())))
         }
+        Some("motion") => match args.first().map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("on" | "yes" | "1") => Ok(Command::Motion(true)),
+            Some("off" | "no" | "0") => Ok(Command::Motion(false)),
+            _ => Err(ParseError("Try: motion on, or motion off".into())),
+        },
         Some("view") => match args.first() {
             Some(v) => Ok(Command::View(v.to_ascii_lowercase())),
             None => Err(ParseError("Try: view candles, or view line".into())),

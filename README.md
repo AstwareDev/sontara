@@ -44,6 +44,27 @@ wide** shows the full layout. Smaller windows still work: panels fold into tabs.
 Ready-made binaries for Linux and Windows are built by CI on every push
 (see the Actions tab, then "Artifacts").
 
+### One click: a Sontara icon that opens WezTerm
+
+Sontara looks best in [WezTerm](https://wezterm.org/install/) (charts are
+drawn as real pictures there). You don't need to open WezTerm and type
+`sontara` each time:
+
+- **Windows:** install WezTerm (`winget install wez.wezterm`), put
+  `sontara.exe` in a folder it can stay in (say `C:\Sontara`), and
+  **double-click it once**. It adds a **Sontara** icon to the desktop and the
+  Start menu, then opens fullscreen in WezTerm. From then on, use the icon
+  (right-click it in the Start menu to pin it to the taskbar).
+- **Linux:** run `sontara setup` once. Sontara appears in the app list with
+  its own icon. On the Sontara device, `sontara setup --kiosk` also starts it
+  at login and restarts it if it ever quits.
+- Any system: `sontara setup` does the same as the Windows double-click.
+  Run it again if you move `sontara` to another folder.
+
+The icon opens WezTerm with Sontara's own settings
+([`device/wezterm.lua`](device/wezterm.lua)), so your normal WezTerm setup
+is left alone. **F11** leaves or returns to fullscreen.
+
 ## Using it
 
 Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
@@ -62,6 +83,7 @@ Just start typing. A ticker such as `AAPL` opens it; anything else is a command.
 | `study bb` | `st` | Toggle a chart overlay: `box` (Darvas), `ma` (50/200), `bb` (Bollinger), or `off` |
 | `tab news` | `pop` | Open a panel in a new terminal tab or window |
 | `theme light` | | Switch between dark and light |
+| `motion off` | | Turn animations off (or back `on`) |
 | `help` | `?` | Every command and key |
 | `quit` | `q` | Leave |
 
@@ -152,11 +174,23 @@ environment variable. `sontara --graphics` prints what it would use and the
 cell size the terminal reports. When a popup covers a chart, that chart
 switches to text until the popup closes.
 
+### Motion
+
+Small animations make changes easy to follow: prices glow green or red for
+a moment when they tick, charts sweep in from the left when they open or
+change range, the focused panel's border fades in to amber, order book
+sizes flash when they change and new trades glow as they land, and the
+ticker tape scrolls when it is wider than the window. Sontara starts with
+its wordmark while the feeds connect (any key skips it). Everything works
+the same in plain text terminals. `motion off`, `animations = false` in
+config.toml, or `SONTARA_ANIMATIONS=0` turns it all off.
+
 ### The Sontara device
 
 [`device/wezterm.lua`](device/wezterm.lua) sets WezTerm up as a kiosk: one
 fullscreen window running Sontara (restarted if it quits), no tab bar or
-title bar, amber on charcoal, Kitty graphics on. `tab news` opens a pane
+title bar, amber on charcoal, Kitty graphics on. `sontara setup --kiosk`
+installs it with the Sontara icon and starts it at login. `tab news` opens a pane
 beside Sontara; Ctrl+Shift+arrows move between panes, Ctrl+Shift+W closes
 one, Ctrl+Shift+Enter opens a maintenance shell.
 
