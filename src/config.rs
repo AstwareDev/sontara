@@ -35,6 +35,10 @@ pub struct Config {
     /// Price flashes, chart sweeps and the start-up screen. The
     /// SONTARA_ANIMATIONS environment variable (0 or 1) overrides it.
     pub animations: bool,
+    /// The tabs open when Sontara last quit (`dashboard AAPL`, `news TSLA`),
+    /// opened again at start-up, and which one was showing.
+    pub tabs: Vec<String>,
+    pub active_tab: usize,
 }
 
 impl Default for Config {
@@ -48,6 +52,8 @@ impl Default for Config {
             sec_contact: String::new(),
             graphics: "auto".into(),
             animations: true,
+            tabs: Vec::new(),
+            active_tab: 0,
         }
     }
 }

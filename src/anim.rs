@@ -2,7 +2,9 @@
 //!
 //! - A price flashes green or red for a moment when it ticks up or down.
 //! - A chart sweeps in from the left when it opens or changes range.
-//! - The focused panel's border fades in to amber.
+//! - The focused panel's border fades in to violet.
+//! - Tabs fade in when switched; the palette slides down; messages
+//!   slide in on the status bar, then settle.
 //! - The ticker tape scrolls when it is wider than the window.
 //! - Order book sizes flash when they change; new trades glow as they land.
 //! - A short start-up screen with the Sontara wordmark.
@@ -168,6 +170,15 @@ impl Anim {
             return 1.0;
         }
         ease_out_cubic(progress(now.saturating_duration_since(self.focus_at), FOCUS))
+    }
+
+    /// How far a transition that started `at` is, 0 to 1, eased. Off:
+    /// always finished.
+    pub fn since(&self, at: Instant, total: Duration, now: Instant) -> f32 {
+        if !self.on {
+            return 1.0;
+        }
+        ease_out_cubic(progress(now.saturating_duration_since(at), total))
     }
 
     /// Seconds since start, for things that move all the time.

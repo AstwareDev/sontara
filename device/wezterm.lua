@@ -10,7 +10,8 @@
 -- starts Sontara when the device logs in.
 --
 -- What it does: one fullscreen window running Sontara, no tab bar or title
--- bar, amber on charcoal, Kitty graphics on so charts are real pictures.
+-- bar (Sontara draws its own tabs), violet on deep ink, Kitty graphics on
+-- so charts are real pictures.
 -- F11 leaves or returns to fullscreen.
 
 local wezterm = require 'wezterm'
@@ -40,8 +41,8 @@ config.exit_behavior = 'Close'
 config.set_environment_variables = {
   -- Pictures through the Kitty protocol (turned on below).
   SONTARA_GRAPHICS = 'kitty',
-  -- `tab news` inside Sontara opens a pane beside it, since there is no
-  -- tab bar to show new tabs.
+  -- `window news` inside Sontara opens a pane beside it, since WezTerm's
+  -- own tab bar is hidden (Sontara has tabs of its own).
   SONTARA_WEZTERM_SPLIT = '1',
 }
 config.enable_kitty_graphics = true
@@ -79,28 +80,28 @@ config.font_size = 12.0
 config.line_height = 1.0
 config.freetype_load_target = 'Light'
 
--- Amber on charcoal. The background matches what Sontara assumes when it
--- has to paint a solid background behind a picture (Sixel). The palette's
--- cyan slots are amber, so nothing on screen is ever cyan.
-local amber = '#ffaa00'
+-- Sontara violet on deep ink, the brand colours. The background matches
+-- the space between Sontara's panels. The palette's cyan slots are violet
+-- and gold, so nothing on screen is ever cyan.
+local violet = '#9a86ff'
 config.colors = {
-  foreground = '#dadad4',
-  background = '#141414',
-  cursor_bg = amber,
-  cursor_fg = '#141414',
-  cursor_border = amber,
-  selection_bg = '#4a3500',
+  foreground = '#e0deee',
+  background = '#0b0a12',
+  cursor_bg = violet,
+  cursor_fg = '#0b0a12',
+  cursor_border = violet,
+  selection_bg = '#2e2660',
   selection_fg = '#ffffff',
-  split = '#3a2c0c',
-  visual_bell = '#2a2000',
-  ansi = { '#141414', '#ff5454', '#26d07c', amber, '#5ca6ff', '#c480ff', '#d9a441', '#dadad4' },
-  brights = { '#767676', '#ff7a7a', '#5ee0a0', '#ffc44d', '#8cc0ff', '#d8a8ff', '#f0c060', '#ffffff' },
+  split = '#3c3854',
+  visual_bell = '#1e1c2e',
+  ansi = { '#0b0a12', '#ff5c66', '#26d07c', '#f0b050', '#5ca6ff', violet, '#c4b8ff', '#e0deee' },
+  brights = { '#74708a', '#ff7f88', '#5ee0a0', '#ffc870', '#8cc0ff', '#bcaeff', '#ddd6ff', '#ffffff' },
 }
 -- Panes that aren't focused dim slightly, so it's clear where keys go.
 config.inactive_pane_hsb = { saturation = 0.9, brightness = 0.7 }
 
--- Only the keys Sontara needs. Sontara uses Tab, Ctrl+K, arrows and
--- letters itself, so none of these clash.
+-- Only the keys Sontara needs. Sontara uses Tab, Ctrl+K, Ctrl+T, Ctrl+W,
+-- arrows and letters itself, so none of these clash.
 config.disable_default_key_bindings = true
 config.keys = {
   { key = 'F11', action = act.ToggleFullScreen },
@@ -109,7 +110,12 @@ config.keys = {
   { key = '=', mods = 'CTRL', action = act.IncreaseFontSize },
   { key = '-', mods = 'CTRL', action = act.DecreaseFontSize },
   { key = '0', mods = 'CTRL', action = act.ResetFontSize },
-  -- Panes opened with `tab`: move between them and close them.
+  -- Sontara's own tabs: send Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+Shift+T as
+  -- keys it can tell apart from plain Tab and Ctrl+T.
+  { key = 'Tab', mods = 'CTRL', action = act.SendString '\x1b[9;5u' },
+  { key = 'Tab', mods = 'CTRL|SHIFT', action = act.SendString '\x1b[9;6u' },
+  { key = 't', mods = 'CTRL|SHIFT', action = act.SendString '\x1b[116;6u' },
+  -- Panes opened with `window`: move between them and close them.
   { key = 'LeftArrow', mods = 'CTRL|SHIFT', action = act.ActivatePaneDirection 'Left' },
   { key = 'RightArrow', mods = 'CTRL|SHIFT', action = act.ActivatePaneDirection 'Right' },
   { key = 'UpArrow', mods = 'CTRL|SHIFT', action = act.ActivatePaneDirection 'Up' },
