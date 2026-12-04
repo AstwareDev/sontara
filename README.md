@@ -1,13 +1,14 @@
 # Sontara
 
-A friendly, full-screen market terminal for Linux and Windows, written in Rust.
+A friendly, full-screen market terminal for Windows, macOS and Linux, written in Rust.
 
 Sontara aims to have the power and the keyboard-driven feel of a professional
 market terminal without the learning curve. Commands are plain words, the keys
 that work right now are always shown at the bottom, and the mouse works too.
 
 > **Status:** early. Prices, charts, key stats, news and movers are all
-> **live**. Next up: polish and packages for Fedora, Arch and Windows.
+> **live**. Ready-made downloads for Windows, macOS and Linux are on the
+> [releases page](https://github.com/AstwareDev/sontara/releases/latest).
 
 Where prices come from, in the order they are tried:
 
@@ -27,7 +28,46 @@ Where prices come from, in the order they are tried:
 If a source fails, the next one takes over by itself and the bottom right
 corner shows which one is active.
 
-## Try it
+## Download and run (no Rust needed)
+
+Grab the file for your computer from the
+[latest release](https://github.com/AstwareDev/sontara/releases/latest):
+
+| Computer | File |
+| --- | --- |
+| Windows (most PCs) | `sontara-x86_64-pc-windows-msvc.zip` |
+| Windows on ARM (Snapdragon laptops, Surface Pro X) | `sontara-aarch64-pc-windows-msvc.zip` |
+| Mac with Apple Silicon (M1 and newer) | `sontara-aarch64-apple-darwin.tar.gz` |
+| Mac with Intel | `sontara-x86_64-apple-darwin.tar.gz` |
+| Linux PC (any distribution) | `sontara-x86_64-unknown-linux-musl.tar.gz` |
+| Linux on ARM (Raspberry Pi 4/5, other ARM boards) | `sontara-aarch64-unknown-linux-musl.tar.gz` |
+
+Each download is a single program with nothing else to install. The Linux
+ones are fully self-contained, so they run on Fedora, Arch, Ubuntu, Debian,
+Raspberry Pi OS and the rest alike.
+
+**Mac or Linux, one line** (picks the right file and puts `sontara` in
+`~/.local/bin`):
+
+```sh
+curl -fsSL https://github.com/AstwareDev/sontara/releases/latest/download/install.sh | sh
+```
+
+**Windows:** unzip, move `sontara.exe` to a folder it can stay in (say
+`C:\Sontara`) and double-click it (see below). Windows may show "Windows
+protected your PC" the first time, because the app is not signed yet: click
+**More info**, then **Run anyway**.
+
+**Mac, if you downloaded with a browser:** macOS blocks unsigned apps it
+downloaded. Run `xattr -d com.apple.quarantine sontara` in the folder once,
+or use the one-line install above, which avoids this.
+
+Works in any modern terminal: GNOME Terminal, Konsole, kitty, Alacritty,
+WezTerm, macOS Terminal and Windows Terminal on Windows 11. A window about
+**160 columns wide** shows the full layout. Smaller windows still work:
+panels fold into tabs.
+
+### Build it yourself
 
 You need Rust (https://rustup.rs). Then:
 
@@ -37,12 +77,12 @@ cd sontara
 cargo run --release
 ```
 
-Works in any modern terminal: GNOME Terminal, Konsole, kitty, Alacritty,
-WezTerm, and Windows Terminal on Windows 11. A window about **160 columns
-wide** shows the full layout. Smaller windows still work: panels fold into tabs.
+### Making a release (for maintainers)
 
-Ready-made binaries for Linux and Windows are built by CI on every push
-(see the Actions tab, then "Artifacts").
+Actions tab, **Release**, **Run workflow**, type a version such as `0.2.0`.
+About ten minutes later the release page has downloads for all six computers
+above, plus `SHA256SUMS.txt` and `install.sh`. Pushing a tag like `v0.2.0`
+does the same.
 
 ### One click: a Sontara icon that opens WezTerm
 
