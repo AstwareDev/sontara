@@ -1,0 +1,8 @@
+# Windows: build the Microsoft C runtime into sontara.exe, so it runs on a
+# fresh PC without the "VCRUNTIME140.dll was not found" error (no Visual C++
+# Redistributable needed).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
