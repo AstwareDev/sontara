@@ -2,21 +2,23 @@
 # attaches them to a GitHub Release. Nobody who downloads them needs Rust.
 #
 # How to make a release:
-#   - Actions tab -> "Release" -> "Run workflow", type a version such as 0.1.0, or
-#   - push a tag such as v0.1.0.
+#   - On GitHub: Releases -> "Draft a new release" -> type a new tag such as
+#     v0.1.0 -> "Publish release". About 10 minutes later the downloads appear
+#     on that release. Or push a tag such as v0.1.0.
+# The release (and its tag) must be created by a person: GitHub refuses to
+# let a workflow create a tag on a commit that changes workflow files.
+# "Run workflow" by hand only builds the downloads (under the run's Artifacts).
 # On pull requests that touch packaging, everything is built but nothing is
 # published, so a broken build shows up before it is merged.
 
 name: Release
 
 on:
+  release:
+    types: [published]
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to publish, such as 0.1.0"
-        required: true
   pull_request:
     paths:
       - ".github/workflows/release.yml"
@@ -121,7 +123,7 @@ jobs:
   publish:
     name: Publish release
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'release' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -134,18 +136,15 @@ jobs:
         run: sha256sum sontara-* > SHA256SUMS.txt
       - name: Pick the tag
         id: tag
-        run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            echo "tag=v${{ inputs.version }}" | sed 's/^tag=vv/tag=v/' >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
+        run: echo "tag=${{ github.event.release.tag_name || github.ref_name }}" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
+          # The tag already exists (made by a person), so this only adds
+          # the files and the download table to the release.
           tag_name: ${{ steps.tag.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: Sontara ${{ steps.tag.outputs.tag }}
-          generate_release_notes: true
+          name: ${{ github.event.release.name || format('Sontara {0}', steps.tag.outputs.tag) }}
+          generate_release_notes: ${{ github.event_name == 'push' }}
+          append_body: true
           files: |
             dist/sontara-*
             dist/SHA256SUMS.txt
