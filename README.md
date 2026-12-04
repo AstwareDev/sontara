@@ -79,10 +79,11 @@ cargo run --release
 
 ### Making a release (for maintainers)
 
-Actions tab, **Release**, **Run workflow**, type a version such as `0.2.0`.
-About ten minutes later the release page has downloads for all six computers
-above, plus `SHA256SUMS.txt` and `install.sh`. Pushing a tag like `v0.2.0`
-does the same.
+On GitHub, open **Releases**, click **Draft a new release**, type a new tag
+such as `v0.2.0` under "Choose a tag", and click **Publish release**. About
+ten minutes later that release has downloads for all six computers above,
+plus `SHA256SUMS.txt` and `install.sh`. Pushing a tag like `v0.2.0` does the
+same.
 
 ### One click: a Sontara icon that opens WezTerm
 
