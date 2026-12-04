@@ -21,6 +21,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "install.sh"
+      - ".cargo/config.toml"
       - "Cargo.toml"
       - "Cargo.lock"
 
@@ -95,6 +96,19 @@ jobs:
         if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: ./sontara-${{ matrix.target }}/sontara --help
+
+      # A fresh Windows PC has no Visual C++ runtime, so the exe must not
+      # depend on it (see .cargo/config.toml).
+      - name: No Visual C++ runtime needed
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("sontara-${{ matrix.target }}/sontara.exe")
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($dll in "VCRUNTIME140.dll", "vcruntime140.dll", "MSVCP140.dll", "api-ms-win-crt-") {
+            if ($text.Contains($dll)) { Write-Error "sontara.exe still needs $dll"; exit 1 }
+          }
+          "sontara.exe runs without the Visual C++ runtime"
 
       - uses: actions/upload-artifact@v4
         with:
