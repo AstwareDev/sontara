@@ -24,6 +24,7 @@ pub mod movers;
 pub mod news;
 pub mod stocks;
 pub mod supply;
+pub mod venues;
 pub mod yahoo;
 
 use std::sync::mpsc;
@@ -34,10 +35,18 @@ use crate::command::Range;
 use crate::secrets::KeyName;
 
 /// Where a price came from. Shown next to prices so freshness is never a guess.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Source {
     Binance,
     Coinbase,
+    Kraken,
+    Okx,
+    Bybit,
+    Kucoin,
+    Gate,
+    Bitget,
+    CryptoCom,
+    Mexc,
     Alpaca,
     Finnhub,
     Yahoo,
@@ -48,6 +57,14 @@ impl Source {
         match self {
             Source::Binance => "Binance",
             Source::Coinbase => "Coinbase",
+            Source::Kraken => "Kraken",
+            Source::Okx => "OKX",
+            Source::Bybit => "Bybit",
+            Source::Kucoin => "KuCoin",
+            Source::Gate => "Gate.io",
+            Source::Bitget => "Bitget",
+            Source::CryptoCom => "Crypto.com",
+            Source::Mexc => "MEXC",
             Source::Alpaca => "Alpaca",
             Source::Finnhub => "Finnhub",
             Source::Yahoo => "Yahoo",
@@ -69,6 +86,18 @@ impl Feed {
             Feed::Stocks => "stocks",
         }
     }
+}
+
+/// Where the crypto order book comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookFrom {
+    /// Binance, with Coinbase as the backup.
+    #[default]
+    Auto,
+    /// One exchange, picked by name.
+    One(Source),
+    /// Every exchange at once, merged into one book.
+    All,
 }
 
 /// The state of one feed, for the status line.
@@ -104,6 +133,14 @@ pub enum Update {
     },
     /// State of the crypto order book connection.
     BookFeed(FeedState),
+    /// State of one exchange's connection while the combined book is open.
+    VenueFeed(Source, FeedState),
+    /// One exchange's price summary for the exchange comparison.
+    VenueTicker {
+        symbol: String,
+        source: Source,
+        result: Result<venues::Ticker, String>,
+    },
     /// Result of testing a key. Alpaca's two keys are tested as a pair and
     /// reported under `AlpacaId`.
     KeyCheck {
@@ -206,6 +243,10 @@ pub struct Hub {
     stock_symbols: watch::Sender<Vec<String>>,
     /// The ticker whose order book and trades are on screen, if any.
     book_symbol: watch::Sender<Option<String>>,
+    /// Which exchange (or all of them) the crypto order book follows.
+    book_from: watch::Sender<BookFrom>,
+    /// The coin whose prices the exchange comparison shows, while open.
+    compare_symbol: watch::Sender<Option<String>>,
     /// Bumped when API keys change, so the stock feed reconnects with them.
     keys_changed: watch::Sender<u64>,
     requests: tmpsc::UnboundedSender<Request>,
@@ -224,16 +265,21 @@ impl Hub {
         let (stock_tx, stock_rx) = watch::channel(stock_symbols);
         let (keys_tx, keys_rx) = watch::channel(0);
         let (book_tx, book_rx) = watch::channel(None);
+        let (from_tx, from_rx) = watch::channel(BookFrom::Auto);
+        let (compare_tx, compare_rx) = watch::channel(None);
         let (req_tx, req_rx) = tmpsc::unbounded_channel();
         runtime.spawn(crypto::run(crypto_rx, tx.clone()));
         runtime.spawn(stocks::run(stock_rx, keys_rx, book_rx.clone(), tx.clone()));
-        runtime.spawn(depth::run(book_rx, tx.clone()));
+        runtime.spawn(depth::run(book_rx, from_rx, tx.clone()));
+        runtime.spawn(depth::tickers(compare_rx, tx.clone()));
         runtime.spawn(serve_requests(req_rx, tx));
         Ok(Self {
             updates: rx,
             crypto_symbols: crypto_tx,
             stock_symbols: stock_tx,
             book_symbol: book_tx,
+            book_from: from_tx,
+            compare_symbol: compare_tx,
             keys_changed: keys_tx,
             requests: req_tx,
             _runtime: runtime,
@@ -255,6 +301,24 @@ impl Hub {
     /// Which ticker's order book to follow (None: no book on screen).
     pub fn set_book(&self, symbol: Option<String>) {
         self.book_symbol.send_if_modified(|cur| {
+            let changed = *cur != symbol;
+            *cur = symbol;
+            changed
+        });
+    }
+
+    /// Which exchange (or all) the crypto order book follows.
+    pub fn set_book_from(&self, from: BookFrom) {
+        self.book_from.send_if_modified(|cur| {
+            let changed = *cur != from;
+            *cur = from;
+            changed
+        });
+    }
+
+    /// The coin to compare across exchanges (None: comparison not on screen).
+    pub fn set_compare(&self, symbol: Option<String>) {
+        self.compare_symbol.send_if_modified(|cur| {
             let changed = *cur != symbol;
             *cur = symbol;
             changed

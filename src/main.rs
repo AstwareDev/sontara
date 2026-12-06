@@ -43,6 +43,10 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--check-feeds") {
         return check_feeds();
     }
+    if let Some(i) = std::env::args().position(|a| a == "--check-exchanges") {
+        let coin = std::env::args().nth(i + 1).unwrap_or_else(|| "BTC".into()).to_ascii_uppercase();
+        return check_exchanges(&coin);
+    }
     if std::env::args().any(|a| a == "--graphics") {
         // What Sontara would use for pictures here, for setting up a terminal.
         let config = Config::load()?;
@@ -164,12 +168,97 @@ Usage: sontara [PANEL] [TICKER]
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
                         (--kiosk on the device: restart if it quits, start at login)
   sontara --check-feeds test the data sources and API keys, then exit
+  sontara --check-exchanges [BTC]
+                        test every crypto exchange's book, trades and prices, then exit
   sontara --graphics    show whether charts are drawn as pictures here, and how
   sontara --version
 
 Inside Sontara, Ctrl+T opens a new tab and `tab news TSLA` opens a panel in one;
 `window news` opens a panel in a new terminal window instead.
 ";
+
+/// `sontara --check-exchanges ETH`: follows one coin on every crypto
+/// exchange at once for up to 30 seconds and prints, per exchange, whether
+/// its book, trades and price summary arrived.
+fn check_exchanges(coin: &str) -> Result<()> {
+    use data::venues::{self, ALL};
+    use std::collections::HashMap;
+
+    println!("Checking {coin} on {} exchanges for up to 30 seconds...", ALL.len());
+    let hub = data::Hub::start(Vec::new(), Vec::new())?;
+    hub.set_book_from(data::BookFrom::All);
+    hub.set_book(Some(coin.to_string()));
+    hub.set_compare(Some(coin.to_string()));
+
+    #[derive(Default)]
+    struct Seen {
+        book: Option<String>,
+        trades: usize,
+        ticker: Option<String>,
+        problem: Option<String>,
+    }
+    let mut seen: HashMap<data::Source, Seen> = HashMap::new();
+    let done = |seen: &HashMap<data::Source, Seen>| {
+        ALL.iter().all(|s| seen.get(s).is_some_and(|x| x.book.is_some() && x.trades > 0 && x.ticker.is_some()))
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline && !done(&seen) {
+        match hub.updates.recv_timeout(Duration::from_millis(500)) {
+            Ok(data::Update::Book { book, source, .. }) => {
+                let e = seen.entry(source).or_default();
+                if e.book.is_none() {
+                    e.book = Some(format!(
+                        "{} bids, {} asks, best {} / {}",
+                        book.bids.len(),
+                        book.asks.len(),
+                        book.best_bid().unwrap_or(0.0),
+                        book.best_ask().unwrap_or(0.0)
+                    ));
+                }
+            }
+            Ok(data::Update::Prints { prints, source, .. }) => seen.entry(source).or_default().trades += prints.len(),
+            Ok(data::Update::VenueTicker { source, result, .. }) => {
+                let e = seen.entry(source).or_default();
+                match result {
+                    Ok(t) => {
+                        e.ticker = Some(format!("last {} ({:+.2}%)", t.last, t.change_pct.unwrap_or(0.0)));
+                    }
+                    Err(err) => e.problem = Some(format!("prices: {err}")),
+                }
+            }
+            Ok(data::Update::VenueFeed(source, data::FeedState::Down(msg))) => {
+                seen.entry(source).or_default().problem = Some(msg);
+            }
+            Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => break,
+        }
+    }
+    let mut all_ok = true;
+    for s in ALL {
+        let quote = venues::venue(s).map_or("", |v| v.quote());
+        let e = seen.remove(&s).unwrap_or_default();
+        let ok = e.book.is_some() && e.trades > 0 && e.ticker.is_some();
+        all_ok &= ok;
+        println!(
+            "  {} {:<11} {coin}/{quote:<4} book: {}  trades: {}  {}{}",
+            if ok { "ok " } else { "-- " },
+            s.name(),
+            e.book.unwrap_or_else(|| "none".into()),
+            e.trades,
+            e.ticker.unwrap_or_else(|| "no prices".into()),
+            e.problem.map(|p| format!("  ({p})")).unwrap_or_default(),
+        );
+    }
+    println!(
+        "{}",
+        if all_ok {
+            "Every exchange answered."
+        } else {
+            "Some exchanges didn't answer fully. Quiet coins may simply have had no trades yet."
+        }
+    );
+    Ok(())
+}
 
 /// `sontara --check-feeds`: connects to the data feeds without the full
 /// screen, tests any stored API keys, and prints what happens in plain
@@ -236,6 +325,7 @@ fn check_feeds() -> Result<()> {
             }
             Ok(data::Update::Feed(feed, state)) => println!("  {} feed: {state:?}", feed.name()),
             Ok(data::Update::BookFeed(state)) => println!("  order book feed: {state:?}"),
+            Ok(data::Update::VenueFeed(..) | data::Update::VenueTicker { .. }) => {}
             Ok(data::Update::Book { symbol, book, source }) => {
                 if !book_seen {
                     book_seen = true;
@@ -426,7 +516,9 @@ fn run_loop(
         hub.set_symbols(app.crypto_symbols(), app.stock_symbols());
         let book = app.book_symbol();
         let fast = book.is_some();
+        hub.set_book_from(app.book_from());
         hub.set_book(book);
+        hub.set_compare(app.compare_symbol());
         app.request_history();
         app.request_news_and_movers();
         for r in app.outbox.drain(..) {
@@ -1319,6 +1411,7 @@ mod tests {
                 size: if i == 39 { 4.2 } else { 0.01 + (i % 7) as f64 * 0.02 },
                 time_ms: 1_796_270_000_000 + i * 350,
                 side: if i % 3 == 0 { Side::Sell } else { Side::Buy },
+                venue: None,
             })
             .collect();
         app.on_update(Update::Prints { symbol: "BTC".into(), prints, source: Source::Binance });
@@ -1370,6 +1463,148 @@ mod tests {
     }
 
     #[test]
+    fn one_exchange_all_exchanges_and_the_price_comparison() {
+        use crate::app::BookView;
+        use crate::data::book::{Book, Level, Print, Side};
+        use crate::data::venues::Ticker;
+        use crate::data::{BookFrom, FeedState, Source, Update};
+        let mut app = App::new(Config::default());
+        feed_btc_book(&mut app);
+
+        // One exchange by name: the panel says which, and others are ignored.
+        app.run("book btc kraken");
+        assert_eq!((app.book_view, app.book_from()), (BookView::One(Source::Kraken), BookFrom::One(Source::Kraken)));
+        assert!(app.order_flow().is_none_or(|f| f.book.is_none()), "Binance's book was dropped");
+        let lvl = |price: f64, size: f64| Level { price, size };
+        let kraken = Book { bids: vec![lvl(96410.0, 1.0)], asks: vec![lvl(96411.0, 2.0)], full_depth: true };
+        app.on_update(Update::Book { symbol: "BTC".into(), book: kraken.clone(), source: Source::Binance });
+        assert!(app.order_flow().is_none_or(|f| f.book.is_none()), "late Binance data is not Kraken's");
+        app.on_update(Update::Book { symbol: "BTC".into(), book: kraken.clone(), source: Source::Kraken });
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Order book · BTC/USD · Kraken"), "{screen}");
+
+        // All exchanges: books merge, and each level and trade says where it is.
+        app.run("book all");
+        assert_eq!(app.book_from(), BookFrom::All);
+        for s in [Source::Kraken, Source::Okx, Source::Bybit] {
+            app.on_update(Update::VenueFeed(s, FeedState::Live(s)));
+        }
+        let okx =
+            Book { bids: vec![lvl(96410.0, 3.0), lvl(96409.5, 1.0)], asks: vec![lvl(96412.0, 1.0)], full_depth: true };
+        let bybit = Book { bids: vec![lvl(96409.8, 0.5)], asks: vec![lvl(96410.5, 4.0)], full_depth: true };
+        for (s, b) in [(Source::Kraken, kraken), (Source::Okx, okx), (Source::Bybit, bybit)] {
+            app.on_update(Update::Book { symbol: "BTC".into(), book: b, source: s });
+        }
+        let flow = app.order_flow().unwrap();
+        let book = flow.book.as_ref().unwrap();
+        assert_eq!(book.bids[0], lvl(96410.0, 4.0), "Kraken and OKX at the same price add up");
+        assert_eq!(book.asks[0], lvl(96410.5, 4.0));
+        let print = |price, venue| Print { price, size: 0.25, time_ms: 1_796_270_000_000, side: Side::Buy, venue };
+        app.on_update(Update::Prints { symbol: "BTC".into(), prints: vec![print(96410.5, None)], source: Source::Okx });
+        assert_eq!(app.order_flow().unwrap().prints[0].venue, Some(Source::Okx));
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("all exchanges · 3/10 live"), "{screen}");
+        assert!(screen.contains("KRK+1") && screen.contains("BYB"), "{screen}");
+        assert!(screen.contains(" OKX"), "the tape names the exchange");
+
+        // The comparison: the book stream stops and tickers are asked for.
+        app.run("ex");
+        assert_eq!(app.book_symbol(), None);
+        assert_eq!(app.compare_symbol().as_deref(), Some("BTC"));
+        let t = |last: f64, bid: f64, ask: f64| Ticker {
+            last,
+            bid: Some(bid),
+            ask: Some(ask),
+            change_pct: Some(1.5),
+            volume: Some(1234.0),
+        };
+        let answers = [
+            (Source::Binance, Ok(t(96420.0, 96419.9, 96420.1))),
+            (Source::Coinbase, Ok(t(96455.0, 96454.0, 96456.0))),
+            (Source::Kraken, Ok(t(96400.0, 96399.5, 96400.5))),
+            (Source::Okx, Ok(t(96421.0, 96420.9, 96421.1))),
+            (Source::Mexc, Err("blocked in this region".to_string())),
+        ];
+        for (source, result) in answers {
+            app.on_update(Update::VenueTicker { symbol: "BTC".into(), source, result });
+        }
+        let screen = render(170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("Exchanges · BTC"), "{screen}");
+        assert!(screen.contains("Coinbase") && screen.contains("96,455.00"), "{screen}");
+        assert!(screen.contains("blocked in this region") && screen.contains("asking…"), "{screen}");
+        assert!(screen.contains("Cheapest ask Kraken 96,400.50"), "{screen}");
+        assert!(screen.contains("highest bid Coinbase 96,454.00"), "{screen}");
+
+        // [ and ] step through the choices while the book has focus.
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        app.focus = app::Panel::Book;
+        app.on_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::NONE));
+        assert_eq!(app.book_view, BookView::One(Source::Binance));
+        app.on_key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::NONE));
+        assert_eq!(app.book_view, BookView::Compare);
+    }
+
+    /// `SONTARA_SNAPSHOT=dir cargo test exchanges_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn exchanges_preview() {
+        use crate::data::book::{Book, Level, Print, Side};
+        use crate::data::venues::{ALL, Ticker};
+        use crate::data::{FeedState, Update};
+        let mut app = App::new(Config::default());
+        feed_btc_book(&mut app);
+        app.run("book all");
+        let mut seed = 5u64;
+        let mut rand = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64
+        };
+        for (i, s) in ALL.into_iter().enumerate() {
+            app.on_update(Update::VenueFeed(s, FeedState::Live(s)));
+            let off = (i as f64 - 4.0) * 0.6;
+            let bids =
+                (0..12).map(|j| Level { price: 96420.0 + off - j as f64 * 0.7, size: 0.05 + rand() * 1.6 }).collect();
+            let asks =
+                (0..12).map(|j| Level { price: 96421.0 + off + j as f64 * 0.7, size: 0.05 + rand() * 1.6 }).collect();
+            app.on_update(Update::Book {
+                symbol: "BTC".into(),
+                book: Book { bids, asks, full_depth: true },
+                source: s,
+            });
+            let prints = (0..4)
+                .map(|k| Print {
+                    price: 96420.5 + off + rand(),
+                    size: 0.002 + rand() * 0.3,
+                    time_ms: 1_796_270_000_000 + (i * 4 + k) as i64 * 410,
+                    side: if rand() > 0.45 { Side::Buy } else { Side::Sell },
+                    venue: None,
+                })
+                .collect();
+            app.on_update(Update::Prints { symbol: "BTC".into(), prints, source: s });
+        }
+        let screen = render_named("exchanges-combined", 170, 45, &mut app);
+        println!("{screen}");
+        app.run("exchanges");
+        for (i, s) in ALL.into_iter().enumerate() {
+            let _ = i;
+            let last = 96420.0 + (rand() - 0.5) * 30.0;
+            let spread = 0.1 + rand() * 2.0;
+            let t = Ticker {
+                last,
+                bid: Some(last - spread / 2.0),
+                ask: Some(last + spread / 2.0),
+                change_pct: Some(1.2 + rand() * 0.6),
+                volume: Some(800.0 + rand() * 30_000.0),
+            };
+            app.on_update(Update::VenueTicker { symbol: "BTC".into(), source: s, result: Ok(t) });
+        }
+        let screen = render_named("exchanges-compare", 170, 45, &mut app);
+        println!("{screen}");
+    }
+
+    #[test]
     fn stocks_show_best_bid_and_ask_not_a_fake_ladder() {
         use crate::data::book::{Book, Level, Print, Side};
         use crate::data::{Feed, FeedState, Source, Update};
@@ -1387,7 +1622,7 @@ mod tests {
         };
         app.on_update(Update::Book { symbol: "AAPL".into(), book, source: Source::Alpaca });
         // Trades arrive without a side: at the ask is a buy, at the bid a sell.
-        let print = |price| Print { price, size: 100.0, time_ms: 1_796_270_000_000, side: Side::Unknown };
+        let print = |price| Print { price, size: 100.0, time_ms: 1_796_270_000_000, side: Side::Unknown, venue: None };
         let prints = vec![print(231.39), print(231.42)];
         app.on_update(Update::Prints { symbol: "AAPL".into(), prints, source: Source::Alpaca });
         let sides: Vec<Side> = app.order_flow().unwrap().prints.iter().map(|p| p.side).collect();

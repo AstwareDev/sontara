@@ -18,7 +18,8 @@ use crate::data::fundamentals::Fundamentals;
 use crate::data::history::History;
 use crate::data::movers::Movers;
 use crate::data::news::News;
-use crate::data::{Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
+use crate::data::venues::{self, Merged, Ticker};
+use crate::data::{BookFrom, Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
 use crate::palette::{self, Action, Item};
 use crate::portfolio::{self, Portfolio};
@@ -175,6 +176,14 @@ pub struct App {
     pub flow: OrderFlow,
     /// State of the crypto order book connection.
     pub book_feed: Option<FeedState>,
+    /// What the order book panel shows for crypto: one exchange's book,
+    /// all of them merged, or a price comparison across exchanges.
+    pub book_view: BookView,
+    /// Each exchange's connection while the combined book is open.
+    pub venue_feeds: HashMap<Source, FeedState>,
+    /// Each exchange's price summary for the comparison, for `tickers_for`.
+    pub tickers: HashMap<Source, (Instant, Result<Ticker, String>)>,
+    pub tickers_for: String,
     /// Pictures in the terminal (charts, the supply map), when it can show
     /// them. Text only until main.rs finds out what the terminal supports.
     pub gfx: Gfx,
@@ -245,6 +254,10 @@ pub struct OrderFlow {
     /// When the last trades arrived, and how many came at once, so the
     /// newest rows of time and sales can glow as they land.
     pub fresh: Option<(Instant, usize)>,
+    /// With every exchange on: each one's latest book, and them merged
+    /// (`book` is then the merged book).
+    pub venue_books: HashMap<Source, Book>,
+    pub merged: Option<Merged>,
 }
 
 impl OrderFlow {
@@ -260,6 +273,38 @@ impl OrderFlow {
             }
         }
         (buy + sell > 0.0).then(|| buy / (buy + sell))
+    }
+}
+
+/// What the order book panel shows for a coin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BookView {
+    /// Binance, with Coinbase as the backup.
+    #[default]
+    Auto,
+    /// One exchange's book and trades.
+    One(Source),
+    /// Every exchange's book merged, and all their trades on one tape.
+    All,
+    /// The coin's price on every exchange, side by side.
+    Compare,
+}
+
+impl BookView {
+    /// The order `[` and `]` step through.
+    pub fn cycle() -> Vec<BookView> {
+        let mut v = vec![BookView::Auto, BookView::All, BookView::Compare];
+        v.extend(venues::ALL.into_iter().map(BookView::One));
+        v
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            BookView::Auto => "auto (Binance, then Coinbase)".into(),
+            BookView::One(s) => s.name().into(),
+            BookView::All => "all exchanges combined".into(),
+            BookView::Compare => "prices on every exchange".into(),
+        }
     }
 }
 
@@ -487,6 +532,10 @@ impl App {
             gfx: Gfx::text(),
             flow: OrderFlow::default(),
             book_feed: None,
+            book_view: BookView::Auto,
+            venue_feeds: HashMap::new(),
+            tickers: HashMap::new(),
+            tickers_for: String::new(),
             anim: Anim::off(),
             tabs: Vec::new(),
             active: 0,
@@ -548,17 +597,36 @@ impl App {
                 self.breakdowns.insert(symbol, Cached::new(loaded(result)));
             }
             Update::Book { symbol, book, source } => {
+                let all = self.book_view == BookView::All;
+                if !self.wants(source) {
+                    return;
+                }
                 if let Some(flow) = self.flow_for(&symbol) {
                     let now = Instant::now();
+                    let book = if all {
+                        flow.venue_books.insert(source, book);
+                        let merged = venues::merge(flow.venue_books.iter().map(|(s, b)| (*s, b)));
+                        let book = merged.book.clone();
+                        flow.merged = Some(merged);
+                        book
+                    } else {
+                        book
+                    };
                     if let Some(old) = &flow.book {
                         note_changes(&mut flow.changed, old, &book, now);
                     }
                     flow.book = Some(book);
-                    flow.book_source = Some(source);
+                    flow.book_source = (!all).then_some(source);
                     flow.book_at = Some(Instant::now());
                 }
             }
-            Update::Prints { symbol, prints, source } => {
+            Update::Prints { symbol, mut prints, source } => {
+                if !self.wants(source) {
+                    return;
+                }
+                for p in &mut prints {
+                    p.venue = Some(source);
+                }
                 if let Some(flow) = self.flow_for(&symbol) {
                     flow.print_source = Some(source);
                     if !prints.is_empty() {
@@ -585,6 +653,24 @@ impl App {
                 }
             }
             Update::BookFeed(state) => self.book_feed = Some(state),
+            Update::VenueFeed(source, state) => {
+                if self.book_view == BookView::All {
+                    self.venue_feeds.insert(source, state);
+                }
+            }
+            Update::VenueTicker { symbol, source, result } => {
+                if symbol == feed_symbol(&self.ticker) {
+                    if self.tickers_for != symbol {
+                        self.tickers.clear();
+                        self.tickers_for = symbol;
+                    }
+                    // Keep the last good prices through a passing error.
+                    let keep = result.is_err() && self.tickers.get(&source).is_some_and(|(_, r)| r.is_ok());
+                    if !keep {
+                        self.tickers.insert(source, (Instant::now(), result));
+                    }
+                }
+            }
             Update::Feed(feed, state) => {
                 let was_down = matches!(self.feeds.get(&feed), Some(FeedState::Down(_)));
                 if let FeedState::Down(msg) = &state {
@@ -625,9 +711,64 @@ impl App {
     }
 
     /// The ticker whose order book should stream: the open one, while the
-    /// order book is on screen.
+    /// order book is on screen (and not swapped for the price comparison).
     pub fn book_symbol(&self) -> Option<String> {
-        self.panels().contains(&Panel::Book).then(|| feed_symbol(&self.ticker).to_string())
+        let compare = self.book_view == BookView::Compare && crypto::is_crypto(&self.ticker);
+        (self.panels().contains(&Panel::Book) && !compare).then(|| feed_symbol(&self.ticker).to_string())
+    }
+
+    /// Where the crypto order book should come from.
+    pub fn book_from(&self) -> BookFrom {
+        match self.book_view {
+            BookView::Auto | BookView::Compare => BookFrom::Auto,
+            BookView::One(s) => BookFrom::One(s),
+            BookView::All => BookFrom::All,
+        }
+    }
+
+    /// The coin to compare across exchanges, while the comparison is on screen.
+    pub fn compare_symbol(&self) -> Option<String> {
+        (self.book_view == BookView::Compare && crypto::is_crypto(&self.ticker) && self.panels().contains(&Panel::Book))
+            .then(|| feed_symbol(&self.ticker).to_string())
+    }
+
+    /// Whether book and trade updates from `source` belong on screen: a
+    /// late message from an exchange the panel just switched away from
+    /// is dropped. Stock sources always pass.
+    fn wants(&self, source: Source) -> bool {
+        if venues::venue(source).is_none() {
+            return true;
+        }
+        match self.book_view {
+            BookView::One(s) => s == source,
+            BookView::Auto => matches!(source, Source::Binance | Source::Coinbase),
+            BookView::All => true,
+            BookView::Compare => false,
+        }
+    }
+
+    /// Switches what the crypto order book shows, starting its data fresh.
+    pub fn set_book_view(&mut self, view: BookView) {
+        if view != self.book_view {
+            self.book_view = view;
+            self.flow = OrderFlow { symbol: feed_symbol(&self.ticker).to_string(), ..OrderFlow::default() };
+            self.book_feed = None;
+            self.venue_feeds.clear();
+        }
+        let what = if crypto::is_crypto(&self.ticker) {
+            format!("Order book: {}.", view.label())
+        } else {
+            format!("Order book: {} (used for coins; stocks show IEX quotes).", view.label())
+        };
+        self.info(what);
+    }
+
+    /// `[` and `]` on the order book: the previous or next source.
+    fn step_book_view(&mut self, step: isize) {
+        let all = BookView::cycle();
+        let i = all.iter().position(|v| *v == self.book_view).unwrap_or(0) as isize;
+        let next = all[(i + step).rem_euclid(all.len() as isize) as usize];
+        self.set_book_view(next);
     }
 
     /// The best price we have for a symbol. Live while its feed is up and
@@ -833,6 +974,8 @@ impl App {
             KeyCode::Left if self.focus == Panel::Chart => self.shift_range(-1),
             KeyCode::Right if self.focus == Panel::Chart => self.shift_range(1),
             KeyCode::Enter if self.focus == Panel::Watchlist => self.open_selected(),
+            KeyCode::Char('[') if self.focus == Panel::Book => self.step_book_view(-1),
+            KeyCode::Char(']') if self.focus == Panel::Book => self.step_book_view(1),
             KeyCode::Esc => self.status.text.clear(),
             // Just start typing: letters go straight to the command bar.
             KeyCode::Char(c) if c.is_ascii_alphanumeric() && !ctrl => self.start_typing(&c.to_string()),
@@ -1165,9 +1308,12 @@ impl App {
             }
             Command::Compare(ts) => self.info(format!("Compare {} is coming in a later step.", ts.join(", "))),
             Command::Movers => self.focus = Panel::Movers,
-            Command::Book(t) => {
+            Command::Book(t, view) => {
                 if let Some(t) = t {
                     self.open(t);
+                }
+                if let Some(v) = view {
+                    self.set_book_view(v);
                 }
                 if self.solo.is_none() || self.solo == Some(Panel::Book) {
                     self.focus = Panel::Book;

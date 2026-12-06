@@ -20,14 +20,33 @@ use std::time::Instant;
 
 use super::{Theme, mix};
 use crate::anim;
-use crate::app::{App, MAX_PRINTS, OrderFlow, format_money};
+use crate::app::{App, BookView, MAX_PRINTS, OrderFlow, format_money};
 use crate::candles::short_number;
 use crate::data::book::{Book, Level, Print, Side};
+use crate::data::venues::{self, Ticker};
 use crate::data::{Feed, FeedState, Source, crypto};
 use crate::graphics;
 
 pub fn title(app: &App) -> Line<'static> {
     let crypto = crypto::is_crypto(&app.ticker);
+    if crypto {
+        match app.book_view {
+            BookView::Compare => return Line::from(format!(" Exchanges · {} · [ ] switch ", app.ticker)),
+            BookView::All => {
+                let live = app.venue_feeds.values().filter(|s| matches!(s, FeedState::Live(_))).count();
+                return Line::from(format!(
+                    " Order book · {} · all exchanges · {live}/{} live · [ ] switch ",
+                    app.ticker,
+                    venues::ALL.len()
+                ));
+            }
+            BookView::One(s) => {
+                let quote = venues::venue(s).map_or("", |v| v.quote());
+                return Line::from(format!(" Order book · {}/{quote} · {} · [ ] switch ", app.ticker, s.name()));
+            }
+            BookView::Auto => {}
+        }
+    }
     let source = app.order_flow().and_then(|f| f.book_source.or(f.print_source));
     let what = if crypto { "Order book" } else { "Quotes & trades" };
     match source {
@@ -40,6 +59,9 @@ pub fn title(app: &App) -> Line<'static> {
 pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     if area.height < 3 || area.width < 20 {
         return;
+    }
+    if app.book_view == BookView::Compare && crypto::is_crypto(&app.ticker) {
+        return draw_compare(f, app, t, area);
     }
     let flow = app.order_flow();
     let share = flow.and_then(OrderFlow::buy_share);
@@ -54,7 +76,7 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
 
     // Side by side when there is room, else the ladder over the tape. The
     // tape takes what its columns need; the ladder and its bars get the rest.
-    let tape_w = flow.map_or(30, tape_width);
+    let tape_w = flow.map_or(30, |fl| tape_width(fl, app.book_view == BookView::All));
     let (ladder, tape) = if body.width >= tape_w + 24 {
         let [l, gap, r] =
             Layout::horizontal([Constraint::Min(24), Constraint::Length(2), Constraint::Length(tape_w)]).areas(body);
@@ -91,6 +113,119 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     }
 }
 
+/// The coin's price on every exchange, side by side: last trade, how far
+/// it is from the middle of the pack, best bid and ask, spread, 24-hour
+/// change and volume. The cheapest place to buy (lowest ask) and the best
+/// place to sell (highest bid) are marked in the accent colour.
+fn draw_compare(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
+    let coin = app.ticker.trim_end_matches("-USD");
+    let ok: Vec<(Source, &Ticker)> = venues::ALL
+        .into_iter()
+        .filter_map(|s| match app.tickers.get(&s) {
+            Some((_, Ok(tk))) if app.tickers_for == coin => Some((s, tk)),
+            _ => None,
+        })
+        .collect();
+    if app.tickers_for != coin || app.tickers.is_empty() {
+        let msg = format!("Asking {} exchanges for {coin}'s price…", venues::ALL.len());
+        return f.render_widget(Paragraph::new(Line::styled(msg, t.dim)), area);
+    }
+    let mut lasts: Vec<f64> = ok.iter().map(|(_, tk)| tk.last).collect();
+    lasts.sort_by(f64::total_cmp);
+    let median = lasts.get(lasts.len() / 2).copied();
+    let best_ask = ok.iter().filter_map(|(s, tk)| tk.ask.map(|a| (*s, a))).min_by(|a, b| a.1.total_cmp(&b.1));
+    let best_bid = ok.iter().filter_map(|(s, tk)| tk.bid.map(|b| (*s, b))).max_by(|a, b| a.1.total_cmp(&b.1));
+
+    let wide = area.width as usize >= 53 + 3 * 9;
+    let pw = ok
+        .iter()
+        .flat_map(|(_, tk)| [Some(tk.last), tk.bid, tk.ask])
+        .flatten()
+        .map(|p| book_price(p).len())
+        .max()
+        .unwrap_or(8)
+        .max(5);
+    let mut head =
+        format!("{:<11}{:<5} {:>pw$} {:>7}  {:>pw$} {:>pw$}", "Exchange", "Pair", "Last", "vs mid", "Bid", "Ask");
+    if wide {
+        head.push_str(&format!(" {:>7} {:>7} {:>8}", "Spread", "24h", "Volume"));
+    }
+    let mut lines = vec![Line::styled(head, t.dim)];
+    for s in venues::ALL {
+        let quote = venues::venue(s).map_or("", |v| v.quote());
+        let name = Span::styled(format!("{:<11}", s.name()), Style::new().fg(t.text));
+        let pair = Span::styled(format!("{quote:<5} "), t.dim);
+        let tk = match app.tickers.get(&s) {
+            Some((_, Ok(tk))) => tk,
+            Some((_, Err(e))) => {
+                lines.push(Line::from(vec![name, pair, Span::styled(e.clone(), t.dim)]));
+                continue;
+            }
+            None => {
+                lines.push(Line::from(vec![name, pair, Span::styled("asking…", t.dim)]));
+                continue;
+            }
+        };
+        let diff = median.filter(|m| *m > 0.0).map(|m| (tk.last - m) / m * 100.0);
+        let diff_style = match diff {
+            Some(d) if d > 0.005 => Style::new().fg(t.up),
+            Some(d) if d < -0.005 => Style::new().fg(t.down),
+            _ => Style::new().fg(t.dim),
+        };
+        let opt = |p: Option<f64>| p.map_or("—".to_string(), book_price);
+        let mark = |best: Option<(Source, f64)>, base: ratatui::style::Color| {
+            if best.is_some_and(|(b, _)| b == s) {
+                Style::new().fg(t.accent).add_modifier(Modifier::BOLD)
+            } else {
+                Style::new().fg(base)
+            }
+        };
+        let mut spans = vec![
+            name,
+            pair,
+            Span::styled(format!("{:>pw$}", book_price(tk.last)), Style::new().fg(t.text).bold()),
+            Span::styled(
+                format!(
+                    " {:>7}",
+                    diff.map_or("—".into(), |d| if d.abs() < 0.005 { "0.00%".into() } else { format!("{d:+.2}%") })
+                ),
+                diff_style,
+            ),
+            Span::raw("  "),
+            Span::styled(format!("{:>pw$}", opt(tk.bid)), mark(best_bid, t.up)),
+            Span::raw(" "),
+            Span::styled(format!("{:>pw$}", opt(tk.ask)), mark(best_ask, t.down)),
+        ];
+        if wide {
+            let spread = match (tk.bid, tk.ask) {
+                (Some(b), Some(a)) if a > 0.0 => format!("{:.3}%", (a - b) / ((a + b) / 2.0) * 100.0),
+                _ => "—".into(),
+            };
+            let (chg, chg_style) = match tk.change_pct {
+                Some(c) => (format!("{c:+.2}%"), Style::new().fg(if c >= 0.0 { t.up } else { t.down })),
+                None => ("—".into(), Style::new().fg(t.dim)),
+            };
+            spans.push(Span::styled(format!(" {spread:>7}"), t.dim));
+            spans.push(Span::styled(format!(" {chg:>7}"), chg_style));
+            spans.push(Span::styled(format!(" {:>8}", tk.volume.map_or("—".into(), short_number)), t.dim));
+        }
+        lines.push(Line::from(spans));
+    }
+    if let (Some((bs, bid)), Some((as_, ask))) = (best_bid, best_ask) {
+        let gap = (bid - ask) / ask * 100.0;
+        let what = if gap > 0.0 { format!(" · gap {gap:.3}%") } else { String::new() };
+        lines.push(Line::from(vec![
+            Span::styled("Cheapest ask ", t.dim),
+            Span::styled(format!("{} {}", as_.name(), book_price(ask)), Style::new().fg(t.accent)),
+            Span::styled(" · highest bid ", t.dim),
+            Span::styled(format!("{} {}", bs.name(), book_price(bid)), Style::new().fg(t.accent)),
+            Span::styled(what, t.dim),
+        ]));
+    }
+    lines.push(Line::styled("USDT counted as 1 USD · Kraken's 24h is since midnight UTC · every 5s", t.dim));
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
+}
+
 /// What to say while there is no book (or no trades), depending on the
 /// feed that would send them.
 enum Waiting {
@@ -108,6 +243,21 @@ impl Waiting {
 }
 
 fn waiting_text(app: &App, book: bool) -> Waiting {
+    if crypto::is_crypto(&app.ticker) && app.book_view == BookView::All {
+        let down: Vec<String> = app
+            .venue_feeds
+            .iter()
+            .filter(|(_, st)| matches!(st, FeedState::Down(_)))
+            .map(|(s, _)| s.name().to_string())
+            .collect();
+        return if down.len() == venues::ALL.len() {
+            Waiting::Bad("No exchange could be reached. Check the internet connection.".into())
+        } else if book {
+            Waiting::Dim(format!("Connecting to {} exchanges…", venues::ALL.len()))
+        } else {
+            Waiting::Dim("Waiting for trades…".into())
+        };
+    }
     if crypto::is_crypto(&app.ticker) {
         return match &app.book_feed {
             Some(FeedState::Down(msg)) => Waiting::Bad(msg.clone()),
@@ -185,39 +335,71 @@ fn draw_ladder(f: &mut Frame, app: &App, b: &Book, t: &Theme, area: Rect) {
     let pw = shown().map(|l| book_price(l.price).len()).max().unwrap_or(6).max(5);
     let sw = shown().map(|l| size(l.size, dp).len()).max().unwrap_or(4).max(4);
     let max = shown().map(|l| l.size).fold(0.0, f64::max);
-    let bar_w = (area.width as usize).saturating_sub(pw + sw + 3);
+    // The combined book says which exchanges each level comes from.
+    let merged = app.order_flow().and_then(|fl| fl.merged.as_ref()).filter(|_| app.book_view == BookView::All);
+    let tag_w = if merged.is_some() { 8 } else { 0 };
+    let bar_w = (area.width as usize).saturating_sub(pw + sw + 3 + tag_w);
+    let tag = |bits: Option<&u16>| -> String {
+        let names: Vec<&str> = bits.map(|b| venues::from_bits(*b).map(venues::short).collect()).unwrap_or_default();
+        match names.as_slice() {
+            [] => String::new(),
+            [one] => one.to_string(),
+            [first, rest @ ..] => format!("{first}+{}", rest.len()),
+        }
+    };
 
-    let row = |l: &Level, best: bool, color, bar_color| {
+    let row = |l: &Level, i: usize, bid: bool, color, bar_color| {
+        let best = i == 0;
         let mut style = Style::new().fg(color);
         if best {
             style = style.add_modifier(Modifier::BOLD);
         }
         let frac = if max > 0.0 { l.size / max } else { 0.0 };
-        Line::from(vec![
+        let mut spans = vec![
             Span::styled(format!("{:>pw$}", book_price(l.price)), style),
             Span::raw(" "),
             Span::styled(format!("{:>sw$}", size(l.size, dp)), size_style(l)),
             Span::raw("  "),
-            Span::styled(bar(frac, bar_w), Style::new().fg(bar_color)),
-        ])
+        ];
+        if let Some(m) = merged {
+            let from = if bid { m.bid_from.get(i) } else { m.ask_from.get(i) };
+            spans.push(Span::styled(format!("{:<7} ", tag(from)), t.dim));
+        }
+        spans.push(Span::styled(bar(frac, bar_w), Style::new().fg(bar_color)));
+        Line::from(spans)
     };
 
-    let mut lines = vec![Line::styled(format!("{:>pw$} {:>sw$}", "Price", "Size"), t.dim)];
+    let head = if merged.is_some() {
+        format!("{:>pw$} {:>sw$}  Exchange", "Price", "Size")
+    } else {
+        format!("{:>pw$} {:>sw$}", "Price", "Size")
+    };
+    let mut lines = vec![Line::styled(head, t.dim)];
     // Leave blank rows above the asks when the book is thin, so the
     // spread stays in the middle.
     lines.extend((asks.len()..per_side).map(|_| Line::raw("")));
     for (i, l) in asks.iter().enumerate().rev() {
-        lines.push(row(l, i == 0, t.down, t.vol_down));
+        lines.push(row(l, i, false, t.down, t.vol_down));
     }
     lines.push(spread_line(b, t));
     for (i, l) in bids.iter().enumerate() {
-        lines.push(row(l, i == 0, t.up, t.vol_up));
+        lines.push(row(l, i, true, t.up, t.vol_up));
     }
     f.render_widget(Paragraph::new(lines), area);
 }
 
 fn spread_line(b: &Book, t: &Theme) -> Line<'static> {
     match (b.best_bid(), b.best_ask()) {
+        // Several exchanges merged can overlap: one sells below where
+        // another buys. Say so plainly instead of showing a negative spread.
+        (Some(bid), Some(ask)) if bid > ask => {
+            let dp = price_decimals(ask);
+            Line::from(vec![
+                Span::styled("── exchanges overlap by ", t.dim),
+                Span::styled(format!("{:.dp$}", bid - ask), Style::new().fg(t.accent)),
+                Span::styled(format!(" · {:.3}% ──", (bid - ask) / ask * 100.0), t.dim),
+            ])
+        }
         (Some(bid), Some(ask)) => {
             let spread = ask - bid;
             let mid = (ask + bid) / 2.0;
@@ -278,6 +460,7 @@ fn draw_tape(f: &mut Frame, app: &App, flow: &OrderFlow, t: &Theme, area: Rect) 
     });
     let rows = area.height.saturating_sub(1) as usize;
     let shown: Vec<&Print> = flow.prints.iter().take(rows).collect();
+    let mixed = app.book_view == BookView::All;
     let avg = flow.prints.iter().map(|p| p.size).sum::<f64>() / flow.prints.len().max(1) as f64;
     let dp = size_decimals(shown.iter().map(|p| &p.size));
     let pw = shown.iter().map(|p| book_price(p.price).len()).max().unwrap_or(6).max(5);
@@ -310,7 +493,8 @@ fn draw_tape(f: &mut Frame, app: &App, flow: &OrderFlow, t: &Theme, area: Rect) 
             Span::styled(format!("{:>pw$}", book_price(p.price)), Style::new().fg(color)),
             Span::styled(format!(" {:>sw$}", size(p.size, dp)), size_style),
             Span::styled(format!(" {arrow}"), Style::new().fg(color)),
-            Span::styled(if big { " ◆" } else { "" }, Style::new().fg(t.accent)),
+            Span::styled(if big { " ◆" } else { "  " }, Style::new().fg(t.accent)),
+            Span::styled(if mixed { p.venue.map_or("", venues::short) } else { "" }, t.dim),
         ]);
         lines.push(match glow {
             Some(bg) => line.patch_style(Style::new().bg(bg)),
@@ -321,12 +505,12 @@ fn draw_tape(f: &mut Frame, app: &App, flow: &OrderFlow, t: &Theme, area: Rect) 
 }
 
 /// Columns of the tape: time, price, size, arrow and the ◆ mark.
-fn tape_width(flow: &OrderFlow) -> u16 {
+fn tape_width(flow: &OrderFlow, mixed: bool) -> u16 {
     let recent = || flow.prints.iter().take(60);
     let dp = size_decimals(recent().map(|p| &p.size));
     let pw = recent().map(|p| book_price(p.price).len()).max().unwrap_or(6).max(5);
     let sw = recent().map(|p| size(p.size, dp).len()).max().unwrap_or(4).max(4);
-    (8 + 2 + pw + 1 + sw + 4) as u16
+    (8 + 2 + pw + 1 + sw + 4 + if mixed { 4 } else { 0 }) as u16
 }
 
 /// "Buyers 62% ━━━━━━━━╸──── 38% Sellers · last 300 trades"
