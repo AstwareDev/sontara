@@ -16,7 +16,8 @@ Where prices come from, in the order they are tried:
 | --- | --- | --- | --- |
 | US stocks | Alpaca stream (needs free keys) | Finnhub stream (needs a free key) | Yahoo, every 15 seconds (no key) |
 | Crypto | Binance stream | Coinbase stream | |
-| Order book, crypto (20 levels a side + every trade) | Binance stream | Coinbase stream | |
+| Order book, crypto (20 levels a side + every trade) | Binance stream | Coinbase stream | or any one exchange, or all ten merged (`book BTC okx`, `book BTC all`) |
+| Price comparison, crypto (`exchanges BTC`) | Binance, Coinbase, Kraken, OKX, Bybit, KuCoin, Gate.io, Bitget, Crypto.com, MEXC, every 5 seconds | | |
 | Order book, stocks (best bid and ask on IEX + every trade) | Alpaca stream (needs keys) | Finnhub (trades only, needs a key) | |
 | Charts, stocks | Alpaca bars (needs keys) | Yahoo | |
 | Charts, crypto | Binance | Yahoo | |
@@ -123,7 +124,8 @@ pick, Enter opens, Shift+Enter opens a ticker in a new tab. A ticker such as
 | `hold add AAPL 10 @ 180` | `pf` | Record a holding (`hold sell AAPL 5 @ 200`, `hold sell AAPL all`, `hold rm AAPL`) |
 | `crypto BTC` | `c` | Open a crypto pair |
 | `movers` | `mov` | Top gainers and losers |
-| `book BTC` | `ob` | Jump to the live order book and trades (under the chart) |
+| `book BTC` | `ob` | Jump to the live order book and trades (under the chart); for crypto add an exchange (`book BTC kraken`), `all` for every exchange merged, or `auto` |
+| `exchanges BTC` | `ex` | The coin's price on every exchange side by side, in the order book's place |
 | `company NVDA` | `co` | Sales, profit and margins by quarter, revenue by product and region, outlook and plans (also `sales`, `revenue`, `fin`) |
 | `view line` | `v` | Chart as candles (default) or a line |
 | `study bb` | `st` | Toggle a chart overlay: `box` (Darvas), `ma` (50/200), `bb` (Bollinger), or `off` |
@@ -223,6 +225,46 @@ Full stock depth (every exchange, every level) is a paid feed, so for
 stocks the panel shows the best bid and ask and says so, rather than
 drawing a ladder it can't fill. `sontara book BTC` or `tab book` opens the
 panel on its own, full height, in its own terminal.
+
+### Crypto exchanges
+
+For coins the panel can follow any of ten exchanges, all through their
+free public market data (no accounts, no keys). Sontara only reads prices;
+it can't place orders or touch an account.
+
+| Exchange | Pair | Book | Trades |
+| --- | --- | --- | --- |
+| Binance | USDT | top 20, 10 times a second | every trade |
+| Coinbase | USD | full book, changes every 50 ms | every trade |
+| Kraken | USD | 25 levels, live changes | every trade |
+| OKX | USDT | 400 levels, live changes | every trade |
+| Bybit | USDT | 50 levels, live changes | every trade |
+| KuCoin | USDT | top 50, 10 times a second | every trade |
+| Gate.io | USDT | top 20, 10 times a second | every trade |
+| Bitget | USDT | top 15 | every trade |
+| Crypto.com | USDT | 50 levels, live changes | every trade |
+| MEXC | USDT | top 20, about once a second (its stream is protobuf only) | latest trades, about once a second |
+
+- `book BTC kraken` (or `okx`, `bybit`, `gate.io`, `crypto.com`...) shows
+  one exchange's ladder and trades.
+- `book BTC all` merges every exchange's book into one ladder. Sizes at the
+  same price add up, and each level shows which exchanges it comes from
+  (`OKX+2` is OKX and two more). The tape names the exchange of each trade.
+  When one exchange sells below where another buys, the middle line says
+  the exchanges overlap and by how much.
+- `exchanges BTC` (or `ex`) swaps the order book for a table: last price,
+  how far it is from the middle of the pack, best bid and ask, spread,
+  24-hour change and volume on each exchange. The cheapest ask and the
+  highest bid are marked in violet.
+- With the order book focused, `[` and `]` step through auto, all, the
+  comparison and each exchange.
+- `sontara --check-exchanges ETH` connects to every exchange for up to 30
+  seconds and prints which ones sent a book, trades and prices.
+
+USDT is counted as one US dollar. Kraken's 24-hour change is measured from
+midnight UTC, the others over the last 24 hours. Some exchanges refuse
+certain countries (Binance and Bybit refuse the US, for example); those
+rows say "blocked in this region".
 
 ## Pictures in the terminal
 
@@ -486,8 +528,10 @@ src/
 │   ├── financials.rs Sales, profits, revenue split, outlook and events from SEC filings
 │   ├── supply.rs   Finnhub's supply chain lists (paid plans)
 │   ├── keycheck.rs Tests Alpaca and Finnhub keys with one small request each
-│   ├── depth.rs    Crypto order book feed: Binance, then Coinbase
-│   ├── book.rs     Order book and trade messages from Binance and Coinbase
+│   ├── depth.rs    Crypto order book feed: auto, one exchange, or all; and the price comparison
+│   ├── book.rs     Order book and trade types, and Binance's messages
+│   ├── venues/     One file per crypto exchange behind one `Venue` trait, plus
+│   │               run.rs (the shared connect, keep-alive and book-keeping loop)
 │   ├── binance.rs  Binance stream address and message format
 │   └── coinbase.rs Coinbase stream address and message format
 └── sample.rs   Placeholder price shown (marked ·) until a feed connects
@@ -527,6 +571,7 @@ differences between Linux terminals and Windows Terminal.
 - [x] Any panel in its own terminal tab or window
 - [x] Cleaner movers, focused news, volume, daily signals, company numbers, portfolio
 - [x] Live order book and time and sales under the chart
+- [x] Ten crypto exchanges: one at a time, merged into one book, or compared side by side
 - [x] Company view: sales and profit by quarter, margins, revenue split, outlook and plans
 - [ ] First-run setup tour, alerts, saved layouts
 - [ ] Packages: AUR, Fedora COPR, winget
