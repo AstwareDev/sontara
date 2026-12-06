@@ -12,9 +12,7 @@
 //!   a buy; a seller hitting the bid is a sell.
 //!
 //! This file only turns messages into these types. The connections live in
-//! depth.rs (crypto) and stocks.rs (stocks).
-
-use std::collections::BTreeMap;
+//! depth.rs and venues/ (crypto) and stocks.rs (stocks).
 
 use serde::Deserialize;
 
@@ -66,6 +64,8 @@ pub struct Print {
     /// Unix time in milliseconds.
     pub time_ms: i64,
     pub side: Side,
+    /// The exchange it happened on, when trades from several are mixed.
+    pub venue: Option<crate::data::Source>,
 }
 
 /// Guesses the side of a trade whose source doesn't say: at or above the
@@ -149,125 +149,19 @@ pub fn parse_binance(text: &str) -> Msg {
     } else if env.stream.ends_with("@aggTrade") {
         match serde_json::from_value::<BinanceTrade>(env.data) {
             Ok(t) => match (num(&t.p), num(&t.q)) {
-                (Some(price), Some(size)) => {
-                    Msg::Print(Print { price, size, time_ms: t.t, side: if t.m { Side::Sell } else { Side::Buy } })
-                }
+                (Some(price), Some(size)) => Msg::Print(Print {
+                    price,
+                    size,
+                    time_ms: t.t,
+                    side: if t.m { Side::Sell } else { Side::Buy },
+                    venue: None,
+                }),
                 _ => Msg::Other,
             },
             Err(_) => Msg::Other,
         }
     } else {
         Msg::Other
-    }
-}
-
-// ---------------------------------------------------------------- Coinbase
-
-/// Coinbase: `level2_batch` (no account needed) sends the whole book once,
-/// then changes every 50 ms. `matches` sends every trade.
-pub fn coinbase_subscribe(symbol: &str) -> String {
-    serde_json::json!({
-        "type": "subscribe",
-        "product_ids": [format!("{symbol}-USD")],
-        "channels": ["level2_batch", "matches"],
-    })
-    .to_string()
-}
-
-/// Coinbase sends changes, not whole books, so the book is kept here.
-/// Prices are keys: a positive f64's bit pattern sorts like the number,
-/// which gives an ordered map without a decimal library.
-#[derive(Default)]
-pub struct CoinbaseBook {
-    bids: BTreeMap<u64, f64>,
-    asks: BTreeMap<u64, f64>,
-    ready: bool,
-}
-
-#[derive(Deserialize)]
-struct CbMsg {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    bids: Vec<[String; 2]>,
-    #[serde(default)]
-    asks: Vec<[String; 2]>,
-    #[serde(default)]
-    changes: Vec<[String; 3]>,
-    price: Option<String>,
-    size: Option<String>,
-    side: Option<String>,
-    time: Option<String>,
-}
-
-impl CoinbaseBook {
-    /// Applies one message. Returns what changed: the book (after a
-    /// snapshot or an update), a trade, or nothing.
-    pub fn apply(&mut self, text: &str) -> Msg {
-        let Ok(m) = serde_json::from_str::<CbMsg>(text) else { return Msg::Other };
-        match m.kind.as_str() {
-            "snapshot" => {
-                self.bids.clear();
-                self.asks.clear();
-                for (side, list) in [(true, &m.bids), (false, &m.asks)] {
-                    for [p, q] in list {
-                        self.set(side, p, q);
-                    }
-                }
-                self.ready = true;
-                Msg::Book(self.book())
-            }
-            "l2update" if self.ready => {
-                for [side, p, q] in &m.changes {
-                    self.set(side == "buy", p, q);
-                }
-                Msg::Book(self.book())
-            }
-            // "side" on a match is the resting (maker) order: a resting
-            // sell was taken by a buyer, so the trade is a buy.
-            "match" | "last_match" => {
-                let (Some(price), Some(size)) = (m.price.as_deref().and_then(num), m.size.as_deref().and_then(num))
-                else {
-                    return Msg::Other;
-                };
-                let side = match m.side.as_deref() {
-                    Some("sell") => Side::Buy,
-                    Some("buy") => Side::Sell,
-                    _ => Side::Unknown,
-                };
-                let time_ms = m
-                    .time
-                    .as_deref()
-                    .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-                    .map(|d| d.timestamp_millis())
-                    .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
-                Msg::Print(Print { price, size, time_ms, side })
-            }
-            _ => Msg::Other,
-        }
-    }
-
-    fn set(&mut self, bid: bool, price: &str, size: &str) {
-        let (Some(p), Some(q)) = (num(price), num(size)) else { return };
-        if p <= 0.0 {
-            return;
-        }
-        let side = if bid { &mut self.bids } else { &mut self.asks };
-        if q > 0.0 {
-            side.insert(p.to_bits(), q);
-        } else {
-            side.remove(&p.to_bits());
-        }
-    }
-
-    /// The best `DEPTH` levels of each side.
-    pub fn book(&self) -> Book {
-        let lvl = |(k, v): (&u64, &f64)| Level { price: f64::from_bits(*k), size: *v };
-        Book {
-            bids: self.bids.iter().rev().take(DEPTH).map(lvl).collect(),
-            asks: self.asks.iter().take(DEPTH).map(lvl).collect(),
-            full_depth: true,
-        }
     }
 }
 
@@ -291,35 +185,12 @@ mod tests {
         let trade = r#"{"stream":"btcusdt@aggTrade","data":{"e":"aggTrade","s":"BTCUSDT","p":"96420.20","q":"0.010","T":1764770000123,"m":false}}"#;
         assert_eq!(
             parse_binance(trade),
-            Msg::Print(Print { price: 96420.20, size: 0.01, time_ms: 1764770000123, side: Side::Buy })
+            Msg::Print(Print { price: 96420.20, size: 0.01, time_ms: 1764770000123, side: Side::Buy, venue: None })
         );
         // The buyer was the maker: a seller hit the bid.
         let sold = trade.replace(r#""m":false"#, r#""m":true"#);
         assert!(matches!(parse_binance(&sold), Msg::Print(Print { side: Side::Sell, .. })));
         assert_eq!(parse_binance(r#"{"result":null,"id":1}"#), Msg::Other);
-    }
-
-    #[test]
-    fn coinbase_keeps_the_book_in_sync() {
-        assert!(coinbase_subscribe("ETH").contains(r#""product_ids":["ETH-USD"]"#));
-        let mut cb = CoinbaseBook::default();
-        // Updates before the snapshot are ignored.
-        assert_eq!(cb.apply(r#"{"type":"l2update","changes":[["buy","1","1"]]}"#), Msg::Other);
-        let snap = r#"{"type":"snapshot","product_id":"ETH-USD","bids":[["3600.00","2"],["3599.50","4"]],"asks":[["3600.50","1"],["3601.00","3"]]}"#;
-        let Msg::Book(b) = cb.apply(snap) else { panic!() };
-        assert_eq!((b.best_bid(), b.best_ask()), (Some(3600.0), Some(3600.5)));
-
-        // A new best bid, the old best ask removed (size 0).
-        let upd = r#"{"type":"l2update","product_id":"ETH-USD","time":"2026-12-03T04:00:00Z","changes":[["buy","3600.25","1.5"],["sell","3600.50","0"]]}"#;
-        let Msg::Book(b) = cb.apply(upd) else { panic!() };
-        assert_eq!(b.bids[0], Level { price: 3600.25, size: 1.5 });
-        assert_eq!(b.bids.len(), 3);
-        assert_eq!(b.asks, [Level { price: 3601.0, size: 3.0 }]);
-
-        // side is the resting order: a resting sell taken means a buy.
-        let m = r#"{"type":"match","trade_id":1,"side":"sell","size":"0.5","price":"3601.00","product_id":"ETH-USD","time":"2026-12-03T04:00:01.500Z"}"#;
-        let Msg::Print(p) = cb.apply(m) else { panic!() };
-        assert_eq!((p.side, p.size, p.time_ms % 1000), (Side::Buy, 0.5, 500));
     }
 
     #[test]

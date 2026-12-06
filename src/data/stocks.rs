@@ -156,7 +156,7 @@ fn book_stock(book: &watch::Receiver<Option<String>>) -> Option<String> {
 
 /// Sends one trade to the order book panel. Returns false when the app is closing.
 fn print(tx: &Sender<Update>, symbol: &str, price: f64, size: f64, time_ms: i64, source: Source) -> bool {
-    let prints = vec![Print { price, size, time_ms, side: Side::Unknown }];
+    let prints = vec![Print { price, size, time_ms, side: Side::Unknown, venue: None }];
     send(tx, Update::Prints { symbol: symbol.to_string(), prints, source }).is_ok()
 }
 

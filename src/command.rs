@@ -65,8 +65,10 @@ pub enum Command {
     Compare(Vec<String>),
     Crypto(String),
     Movers,
-    /// The order book and live trades, for a ticker or the open one.
-    Book(Option<String>),
+    /// The order book and live trades, for a ticker or the open one, and
+    /// for crypto where they come from (one exchange, all, or a price
+    /// comparison across exchanges).
+    Book(Option<String>, Option<crate::app::BookView>),
     Theme(String),
     /// Animations on or off.
     Motion(bool),
@@ -130,7 +132,18 @@ pub const SPECS: &[Spec] = &[
     Spec { name: "compare", alias: "cmp", usage: "compare AAPL MSFT", about: "Overlay two or more charts" },
     Spec { name: "crypto", alias: "c", usage: "crypto BTC", about: "Open a crypto pair" },
     Spec { name: "movers", alias: "mov", usage: "movers", about: "Top gainers and losers" },
-    Spec { name: "book", alias: "ob", usage: "book BTC", about: "Live order book and trades (under the chart)" },
+    Spec {
+        name: "book",
+        alias: "ob",
+        usage: "book BTC kraken",
+        about: "Live order book and trades; for crypto add an exchange, all (combined) or auto",
+    },
+    Spec {
+        name: "exchanges",
+        alias: "ex",
+        usage: "exchanges BTC",
+        about: "A coin's price on every exchange side by side",
+    },
     Spec { name: "view", alias: "v", usage: "view line", about: "Chart as candles or a line" },
     Spec {
         name: "study",
@@ -182,6 +195,30 @@ pub const SPECS: &[Spec] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError(pub String);
 
+/// `book`, `book ETH`, `book ETH okx`, `book all`, `book SOL compare`.
+fn parse_book(args: &[&str], mut view: Option<crate::app::BookView>) -> Result<Command, ParseError> {
+    use crate::app::BookView;
+    let mut ticker = None;
+    for w in args {
+        let pick = match w.to_ascii_lowercase().as_str() {
+            "all" | "combined" | "merged" | "every" => Some(BookView::All),
+            "auto" | "default" => Some(BookView::Auto),
+            "compare" | "prices" | "exchanges" | "vs" => Some(BookView::Compare),
+            _ => crate::data::venues::find(w).map(BookView::One),
+        };
+        match pick {
+            Some(v) => view = Some(v),
+            None if ticker.is_none() => ticker = Some(w.to_ascii_uppercase()),
+            None => {
+                return Err(ParseError(format!(
+                    "Unknown exchange \"{w}\". Try binance, coinbase, kraken, okx, bybit, kucoin, gate, bitget, crypto.com, mexc or all."
+                )));
+            }
+        }
+    }
+    Ok(Command::Book(ticker, view))
+}
+
 pub fn parse(line: &str) -> Result<Command, ParseError> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let Some((&first, args)) = words.split_first() else {
@@ -227,7 +264,8 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some("compare") => Err(ParseError("Compare needs two tickers: compare AAPL MSFT".into())),
         Some("crypto") => Ok(Command::Crypto(need_ticker("crypto BTC")?)),
         Some("movers") => Ok(Command::Movers),
-        Some("book") => Ok(Command::Book(args.first().map(|t| t.to_ascii_uppercase()))),
+        Some("book") => parse_book(args, None),
+        Some("exchanges") => parse_book(args, Some(crate::app::BookView::Compare)),
         Some("theme") => {
             Ok(Command::Theme(args.first().map(|s| s.to_ascii_lowercase()).unwrap_or_else(|| "dark".into())))
         }
@@ -415,7 +453,14 @@ mod tests {
         assert_eq!(parse("gp msft 5d"), Ok(Command::Chart("MSFT".into(), Range::Day5)));
         assert_eq!(parse("chart msft"), Ok(Command::Chart("MSFT".into(), Range::Year1)));
         assert_eq!(parse("n"), Ok(Command::News(None)));
-        assert_eq!(parse("ob eth"), Ok(Command::Book(Some("ETH".into()))));
+        assert_eq!(parse("ob eth"), Ok(Command::Book(Some("ETH".into()), None)));
+        use crate::app::BookView;
+        use crate::data::Source;
+        assert_eq!(parse("book eth okx"), Ok(Command::Book(Some("ETH".into()), Some(BookView::One(Source::Okx)))));
+        assert_eq!(parse("book Gate.io"), Ok(Command::Book(None, Some(BookView::One(Source::Gate)))));
+        assert_eq!(parse("book sol all"), Ok(Command::Book(Some("SOL".into()), Some(BookView::All))));
+        assert_eq!(parse("ex btc"), Ok(Command::Book(Some("BTC".into()), Some(BookView::Compare))));
+        assert!(parse("book btc nyse").is_err());
     }
 
     #[test]
