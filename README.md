@@ -2,6 +2,14 @@
 
 A friendly, full-screen market terminal for Windows, macOS and Linux, written in Rust.
 
+Sontara comes two ways, built on the same data code:
+
+- **The desktop app** (`desktop/`): a normal window with real charts, the
+  mouse everywhere, panels you can resize, and any panel in a window of its
+  own. See [The desktop app](#the-desktop-app).
+- **The terminal app** (`src/`): everything in a terminal, driven by plain-word
+  commands. The rest of this page describes it.
+
 Sontara aims to have the power and the keyboard-driven feel of a professional
 market terminal without the learning curve. Commands are plain words, the keys
 that work right now are always shown at the bottom, and the mouse works too.
@@ -494,10 +502,69 @@ something:
 API keys are never stored there. They live in your operating system's
 keyring (Secret Service on Linux, Credential Manager on Windows).
 
+## The desktop app
+
+The desktop app shows the same live data as the terminal app in a real
+window, made with [Tauri](https://tauri.app): the Rust side runs the feeds,
+and the screen is a small web page drawn by the system's own web view
+(WebView2 on Windows 11, WebKitGTK on Linux), so it starts fast and stays small.
+
+- **Trader layout**: watchlist and movers on the left, the chart with key
+  stats, news, company numbers and portfolio in the middle, the order book
+  and trades on the right. Drag any divider to resize; sizes are remembered.
+- **Charts**: smooth candles or a line, volume, Darvas boxes, 50/200 moving
+  averages and Bollinger bands, worked out by the same Rust code as the
+  terminal's. Scroll to zoom, drag to pan, double-click to reset; the
+  crosshair shows each bar's numbers. The last candle moves with the live price.
+- **Order book**: 20 levels a side from Binance (Coinbase as backup), any one
+  of ten exchanges, or all ten merged with the exchanges at each level shown.
+  **Compare** puts every exchange's price side by side.
+- **Separate windows**: the arrow at the top right of any panel opens it in a
+  window of its own, for a second screen.
+- **Search**: press `Ctrl K`, or just start typing a ticker anywhere.
+- **Settings** (gear icon or `Ctrl ,`): the same Alpaca and Finnhub keys as the
+  terminal app, kept in the system keyring and tested when saved.
+
+Settings, the watchlist and the portfolio are the same files the terminal
+app uses, so both stay in step.
+
+**Install:** each release has a Windows installer (`Sontara_…_x64-setup.exe`
+or `.msi`), and `.deb`, `.rpm` and `.AppImage` files for Linux. Installers from
+any pull request are under that run's Artifacts in the Desktop workflow.
+
+**Build it yourself:**
+
+```sh
+# Linux only, once: the web view libraries
+sudo apt install libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev librsvg2-dev   # Ubuntu, Debian
+sudo dnf install webkit2gtk4.1-devel libsoup3-devel gtk3-devel librsvg2-devel     # Fedora
+sudo pacman -S webkit2gtk-4.1 libsoup3 gtk3 librsvg                                # Arch
+
+cargo run -p sontara-desktop                  # run it
+cd desktop && npx @tauri-apps/cli@2 build     # make the installers (needs Node.js)
+```
+
+Windows 11 already has everything it needs (WebView2 comes with it).
+
+**Working on the look:** `desktop/ui` is plain HTML, CSS and JavaScript with no
+build step. Serve it (`python3 -m http.server -d desktop/ui`) and open it in a
+browser: outside the app it runs on made-up demo prices, so every panel can be
+styled without the backend.
+
 ## How the code is organised
 
 ```
-src/
+crates/core/    sontara-core: everything that is not a screen, shared by both apps
+                (data/, supply/, studies.rs, config.rs, secrets.rs, portfolio.rs)
+desktop/        The desktop app (Tauri)
+├── src/main.rs     Starts the window and lists the commands the UI can call
+├── src/bridge.rs   Sends hub updates to the windows as events, ~12 times a second
+├── src/commands.rs What the UI can ask for: charts, news, keys, windows, …
+├── ui/             The web page: index.html, css/app.css, js/*.js
+└── tauri.conf.json Window, icons and installer settings
+src/            The terminal app. The data files listed under it below (data/, supply/,
+                studies.rs, config.rs, secrets.rs, portfolio.rs, sample.rs) now live in
+                crates/core/src/, with the same names.
 ├── main.rs     Starts the full-screen mode, runs the event loop, restores the terminal
 ├── app.rs      All app state (focus, watchlist, command bar) and what each key does
 ├── ui.rs       Draws the screen; picks the layout from the window width
@@ -573,7 +640,9 @@ differences between Linux terminals and Windows Terminal.
 - [x] Live order book and time and sales under the chart
 - [x] Ten crypto exchanges: one at a time, merged into one book, or compared side by side
 - [x] Company view: sales and profit by quarter, margins, revenue split, outlook and plans
+- [x] Desktop app (Tauri) on the same core, with resizable panels and separate windows
 - [ ] First-run setup tour, alerts, saved layouts
+- [ ] Desktop app: supply chain map
 - [ ] Packages: AUR, Fedora COPR, winget
 
 ## License

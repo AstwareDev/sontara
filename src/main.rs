@@ -7,20 +7,17 @@ mod anim;
 mod app;
 mod candles;
 mod command;
-mod config;
-mod data;
 mod graphics;
 mod keys_form;
 mod launch;
 mod palette;
-mod portfolio;
-mod sample;
-mod secrets;
 mod setup;
-mod studies;
-mod supply;
 mod tabs;
 mod ui;
+
+// The data side lives in the shared `sontara-core` crate, so the desktop app
+// can use it too. These names keep `crate::data::...` working here.
+pub(crate) use sontara_core::{config, data, portfolio, sample, secrets, studies, supply};
 
 use std::time::Duration;
 

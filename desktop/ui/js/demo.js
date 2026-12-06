@@ -1,0 +1,231 @@
+// A stand-in backend for working on the UI in a normal browser. It makes
+// up prices that wander, an order book, trades and charts. The real app
+// never uses it: inside Tauri every call goes to Rust.
+
+const listeners = new Map();
+const emit = (ev, payload) => (listeners.get(ev) || []).forEach((fn) => fn(payload));
+
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) / 1.15;
+
+const BASE = { AAPL: 231.4, MSFT: 438.2, NVDA: 142.6, TSLA: 352.1, AMZN: 214.8, SPY: 604.3, BTC: 96420, ETH: 3612, SOL: 238.4 };
+const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" };
+const CRYPTO = ["BTC", "ETH", "SOL", "XRP", "DOGE"];
+const VENUES = [
+  ["Binance", "BIN"], ["Coinbase", "CB"], ["Kraken", "KRK"], ["OKX", "OKX"], ["Bybit", "BYB"],
+  ["KuCoin", "KUC"], ["Gate.io", "GATE"], ["Bitget", "BGT"], ["Crypto.com", "CDC"], ["MEXC", "MEXC"],
+];
+const prices = {};
+const open = {};
+let watchlist = ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "SPY", "BTC", "ETH"];
+let wants = {};
+let portfolio = { holdings: [{ symbol: "AAPL", shares: 20, avg_cost: 188.5 }, { symbol: "BTC", shares: 0.25, avg_cost: 61000 }], realized: 0 };
+
+function price(s) {
+  if (!(s in prices)) {
+    const h = [...s].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) % 50000;
+    prices[s] = BASE[s] ?? 20 + h / 100;
+    open[s] = prices[s] * (1 - (((h % 800) / 100 - 4) / 100));
+  }
+  return prices[s];
+}
+const isCrypto = (s) => CRYPTO.includes(s) || s.endsWith("-USD");
+
+function step() {
+  const syms = new Set([...watchlist, ...(wants.quotes || [])]);
+  const out = [];
+  for (const s of syms) {
+    const p = price(s);
+    const np = p * (1 + gauss() * (isCrypto(s) ? 0.0009 : 0.0005));
+    prices[s] = np;
+    out.push({ symbol: s, price: np, change_pct: (np / open[s] - 1) * 100, source: isCrypto(s) ? "Binance" : "Alpaca", live: true });
+  }
+  emit("quotes", out);
+}
+
+function bookTick() {
+  const s = wants.book;
+  if (!s) return;
+  const mid = price(s);
+  const tick = mid > 1000 ? 0.5 : mid > 50 ? 0.01 : 0.001;
+  const all = wants.bookFrom === "all";
+  const mk = (dir) =>
+    Array.from({ length: 20 }, (_, i) => ({
+      price: mid + dir * (i + 1) * tick * (1 + Math.floor(rnd() * 2)) + dir * i * tick,
+      size: (isCrypto(s) ? 0.05 : 20) * (0.3 + rnd() * 3 + (rnd() < 0.08 ? 8 : 0)),
+    }));
+  const from = () => VENUES.filter(() => rnd() < 0.35).slice(0, 4).map((v) => v[1]);
+  const book = { bids: mk(-1), asks: mk(1), full_depth: isCrypto(s) };
+  if (!isCrypto(s)) { book.bids = book.bids.slice(0, 1); book.asks = book.asks.slice(0, 1); }
+  emit("book", {
+    symbol: s, source: all ? "All exchanges" : isCrypto(s) ? "Binance" : "Alpaca", book,
+    bid_from: all ? book.bids.map(from) : [], ask_from: all ? book.asks.map(from) : [],
+  });
+  const n = Math.floor(rnd() * 4);
+  if (n) {
+    const prints = Array.from({ length: n }, () => {
+      const buy = rnd() < 0.52;
+      return {
+        price: mid + (buy ? tick : -tick), size: (isCrypto(s) ? 0.02 : 10) * (0.2 + rnd() * (rnd() < 0.1 ? 40 : 4)),
+        time_ms: Date.now(), side: buy ? "buy" : "sell", venue: all ? VENUES[Math.floor(rnd() * 10)][1] : null,
+      };
+    });
+    emit("prints", { symbol: s, source: "Binance", prints });
+  }
+}
+
+function candles(symbol, range) {
+  const spec = { "1d": [78, 300], "5d": [390, 300], "1m": [22, 86400], "6m": [326, 86400], "1y": [452, 86400], "5y": [460, 604800] }[range];
+  const [n, dt] = spec;
+  const now = Math.floor(Date.now() / 1000);
+  let p = price(symbol) * (range === "5y" ? 0.35 : range === "1y" ? 0.7 : range === "6m" ? 0.82 : 0.97);
+  const vol = range === "1d" || range === "5d" ? 0.0018 : 0.016;
+  const drift = Math.pow(price(symbol) / p, 1 / n) - 1;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const o = p;
+    const c = o * (1 + drift + gauss() * vol);
+    const h = Math.max(o, c) * (1 + Math.abs(gauss()) * vol * 0.6);
+    const l = Math.min(o, c) * (1 - Math.abs(gauss()) * vol * 0.6);
+    out.push({ t: now - (n - i) * dt, o, h, l, c, v: Math.round(1e6 * (0.5 + rnd() * 1.5 + (Math.abs(c - o) / o) * 40)) });
+    p = c;
+  }
+  const k = price(symbol) / out[out.length - 1].c;
+  return out.map((x) => ({ ...x, o: x.o * k, h: x.h * k, l: x.l * k, c: x.c * k }));
+}
+
+function sma(c, n) {
+  let sum = 0;
+  return c.map((x, i) => {
+    sum += x.c;
+    if (i >= n) sum -= c[i - n].c;
+    return i >= n - 1 ? sum / n : null;
+  });
+}
+
+function chart(symbol, range) {
+  const c = candles(symbol, range);
+  const mid = sma(c, 20);
+  const bands = mid.map((m, i) => {
+    if (m == null) return null;
+    const w = c.slice(i - 19, i + 1);
+    const sd = Math.sqrt(w.reduce((a, x) => a + (x.c - m) ** 2, 0) / 20);
+    return { lower: m - 2 * sd, mid: m, upper: m + 2 * sd };
+  });
+  const boxes = [];
+  for (let i = 30; i < c.length - 20; i += 37) {
+    const seg = c.slice(i, i + 18);
+    boxes.push({ start: i, end: i + 18, top: Math.max(...seg.map((x) => x.h)), bottom: Math.min(...seg.map((x) => x.l)), broke: rnd() < 0.6 ? "Up" : "Down" });
+  }
+  const daily = ["6m", "1y", "5y"].includes(range);
+  return {
+    symbol, range, source: isCrypto(symbol) ? "Binance" : "Yahoo", candles: c, start: daily ? Math.min(200, c.length - 60) : 0,
+    sma_fast: sma(c, 50), sma_slow: sma(c, 200), bands, boxes, rsi: 58.4,
+    signals: range === "1y" ? [
+      { name: "Darvas", text: "Broke above its box (top 228.10) on Nov 14, on 1.8× normal volume: a confirmed breakout.", tone: "Good" },
+      { name: "50/200", text: "The 50-day average crossed above the 200-day on Sep 3 (a golden cross) and is still above.", tone: "Good" },
+      { name: "RSI 14", text: "58: neither overbought nor oversold.", tone: "Neutral" },
+      { name: "Bollinger", text: "Price is in the upper half of the bands; the bands are narrowing.", tone: "Neutral" },
+    ] : [],
+  };
+}
+
+const later = (ms, fn) => setTimeout(fn, ms);
+
+export const demo = {
+  on(ev, fn) {
+    if (!listeners.has(ev)) listeners.set(ev, []);
+    listeners.get(ev).push(fn);
+    return Promise.resolve(() => {});
+  },
+  async call(cmd, a) {
+    switch (cmd) {
+      case "boot":
+        setInterval(step, 600);
+        setInterval(bookTick, 250);
+        later(300, () => {
+          emit("feed", { feed: "crypto", state: "live", source: "Binance" });
+          emit("feed", { feed: "stocks", state: "live", source: "Alpaca" });
+        });
+        return {
+          version: "0.1.0 demo", watchlist, studies: ["box", "ma"], chart_style: "candles", sec_contact: "",
+          quotes: watchlist.map((s) => ({ symbol: s, price: price(s), change_pct: (price(s) / open[s] - 1) * 100, source: "sample", live: false })),
+          feeds: [], venues: VENUES.map(([name, short]) => ({ name, short })),
+          coins: [["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"], ["DOGE", "Dogecoin"]],
+          problems: [], has_keys: true,
+        };
+      case "set_wants":
+        wants = a.wants;
+        if (wants.book) later(100, () => emit("feed", { feed: "book", state: "live", source: "Binance" }));
+        if (wants.compare) {
+          later(300, () => VENUES.forEach(([name], i) => {
+            const p = price(wants.compare) * (1 + (rnd() - 0.5) * 0.0012);
+            emit("venue-ticker", i === 8 ? { symbol: wants.compare, venue: name, err: "timed out" } :
+              { symbol: wants.compare, venue: name, ok: { last: p, bid: p - 0.5, ask: p + 0.5, change_pct: 1.2 + rnd(), volume: 1000 + rnd() * 20000 } });
+          }));
+        }
+        return null;
+      case "chart":
+        later(250, () => emit("chart", { ok: chart(a.symbol, a.range) }));
+        return null;
+      case "news":
+        later(300, () => emit("update", { News: { symbol: a.symbol, result: { Ok: { source: "Yahoo", items: [
+          "Shares rise as quarterly sales beat estimates", "What analysts expect from next week's report",
+          "Company expands its buyback by $10 billion", "Supplier signs a multi-year chip deal", "Why the stock lagged the market today",
+          "New product line ships in the spring, people familiar say",
+        ].map((title, i) => ({ time: Math.floor(Date.now() / 1000) - i * 5400, title, publisher: ["Reuters", "Bloomberg", "CNBC", "Barron's"][i % 4], url: "https://example.com", related: [a.symbol] })) } } } }));
+        return null;
+      case "fundamentals":
+        later(300, () => emit("update", { Fundamentals: { symbol: a.symbol, result: { Ok: { name: a.symbol + " Inc.", industry: "Technology", market_cap: 3.42e12, pe: 34.2, dividend_yield: 0.44, beta: 1.21, week52: [164.1, 237.5], earnings: { date: "2027-01-29", hour: "amc" } } } } }));
+        return null;
+      case "movers":
+        later(300, () => emit("update", { Movers: { Ok: {
+          gainers: [["SMCI", 41.2, 12.4], ["PLTR", 72.1, 8.1], ["MSTR", 391, 6.6], ["COIN", 298, 5.2], ["AMD", 141, 3.9]].map(([symbol, price, change_pct]) => ({ symbol, price, change_pct })),
+          losers: [["INTC", 19.8, -6.2], ["WBA", 9.1, -4.8], ["NKE", 74.4, -3.3], ["BA", 152, -2.7], ["PFE", 25.9, -2.1]].map(([symbol, price, change_pct]) => ({ symbol, price, change_pct })),
+        } } }));
+        return null;
+      case "company": {
+        const q = Array.from({ length: 16 }, (_, i) => {
+          const r = 8.5e10 * (1 + i * 0.018) * (1 + 0.12 * Math.sin(i * 1.6));
+          const d = new Date(2023, i * 3 + 2, 30);
+          return { end: d.toISOString().slice(0, 10), revenue: r, gross: r * 0.45, operating: r * 0.3, net: r * 0.25, eps: 1.3 + i * 0.05, cash_ops: r * 0.3, capex: r * 0.03, buybacks: r * 0.2, dividends: r * 0.04, shares: 1.52e10 - i * 6e7, cash: 6e10, debt: 1e11, derived: false };
+        });
+        later(400, () => emit("update", { Financials: { symbol: a.symbol, result: { Ok: {
+          name: a.symbol + " Inc.", currency: "USD", fy_end_month: 9, quarters: q, years: [], shares: [1.51e10, "2026-10-18"],
+          events: [{ date: "2026-11-01", form: "8-K", what: "Quarterly results", url: "https://www.sec.gov" }, { date: "2026-10-31", form: "10-K", what: "Annual report", url: "https://www.sec.gov" }],
+          next_report: null, surprises: [], ratings: [{ month: "2026-12-01", strong_buy: 14, buy: 21, hold: 12, sell: 2, strong_sell: 1 }], insiders: [], filings_url: "https://www.sec.gov", notes: [],
+        } } } }));
+        later(900, () => emit("update", { Breakdown: { symbol: a.symbol, result: { Ok: {
+          form: "10-K", filed: "2026-10-31", url: "https://www.sec.gov", end: "2026-09-27", months: 12,
+          groups: [{ title: "By product", total: 3.9e11, slices: [["Phones", 2.0e11, 1.95e11], ["Services", 1.0e11, 0.86e11], ["Computers", 0.32e11, 0.3e11], ["Wearables", 0.37e11, 0.4e11], ["Tablets", 0.27e11, 0.28e11]].map(([name, value, prior]) => ({ name, value, prior })) }],
+          outlook: [{ text: "We expect revenue to grow low to mid single digits next quarter, with gross margin between 46 and 47 percent.", source: "8-K earnings release, 2026-10-30", url: "https://www.sec.gov" }],
+          highlights: [{ text: "The board approved a further $110 billion for share repurchases.", source: "8-K, 2026-05-02", url: "https://www.sec.gov" }],
+          notes: [],
+        } } } }));
+        return null;
+      }
+      case "watch_add": if (!watchlist.includes(a.symbol.toUpperCase())) watchlist = [...watchlist, a.symbol.toUpperCase()]; return watchlist;
+      case "watch_remove": watchlist = watchlist.filter((s) => s !== a.symbol); return watchlist;
+      case "watch_move": { const l = watchlist.filter((s) => s !== a.symbol); l.splice(a.to, 0, a.symbol); watchlist = l; return watchlist; }
+      case "keys":
+        return [
+          { key: "AlpacaId", label: "Alpaca Key ID", hint: "app.alpaca.markets, Paper Trading, API Keys panel", masked: "PK3F…Q2XA", origin: "keyring", error: null },
+          { key: "AlpacaSecret", label: "Alpaca Secret Key", hint: "app.alpaca.markets, Paper Trading, API Keys panel", masked: "••••…9aZk", origin: "keyring", error: null },
+          { key: "Finnhub", label: "Finnhub API key", hint: "finnhub.io/dashboard, shown after you sign in", masked: null, origin: null, error: null },
+        ];
+      case "portfolio": return portfolio;
+      case "hold_add": portfolio.holdings.push({ symbol: a.symbol.toUpperCase(), shares: a.shares, avg_cost: a.price ?? price(a.symbol.toUpperCase()) }); return portfolio;
+      case "hold_remove": portfolio.holdings = portfolio.holdings.filter((h) => h.symbol !== a.symbol); return portfolio;
+      case "search": {
+        const q = a.query.trim().toUpperCase();
+        const hits = watchlist.filter((s) => s.includes(q)).map((s) => ({ symbol: s, name: NAMES[s] || "", kind: "watchlist" }));
+        if (q && !hits.some((h) => h.symbol === q)) hits.push({ symbol: q, name: "", kind: isCrypto(q) ? "crypto" : "ticker" });
+        return hits;
+      }
+      case "open_window": window.open(`index.html?panel=${a.panel}${a.symbol ? "&symbol=" + a.symbol : ""}`, "_blank", "width=720,height=520"); return null;
+      case "open_link": window.open(a.url, "_blank"); return null;
+      default: return null;
+    }
+  },
+};
