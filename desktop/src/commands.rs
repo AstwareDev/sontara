@@ -1,0 +1,439 @@
+//! What the web UI can ask for. Each `#[tauri::command]` is called from
+//! JavaScript with `invoke("name", { args })`.
+//!
+//! Slow work (charts, news, company numbers) is only *requested* here; the
+//! answer arrives later as an event, so no call ever waits on the network.
+
+use serde::Serialize;
+use sontara_core::data::{Request, crypto, venues};
+use sontara_core::portfolio::Holding;
+use sontara_core::secrets::{self, KeyName, Origin};
+use sontara_core::studies::Study;
+use sontara_core::{Range, config::Config};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder, Window};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::bridge::{FeedOut, QuoteOut, Shared, Wants, feed_symbol, lock};
+
+type Res<T> = Result<T, String>;
+
+fn ticker(s: &str) -> Res<String> {
+    let t = s.trim().to_ascii_uppercase();
+    let ok = !t.is_empty() && t.len() <= 16 && t.chars().all(|c| c.is_ascii_alphanumeric() || ".-^=".contains(c));
+    if ok { Ok(t) } else { Err(format!("\"{s}\" is not a ticker")) }
+}
+
+fn save_config(shared: &Shared) -> Res<()> {
+    lock(&shared.config).save().map_err(|e| format!("{e:#}"))
+}
+
+// ---------------------------------------------------------------------------
+// Start-up
+
+#[derive(Serialize)]
+pub struct Boot {
+    version: &'static str,
+    watchlist: Vec<String>,
+    studies: Vec<&'static str>,
+    chart_style: String,
+    sec_contact: String,
+    quotes: Vec<QuoteOut>,
+    feeds: Vec<FeedOut>,
+    /// The ten exchanges the order book can follow, in menu order.
+    venues: Vec<VenueInfo>,
+    /// Coins Sontara knows by name, for search.
+    coins: Vec<(String, &'static str)>,
+    /// Settings or portfolio files that could not be read.
+    problems: Vec<String>,
+    /// Whether any market data key is set (if not, the UI offers setup).
+    has_keys: bool,
+}
+
+#[derive(Serialize)]
+pub struct VenueInfo {
+    name: &'static str,
+    short: &'static str,
+}
+
+/// Everything a window needs to draw its first frame.
+#[tauri::command]
+pub fn boot(shared: State<'_, Shared>) -> Boot {
+    let config = lock(&shared.config).clone();
+    let live = lock(&shared.quotes).clone();
+    let mut symbols = config.watchlist.clone();
+    symbols.extend(lock(&shared.portfolio).symbols());
+    let quotes = symbols
+        .iter()
+        .map(|s| live.get(s.trim_end_matches("-USD")).cloned().unwrap_or_else(|| QuoteOut::sample(s)))
+        .chain(live.values().cloned())
+        .collect();
+    Boot {
+        version: env!("CARGO_PKG_VERSION"),
+        studies: config.studies.iter().filter_map(|s| Study::parse(s)).map(Study::key).collect(),
+        chart_style: config.chart_style.clone(),
+        sec_contact: config.sec_contact.clone(),
+        watchlist: config.watchlist,
+        quotes,
+        feeds: lock(&shared.feeds).values().cloned().collect(),
+        venues: venues::ALL.into_iter().map(|s| VenueInfo { name: s.name(), short: venues::short(s) }).collect(),
+        coins: crypto_names(),
+        problems: std::mem::take(&mut *lock(&shared.problems)),
+        has_keys: KeyName::ALL.into_iter().any(|k| matches!(secrets::load(k), Ok(Some(_)))),
+    }
+}
+
+fn crypto_names() -> Vec<(String, &'static str)> {
+    const COINS: [&str; 23] = [
+        "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "DOT", "LTC", "TRX", "TON", "SHIB", "XLM",
+        "BCH", "UNI", "NEAR", "SUI", "PEPE", "ATOM", "ETC", "AAVE",
+    ];
+    COINS.into_iter().filter_map(|c| crypto::name(c).map(|n| (c.to_string(), n))).collect()
+}
+
+/// What this window shows. The hub follows the union of all windows.
+#[tauri::command]
+pub fn set_wants(window: Window, shared: State<'_, Shared>, mut wants: Wants) {
+    let label = window.label().to_string();
+    {
+        let mut all = lock(&shared.wants);
+        let before = all.get(&label);
+        let moved =
+            before.is_none_or(|b| b.book != wants.book || b.book_from != wants.book_from || b.compare != wants.compare);
+        wants.seq = match (moved, before) {
+            (false, Some(b)) => b.seq,
+            _ => shared.next_seq(),
+        };
+        wants.quotes = wants.quotes.iter().filter_map(|s| ticker(s).ok()).map(|s| feed_symbol(&s)).collect();
+        all.insert(label, wants);
+    }
+    shared.apply_wants();
+}
+
+/// A window closed: stop following what only it showed.
+pub fn window_closed(window: &Window) {
+    let shared = window.state::<Shared>();
+    lock(&shared.wants).remove(window.label());
+    shared.apply_wants();
+}
+
+// ---------------------------------------------------------------------------
+// Requests answered by events
+
+/// Price history for a chart. Answered by a `chart` event that carries the
+/// candles and every study.
+#[tauri::command]
+pub fn chart(shared: State<'_, Shared>, symbol: String, range: String) -> Res<()> {
+    let range = Range::parse(&range).ok_or_else(|| format!("unknown range {range}"))?;
+    shared.hub().request(Request::History { symbol: ticker(&symbol)?, range });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn news(shared: State<'_, Shared>, symbol: String) -> Res<()> {
+    shared.hub().request(Request::News { symbol: ticker(&symbol)? });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn movers(shared: State<'_, Shared>) {
+    shared.hub().request(Request::Movers);
+}
+
+#[tauri::command]
+pub fn fundamentals(shared: State<'_, Shared>, symbol: String) -> Res<()> {
+    let symbol = ticker(&symbol)?;
+    if !crypto::is_crypto(&symbol) {
+        shared.hub().request(Request::Fundamentals { symbol });
+    }
+    Ok(())
+}
+
+/// Sales, profits, filings and plans: a quick `Financials` update, then a
+/// slower `Breakdown`.
+#[tauri::command]
+pub fn company(shared: State<'_, Shared>, symbol: String) -> Res<()> {
+    let contact = lock(&shared.config).sec_contact();
+    shared.hub().request(Request::Company { symbol: ticker(&symbol)?, contact });
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Watchlist and settings (saved to the same config.toml as the terminal app)
+
+#[tauri::command]
+pub fn watch_add(shared: State<'_, Shared>, symbol: String) -> Res<Vec<String>> {
+    let symbol = ticker(&symbol)?;
+    {
+        let mut c = lock(&shared.config);
+        if !c.watchlist.contains(&symbol) {
+            c.watchlist.push(symbol);
+        }
+    }
+    save_config(&shared)?;
+    shared.apply_wants();
+    Ok(lock(&shared.config).watchlist.clone())
+}
+
+#[tauri::command]
+pub fn watch_remove(shared: State<'_, Shared>, symbol: String) -> Res<Vec<String>> {
+    lock(&shared.config).watchlist.retain(|s| !s.eq_ignore_ascii_case(&symbol));
+    save_config(&shared)?;
+    shared.apply_wants();
+    Ok(lock(&shared.config).watchlist.clone())
+}
+
+/// Moves a ticker to a new place in the watchlist (drag and drop).
+#[tauri::command]
+pub fn watch_move(shared: State<'_, Shared>, symbol: String, to: usize) -> Res<Vec<String>> {
+    {
+        let mut c = lock(&shared.config);
+        if let Some(from) = c.watchlist.iter().position(|s| *s == symbol) {
+            let s = c.watchlist.remove(from);
+            let to = to.min(c.watchlist.len());
+            c.watchlist.insert(to, s);
+        }
+    }
+    save_config(&shared)?;
+    Ok(lock(&shared.config).watchlist.clone())
+}
+
+#[tauri::command]
+pub fn set_studies(shared: State<'_, Shared>, studies: Vec<String>) -> Res<()> {
+    lock(&shared.config).studies =
+        studies.iter().filter_map(|s| Study::parse(s)).map(|s| s.key().to_string()).collect();
+    save_config(&shared)
+}
+
+#[tauri::command]
+pub fn set_chart_style(shared: State<'_, Shared>, style: String) -> Res<()> {
+    if style != "candles" && style != "line" {
+        return Err(format!("unknown chart style {style}"));
+    }
+    lock(&shared.config).chart_style = style;
+    save_config(&shared)
+}
+
+#[tauri::command]
+pub fn set_sec_contact(shared: State<'_, Shared>, contact: String) -> Res<()> {
+    lock(&shared.config).sec_contact = contact.trim().to_string();
+    save_config(&shared)
+}
+
+// ---------------------------------------------------------------------------
+// API keys (kept in the system keyring, never in a file)
+
+#[derive(Serialize)]
+pub struct KeyInfo {
+    key: KeyName,
+    label: &'static str,
+    hint: &'static str,
+    /// The key with all but its ends hidden, if set.
+    masked: Option<String>,
+    /// "keyring" or "env" (an environment variable, which wins).
+    origin: Option<&'static str>,
+    error: Option<String>,
+}
+
+#[tauri::command]
+pub fn keys() -> Vec<KeyInfo> {
+    KeyName::ALL
+        .into_iter()
+        .map(|key| {
+            let (masked, origin, error) = match secrets::load(key) {
+                Ok(Some((v, o))) => (
+                    Some(secrets::mask(&v)),
+                    Some(match o {
+                        Origin::Keyring => "keyring",
+                        Origin::Env => "env",
+                    }),
+                    None,
+                ),
+                Ok(None) => (None, None, None),
+                Err(e) => (None, None, Some(e)),
+            };
+            KeyInfo { key, label: key.label(), hint: key.hint(), masked, origin, error }
+        })
+        .collect()
+}
+
+/// Saves the keys that were typed (blank ones are left as they are), tests
+/// them, and reconnects the stock feed. Test results arrive as `KeyCheck`
+/// updates.
+#[tauri::command]
+pub async fn save_keys(
+    shared: State<'_, Shared>,
+    alpaca_id: String,
+    alpaca_secret: String,
+    finnhub: String,
+) -> Res<()> {
+    let typed =
+        [(KeyName::AlpacaId, &alpaca_id), (KeyName::AlpacaSecret, &alpaca_secret), (KeyName::Finnhub, &finnhub)];
+    for (name, value) in typed {
+        if !value.trim().is_empty() {
+            secrets::save(name, value)?;
+        }
+    }
+    let value = |k| secrets::load(k).ok().flatten().map(|(v, _)| v);
+    let hub = shared.hub();
+    if let (Some(key_id), Some(secret)) = (value(KeyName::AlpacaId), value(KeyName::AlpacaSecret)) {
+        hub.request(Request::CheckAlpaca { key_id, secret });
+    }
+    if let Some(key) = value(KeyName::Finnhub) {
+        hub.request(Request::CheckFinnhub { key });
+    }
+    hub.request(Request::ReloadKeys);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Portfolio (record-keeping only: Sontara never places trades)
+
+#[derive(Serialize)]
+pub struct PortfolioOut {
+    holdings: Vec<Holding>,
+    realized: f64,
+}
+
+fn portfolio_out(shared: &Shared) -> PortfolioOut {
+    let p = lock(&shared.portfolio);
+    PortfolioOut { holdings: p.holdings.clone(), realized: p.realized }
+}
+
+fn save_portfolio(shared: &Shared) -> Res<PortfolioOut> {
+    lock(&shared.portfolio).save().map_err(|e| format!("{e:#}"))?;
+    shared.apply_wants();
+    Ok(portfolio_out(shared))
+}
+
+/// The price to book a trade at when none is typed: the live one.
+fn price_now(shared: &Shared, symbol: &str) -> Res<f64> {
+    lock(&shared.quotes)
+        .get(&feed_symbol(symbol))
+        .filter(|q| q.live)
+        .map(|q| q.price)
+        .ok_or_else(|| format!("No live price for {symbol} yet. Type the price you paid."))
+}
+
+#[tauri::command]
+pub fn portfolio(shared: State<'_, Shared>) -> PortfolioOut {
+    portfolio_out(&shared)
+}
+
+#[tauri::command]
+pub fn hold_add(shared: State<'_, Shared>, symbol: String, shares: f64, price: Option<f64>) -> Res<PortfolioOut> {
+    let symbol = ticker(&symbol)?;
+    if !(shares.is_finite() && shares > 0.0) {
+        return Err("Shares must be more than zero.".into());
+    }
+    let price = match price {
+        Some(p) if p.is_finite() && p > 0.0 => p,
+        _ => price_now(&shared, &symbol)?,
+    };
+    lock(&shared.portfolio).add(&symbol, shares, price);
+    save_portfolio(&shared)
+}
+
+#[tauri::command]
+pub fn hold_sell(
+    shared: State<'_, Shared>,
+    symbol: String,
+    shares: Option<f64>,
+    price: Option<f64>,
+) -> Res<PortfolioOut> {
+    let symbol = ticker(&symbol)?;
+    let price = match price {
+        Some(p) if p.is_finite() && p > 0.0 => p,
+        _ => price_now(&shared, &symbol)?,
+    };
+    lock(&shared.portfolio).sell(&symbol, shares, price)?;
+    save_portfolio(&shared)
+}
+
+#[tauri::command]
+pub fn hold_remove(shared: State<'_, Shared>, symbol: String) -> Res<PortfolioOut> {
+    lock(&shared.portfolio).remove(&symbol);
+    save_portfolio(&shared)
+}
+
+// ---------------------------------------------------------------------------
+// Windows and links
+
+/// Opens a panel in a window of its own (any panel, any ticker). Async, as
+/// creating a window from a plain command can stall on Windows.
+#[tauri::command]
+pub async fn open_window(app: AppHandle, panel: String, symbol: Option<String>) -> Res<()> {
+    const PANELS: [&str; 9] =
+        ["chart", "book", "trades", "news", "stats", "company", "movers", "watchlist", "portfolio"];
+    if !PANELS.contains(&panel.as_str()) {
+        return Err(format!("unknown panel {panel}"));
+    }
+    let symbol = symbol.map(|s| ticker(&s)).transpose()?;
+    let n = app.webview_windows().len();
+    let label = format!("panel-{panel}-{n}-{}", chrono::Utc::now().timestamp_millis());
+    let mut url = format!("index.html?panel={panel}");
+    if let Some(s) = &symbol {
+        url.push_str(&format!("&symbol={s}"));
+    }
+    let title = match &symbol {
+        Some(s) => format!("{s} · {panel} · Sontara"),
+        None => format!("{panel} · Sontara"),
+    };
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
+        .title(title)
+        .inner_size(720.0, 520.0)
+        .min_inner_size(320.0, 240.0)
+        .background_color(tauri::window::Color(4, 4, 7, 255))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Opens a news story or filing in the system browser. Only web links.
+#[tauri::command]
+pub fn open_link(app: AppHandle, url: String) -> Res<()> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only web links can be opened.".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Search
+
+#[derive(Serialize)]
+pub struct Hit {
+    symbol: String,
+    name: String,
+    kind: &'static str,
+}
+
+/// Tickers matching what was typed: the watchlist, the portfolio and known
+/// coins by symbol or name, then the typed text itself as a ticker.
+#[tauri::command]
+pub fn search(shared: State<'_, Shared>, query: String) -> Vec<Hit> {
+    let q = query.trim().to_ascii_uppercase();
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut push = |symbol: String, name: String, kind| {
+        if !hits.iter().any(|h| h.symbol == symbol) {
+            hits.push(Hit { symbol, name, kind });
+        }
+    };
+    let config: Config = lock(&shared.config).clone();
+    for s in config.watchlist.iter().chain(lock(&shared.portfolio).symbols().iter()) {
+        if s.contains(&q) {
+            let name = crypto::name(s).unwrap_or("").to_string();
+            push(s.clone(), name, "watchlist");
+        }
+    }
+    for (c, n) in crypto_names() {
+        if !q.is_empty() && (c.starts_with(&q) || n.to_ascii_uppercase().contains(&q)) {
+            push(c, n.into(), "crypto");
+        }
+    }
+    if let Ok(t) = ticker(&q) {
+        let kind = if crypto::is_crypto(&t) { "crypto" } else { "ticker" };
+        push(t, String::new(), kind);
+    }
+    hits.truncate(12);
+    hits
+}
