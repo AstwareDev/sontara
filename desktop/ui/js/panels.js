@@ -8,52 +8,15 @@ import { Chart } from "./chart.js";
 import * as fmt from "./format.js";
 import { icon } from "./icons.js";
 import { fillLogos, logo, logoHtml } from "./logo.js";
+import { company } from "./company.js";
+import { markCursor } from "./nav.js";
+import { news } from "./news.js";
 import {
-  isCrypto, nameOf, needChart, needCompany, needFundamentals, needMovers, needNews, open, openView, pub,
+  isCrypto, nameOf, needChart, needCompany, needFundamentals, needMovers, needNews, newTab, open, openView, pub,
   pushWants, quote, setRange, state, sub, toast,
 } from "./store.js";
+import { el, empty, frame, painter } from "./ui.js";
 import * as value from "./value.js";
-
-/** Redraws at most once a frame, however many updates arrive. */
-function painter(fn) {
-  let queued = false;
-  return () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => {
-      queued = false;
-      fn();
-    });
-  };
-}
-
-function el(html) {
-  const t = document.createElement("template");
-  t.innerHTML = html.trim();
-  return t.content.firstElementChild;
-}
-
-/** The frame every panel shares: a header with a title and controls. */
-function frame(id, title, { pop = true, solo = false } = {}) {
-  const p = el(`<section class="panel" data-panel="${id}">
-    <header class="panel-head">${title ? icon(id, "ic head-ic") : ""}<span class="panel-title">${title}</span><span class="panel-sub"></span>
-      <span class="spacer"></span><span class="controls" style="display:flex;gap:6px;align-items:center"></span></header>
-    <div class="panel-body"></div></section>`);
-  if (pop && !solo) {
-    const b = el(`<button class="icon-btn" title="Open in its own window">${icon("popout")}</button>`);
-    b.onclick = () => call("open_window", { panel: id, symbol: state.symbol }).catch(toast);
-    p.querySelector(".panel-head").appendChild(b);
-  }
-  return {
-    root: p,
-    head: p.querySelector(".panel-head"),
-    sub: p.querySelector(".panel-sub"),
-    controls: p.querySelector(".controls"),
-    body: p.querySelector(".panel-body"),
-  };
-}
-
-const empty = (html) => `<div class="empty"><div>${html}</div></div>`;
 
 // ----------------------------------------------------------------- watchlist
 
@@ -84,18 +47,22 @@ export function watchlist(opts) {
     rows.clear();
     f.sub.textContent = state.watchlist.length + " tickers";
     state.watchlist.forEach((s, i) => {
-      const r = el(`<div class="wl-row" draggable="true">
+      const r = el(`<div class="wl-row" draggable="true" data-nav>
         <span class="wl-logo"></span>
         <div style="min-width:0"><div class="wl-sym">${fmt.esc(s)}</div><div class="wl-name"></div></div>
         <span class="wl-price num"></span><span class="wl-chg num"></span></div>`);
       r.querySelector(".wl-logo").replaceWith(logo(s, 24));
-      r.onclick = () => open(s);
+      r.onclick = (e) => {
+        state.cursor.watchlist = i;
+        if (e.ctrlKey || e.metaKey) newTab("dashboard", s);
+        else open(s);
+      };
       r.oncontextmenu = async (e) => {
         e.preventDefault();
         state.watchlist = await call("watch_remove", { symbol: s });
         pub("watchlist");
       };
-      r.title = "Click to open · drag to reorder · right-click to remove";
+      r.title = "Click to open · Ctrl+click for a new tab · drag to reorder · right-click to remove";
       r.ondragstart = (e) => {
         dragging = s;
         e.dataTransfer.effectAllowed = "move";
@@ -131,6 +98,7 @@ export function watchlist(opts) {
       c.textContent = q ? fmt.pct(q.change_pct) : "";
       c.className = "wl-chg num " + (q && q.live ? fmt.tone(q.change_pct) : "sample");
     }
+    markCursor(f.root, "watchlist");
   };
   const flash = ({ q, before }) => {
     const row = rows.get(q.symbol);
@@ -168,7 +136,7 @@ export function chart(opts) {
     b.onclick = () => setRange(r);
     ranges.appendChild(b);
   });
-  const studies = el(`<div style="display:flex;gap:4px"></div>`);
+  const studies = el(`<div class="studies"></div>`);
   STUDIES.forEach(([k, label]) => {
     const b = el(`<button class="chip" data-k="${k}">${label}</button>`);
     b.onclick = () => {
@@ -178,6 +146,14 @@ export function chart(opts) {
     };
     studies.appendChild(b);
   });
+  // Graham's value as a line on the chart: on unless turned off.
+  const gChip = el(`<button class="chip" title="Benjamin Graham's value per share, as a dashed line">${icon("value")} Graham</button>`);
+  gChip.onclick = () => {
+    state.grahamLine = !state.grahamLine;
+    localStorage.setItem("sontara.grahamLine", state.grahamLine ? "1" : "0");
+    pub("chart");
+  };
+  studies.appendChild(gChip);
   const style = el(`<button class="icon-btn" title="Candles or line"></button>`);
   style.onclick = () => {
     state.chartStyle = state.chartStyle === "candles" ? "line" : "candles";
@@ -215,6 +191,8 @@ export function chart(opts) {
     studies.querySelectorAll(".chip").forEach((b) => b.classList.toggle("off", !state.studies.has(b.dataset.k)));
     style.innerHTML = icon(state.chartStyle === "candles" ? "candles" : "line");
     co.style.display = s && !isCrypto(s) ? "" : "none";
+    gChip.style.display = s && !isCrypto(s) ? "" : "none";
+    gChip.classList.toggle("off", !state.grahamLine);
     const key = s + "|" + state.range;
     const entry = state.charts.get(key);
     if (!s) {
@@ -232,14 +210,21 @@ export function chart(opts) {
       c.set(null);
       return;
     }
+    let graham = null;
+    if (state.grahamLine && !isCrypto(s)) {
+      value.need(s);
+      const m = value.model(s);
+      if (m.value) graham = { value: m.value };
+    }
     note.textContent = entry.data.source;
     shownKey = key;
-    c.set(entry.data, { style: state.chartStyle, studies: new Set(state.studies), range: state.range });
+    c.set(entry.data, { style: state.chartStyle, studies: new Set(state.studies), range: state.range, graham });
   };
   const p = painter(paint);
   sub("chart", p);
   sub("symbol", p);
   sub("stats", p);
+  sub("company", p);
   sub("quote", ({ q }) => {
     if (q.symbol === fmt.feedSym(state.symbol) && q.live) {
       paintHead();
@@ -404,36 +389,6 @@ export function trades(opts) {
   return f.root;
 }
 
-// ---------------------------------------------------------------------- news
-
-export function news(opts) {
-  const f = frame("news", "News", opts);
-  const paint = () => {
-    const s = state.symbol;
-    const n = state.news.get(s);
-    f.sub.textContent = n?.ok ? n.ok.source : "";
-    if (!s) return (f.body.innerHTML = "");
-    if (!n) return (f.body.innerHTML = empty("Loading headlines…"));
-    if (n.err) return (f.body.innerHTML = empty(`<span class="error-text">${fmt.esc(n.err)}</span>`));
-    if (!n.ok.items.length) return (f.body.innerHTML = empty("No recent headlines."));
-    f.body.innerHTML = n.ok.items
-      .map((h, i) => `<div class="news-item" data-i="${i}"><div class="t">${fmt.esc(h.title)}</div>
-        <div class="m">${fmt.esc(h.publisher)} · ${fmt.ago(h.time)}</div></div>`)
-      .join("");
-    f.body.querySelectorAll(".news-item").forEach((d) => {
-      d.onclick = () => call("open_link", { url: n.ok.items[+d.dataset.i].url }).catch(toast);
-    });
-  };
-  const p = painter(paint);
-  sub("news", p);
-  sub("symbol", () => {
-    needNews(state.symbol);
-    p();
-  });
-  paint();
-  return f.root;
-}
-
 // ----------------------------------------------------------------- key stats
 
 export function stats(opts) {
@@ -499,144 +454,6 @@ export function stats(opts) {
   return f.root;
 }
 
-// ------------------------------------------------------------------- company
-
-export function company(opts) {
-  const f = frame("company", "Company", opts);
-  f.body.classList.add("pad");
-  const paint = () => {
-    const s = state.symbol;
-    if (!s) return (f.body.innerHTML = "");
-    if (isCrypto(s)) return (f.body.innerHTML = empty("Company numbers are for stocks. " + fmt.esc(s) + " is a coin."));
-    needCompany(s);
-    const fin = state.financials.get(s);
-    const br = state.breakdown.get(s)?.ok;
-    if (!fin) return (f.body.innerHTML = empty("Reading the company's reports from SEC EDGAR…"));
-    if (fin.err) return (f.body.innerHTML = empty(`<span class="error-text">${fmt.esc(fin.err)}</span>`));
-    const F = fin.ok;
-    f.sub.textContent = F.name;
-    const qs = F.quarters;
-    const last4 = qs.slice(-4);
-    const prev4 = qs.slice(-8, -4);
-    const sum = (arr, k) => (arr.length === 4 && arr.every((p) => p[k] != null) ? arr.reduce((a, p) => a + p[k], 0) : null);
-    const rev = sum(last4, "revenue");
-    const revPrev = sum(prev4, "revenue");
-    const net = sum(last4, "net");
-    const gross = sum(last4, "gross");
-    const op = sum(last4, "operating");
-    const ops = sum(last4, "cash_ops");
-    const capex = last4.reduce((a, p) => a + (p.capex || 0), 0);
-    const q = quote(s);
-    const mcap = F.shares && q ? F.shares[0] * q.price : null;
-    const card = (k, v, sub = "") => `<div class="co-card"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
-    const growth = rev && revPrev ? ((rev / revPrev - 1) * 100) : null;
-    const cards = [
-      card("Sales, last 4 quarters", fmt.money(rev, F.currency), growth != null ? `<span class="${fmt.tone(growth)}">${fmt.pct(growth)} on a year before</span>` : ""),
-      card("Profit, last 4 quarters", fmt.money(net, F.currency), rev && net != null ? `<span class="dim">${((net / rev) * 100).toFixed(1)}% of sales</span>` : ""),
-      card("Gross margin", gross != null && rev ? ((gross / rev) * 100).toFixed(1) + "%" : "—", op != null && rev ? `<span class="dim">operating ${((op / rev) * 100).toFixed(1)}%</span>` : ""),
-      card("Free cash flow", ops != null ? fmt.money(ops - capex, F.currency) : "—", `<span class="dim">last 4 quarters</span>`),
-      card("Market value", mcap ? fmt.money(mcap) : "—", F.shares ? `<span class="dim">${fmt.size(F.shares[0])} shares</span>` : ""),
-    ];
-    const rt = F.ratings[F.ratings.length - 1];
-    if (rt) {
-      const tot = rt.strong_buy + rt.buy + rt.hold + rt.sell + rt.strong_sell;
-      cards.push(card("Analysts", `${Math.round(((rt.strong_buy + rt.buy) / Math.max(1, tot)) * 100)}% buy`, `<span class="dim">${tot} analysts, ${rt.hold} hold, ${rt.sell + rt.strong_sell} sell</span>`));
-    }
-    value.need(s);
-    let html = `<div class="co-head">${logoHtml(s, 40)}<div><div class="co-name">${fmt.esc(F.name)}</div><div class="dim">${fmt.esc(s)} · ${fmt.esc(F.currency)} · fiscal year ends ${new Date(2000, F.fy_end_month - 1, 1).toLocaleDateString("en-US", { month: "long" })}</div></div></div>`;
-    html += value.card(s);
-    html += `<div class="co-cards">${cards.join("")}</div>`;
-    html += `<div class="section-title">Sales and profit by quarter</div><div class="bars"><canvas></canvas></div>`;
-    if (br?.groups?.length) {
-      for (const g of br.groups.slice(0, 2)) {
-        const max = Math.max(...g.slices.map((x) => x.value));
-        html += `<div class="section-title" style="margin-top:6px">${fmt.esc(g.title)} <span class="dim">· ${fmt.esc(br.form)} ${fmt.esc(br.filed)}</span></div>`;
-        html += g.slices
-          .map((x) => {
-            const gr = x.prior ? (x.value / x.prior - 1) * 100 : null;
-            return `<div class="slice-row"><span>${fmt.esc(x.name)}<div class="slice-bar" style="width:${((x.value / max) * 100).toFixed(1)}%"></div></span>
-              <span class="num" style="text-align:right">${fmt.money(x.value, F.currency)}</span><span class="num ${fmt.tone(gr)}" style="text-align:right">${gr != null ? fmt.pct(gr) : ""}</span></div>`;
-          })
-          .join("");
-      }
-    }
-    const quotes = (title, list) =>
-      list?.length
-        ? `<div class="section-title" style="margin-top:14px">${title}</div><div class="quote-list">${list
-            .slice(0, 4)
-            .map((x) => `<div class="q">“${fmt.esc(x.text)}”<div class="src" data-url="${fmt.esc(x.url)}">${fmt.esc(x.source)} ↗</div></div>`)
-            .join("")}</div>`
-        : "";
-    html += quotes("What they expect", br?.outlook);
-    html += quotes("Announced", br?.highlights);
-    if (F.events?.length) {
-      html += `<div class="section-title" style="margin-top:14px">Recent filings</div><div class="quote-list">${F.events
-        .slice(0, 6)
-        .map((e) => `<div class="q"><span class="num dim">${fmt.date(e.date)}</span> · ${fmt.esc(e.form)} · ${fmt.esc(e.what)} <span class="src" data-url="${fmt.esc(e.url)}">open ↗</span></div>`)
-        .join("")}</div>`;
-    }
-    if (F.notes?.length) html += `<div class="dim" style="margin-top:10px">${F.notes.map(fmt.esc).join(" ")}</div>`;
-    f.body.innerHTML = html;
-    f.body.querySelectorAll("[data-url]").forEach((d) => (d.onclick = () => call("open_link", { url: d.dataset.url }).catch(toast)));
-    fillLogos(f.body);
-    value.bind(f.body, s, paint);
-    bars(f.body.querySelector(".bars canvas"), qs.slice(-12), F.currency);
-  };
-  const p = painter(paint);
-  sub("company", p);
-  sub("symbol", p);
-  sub("stats", p);
-  paint();
-  return f.root;
-}
-
-/** Quarterly sales (violet) and profit (green or red) as paired bars. */
-function bars(cv, qs, cur) {
-  if (!cv || !qs.length) return;
-  requestAnimationFrame(() => {
-    const dpr = window.devicePixelRatio || 1;
-    const W = cv.clientWidth;
-    const H = cv.clientHeight;
-    cv.width = W * dpr;
-    cv.height = H * dpr;
-    const g = cv.getContext("2d");
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const vals = qs.flatMap((q) => [q.revenue || 0, q.net || 0]);
-    const max = Math.max(...vals, 1);
-    const min = Math.min(0, ...vals);
-    const left = 54;
-    const bottom = H - 18;
-    const yOf = (v) => 6 + ((max - v) / (max - min)) * (bottom - 6);
-    g.font = '10.5px "JetBrains Mono", Consolas, monospace';
-    g.fillStyle = "#74708a";
-    g.strokeStyle = "#14131e";
-    [max, max / 2, 0].forEach((v) => {
-      const y = Math.round(yOf(v)) + 0.5;
-      g.beginPath();
-      g.moveTo(left, y);
-      g.lineTo(W, y);
-      g.stroke();
-      g.fillText(fmt.money(v, cur), 0, y + 4);
-    });
-    const slot = (W - left) / qs.length;
-    const bw = Math.min(16, slot * 0.32);
-    qs.forEach((q, i) => {
-      const x = left + i * slot + slot / 2;
-      const r = q.revenue || 0;
-      g.fillStyle = "rgba(154, 134, 255, 0.75)";
-      g.fillRect(x - bw - 1, yOf(r), bw, yOf(0) - yOf(r));
-      const n = q.net || 0;
-      g.fillStyle = n >= 0 ? "rgba(38, 208, 124, 0.8)" : "rgba(255, 92, 102, 0.8)";
-      g.fillRect(x + 1, Math.min(yOf(n), yOf(0)), bw, Math.abs(yOf(0) - yOf(n)));
-      if (i % Math.ceil(qs.length / 6) === 0) {
-        const d = new Date(q.end + "T00:00:00");
-        g.fillStyle = "#74708a";
-        g.fillText(d.toLocaleDateString("en-US", { month: "short", year: "2-digit" }), x - 18, H - 4);
-      }
-    });
-  });
-}
-
 // -------------------------------------------------------------------- movers
 
 export function movers(opts) {
@@ -649,11 +466,15 @@ export function movers(opts) {
     const rows = (list) =>
       list
         .slice(0, 8)
-        .map((x) => `<div class="mover-row" data-s="${fmt.esc(x.symbol)}"><span class="mv-sym">${logoHtml(x.symbol, 18)}${fmt.esc(x.symbol)}</span><span class="num">${fmt.price(x.price)}</span><span class="num ${fmt.tone(x.change_pct)}" style="text-align:right">${fmt.pct(x.change_pct)}</span></div>`)
+        .map((x) => `<div class="mover-row" data-nav data-s="${fmt.esc(x.symbol)}"><span class="mv-sym">${logoHtml(x.symbol, 18)}${fmt.esc(x.symbol)}</span><span class="num">${fmt.price(x.price)}</span><span class="num ${fmt.tone(x.change_pct)}" style="text-align:right">${fmt.pct(x.change_pct)}</span></div>`)
         .join("");
     f.body.innerHTML = `<div class="subhead">Gainers</div>${rows(m.ok.gainers)}<div class="subhead">Losers</div>${rows(m.ok.losers)}`;
-    f.body.querySelectorAll(".mover-row").forEach((r) => (r.onclick = () => open(r.dataset.s)));
+    f.body.querySelectorAll(".mover-row").forEach((r, i) => (r.onclick = (e) => {
+      state.cursor.movers = i;
+      e.ctrlKey || e.metaKey ? newTab("dashboard", r.dataset.s) : open(r.dataset.s);
+    }));
     fillLogos(f.body);
+    markCursor(f.root, "movers");
   };
   sub("movers", painter(paint));
   needMovers();
@@ -701,11 +522,11 @@ export function portfolio(opts) {
     }
     f.body.innerHTML = "";
     for (const h of P.holdings) {
-      const r = el(`<div class="pf-row" title="Right-click to remove"><span class="pf-l"></span>
+      const r = el(`<div class="pf-row" data-nav title="Right-click to remove"><span class="pf-l"></span>
         <div class="pf-name"><div class="wl-sym">${fmt.esc(h.symbol)}</div><div class="wl-name num">${fmt.size(h.shares)} @ ${fmt.price(h.avg_cost)}</div></div>
         <div class="pf-num"><div class="num v"></div><div class="num p"></div></div></div>`);
       r.querySelector(".pf-l").replaceWith(logo(h.symbol, 24));
-      r.onclick = () => open(h.symbol);
+      r.onclick = (e) => (e.ctrlKey || e.metaKey ? newTab("dashboard", h.symbol) : open(h.symbol));
       r.oncontextmenu = async (e) => {
         e.preventDefault();
         state.portfolio = await call("hold_remove", { symbol: h.symbol });
@@ -714,6 +535,7 @@ export function portfolio(opts) {
       f.body.appendChild(r);
       rows.set(h.symbol, { r, h });
     }
+    markCursor(f.root, "portfolio");
     paint();
   };
   const paint = () => {

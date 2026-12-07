@@ -19,6 +19,7 @@
         "backgroundColor": "#040407",
         "center": true,
         "decorations": false,
+        "dragDropEnabled": false,
         "resizable": true
       }
     ],

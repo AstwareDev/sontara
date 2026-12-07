@@ -2,7 +2,11 @@
 // app draws (Darvas boxes, 50/200 averages, Bollinger bands). Drawn on a
 // canvas at the screen's real pixel density, so lines stay sharp.
 //
-// Mouse: wheel zooms around the pointer, drag pans, double-click resets.
+// Mouse: wheel zooms around the pointer, drag pans, double-click resets,
+// and hovering a candle shows its numbers in a card beside it.
+//
+// For stocks, Benjamin Graham's value per share is drawn as a dashed
+// violet line, so the price can be read against it at a glance.
 
 import * as fmt from "./format.js";
 
@@ -23,6 +27,8 @@ const C = {
   bandFill: "rgba(120, 112, 170, 0.06)",
   cross: "rgba(224, 222, 238, 0.35)",
   label: "#161521",
+  graham: "#9a86ff",
+  grahamFill: "rgba(154, 134, 255, 0.06)",
 };
 const TIME_H = 22;
 const MONO = '11px "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace';
@@ -35,11 +41,14 @@ export class Chart {
     this.legend = document.createElement("div");
     this.legend.className = "chart-legend";
     host.appendChild(this.legend);
+    this.tip = document.createElement("div");
+    this.tip.className = "chart-tip";
+    host.appendChild(this.tip);
     this.ctx = this.canvas.getContext("2d");
     this.data = null;
     this.view = null; // [from, to) candle indexes, may be fractional
     this.hover = null; // { x, y }
-    this.opts = { style: "candles", studies: new Set(), range: "6m" };
+    this.opts = { style: "candles", studies: new Set(), range: "6m", graham: null };
     this.axisW = 66;
     this.ro = new ResizeObserver(() => this.draw());
     this.ro.observe(host);
@@ -160,6 +169,7 @@ export class Chart {
     const d = this.data;
     if (!d || !d.candles.length || !this.view) {
       this.legend.innerHTML = "";
+      this.tip.style.display = "none";
       return;
     }
     const cs = d.candles;
@@ -196,6 +206,16 @@ export class Chart {
           lo = Math.min(lo, b.bottom);
           hi = Math.max(hi, b.top);
         }
+      }
+    }
+    // Graham's value joins the scale when it is near the price; when it is
+    // far off, a marker at the edge points to it instead.
+    const gv = this.opts.graham?.value;
+    if (gv > 0) {
+      const span = hi - lo;
+      if (gv < hi + span * 0.35 && gv > lo - span * 0.35) {
+        lo = Math.min(lo, gv);
+        hi = Math.max(hi, gv);
       }
     }
     if (hi === lo) {
@@ -367,7 +387,37 @@ export class Chart {
         g.stroke();
       }
     }
+    // Graham's value: a dashed violet line, with the zone under it (where
+    // the price would be at or below the value) washed faintly violet.
+    let grahamY = null;
+    if (gv > 0) {
+      const y = Math.round(yOf(gv)) + 0.5;
+      grahamY = y;
+      if (y >= top - 2 && y <= priceBottom + 2) {
+        g.fillStyle = C.grahamFill;
+        g.fillRect(0, y, pw, Math.max(0, priceBottom - y));
+        g.strokeStyle = C.graham;
+        g.lineWidth = 1.2;
+        g.setLineDash([6, 4]);
+        g.beginPath();
+        g.moveTo(0, y);
+        g.lineTo(pw, y);
+        g.stroke();
+        g.setLineDash([]);
+        g.font = '11px "Jost", system-ui, sans-serif';
+        g.fillStyle = C.graham;
+        g.textBaseline = "bottom";
+        g.fillText("Graham value", 8, y - 3);
+      }
+    }
     g.restore();
+
+    if (grahamY != null) {
+      const label = fmt.price(gv);
+      if (grahamY < top - 2) edgeTag(g, pw, top - 18, "▲ Graham " + label);
+      else if (grahamY > priceBottom + 2) edgeTag(g, pw, priceBottom - 4, "▼ Graham " + label);
+      else tag(g, pw, grahamY, label, C.graham, "#0c0a1c");
+    }
 
     // Last price.
     const last = cs[n - 1];
@@ -413,7 +463,51 @@ export class Chart {
       g.textBaseline = "middle";
       g.fillText(tl, tx + 6, H - TIME_H / 2);
     }
-    this.renderLegend(cs[hi_], hi_);
+    this.renderLegend(cs[n - 1], n - 1);
+    if (hv && hv.x < pw && hv.y < H - TIME_H) this.renderTip(hi_, xOf(hi_), hv, pw, H);
+    else this.tip.style.display = "none";
+  }
+
+  /** The hovered candle's numbers, in a card beside it. */
+  renderTip(i, x, hv, pw, H) {
+    const d = this.data;
+    const c = d.candles[i];
+    const prev = d.candles[i - 1]?.c;
+    const base = prev ?? c.o;
+    const ch = c.c - base;
+    const chp = (ch / base) * 100;
+    const range = c.h - c.l;
+    const from = Math.max(0, i - 20);
+    const vols = d.candles.slice(from, i).map((k) => k.v || 0).filter((v) => v > 0);
+    const avgV = vols.length ? vols.reduce((a, b) => a + b, 0) / vols.length : 0;
+    const row = (k, v, cls = "") => `<div class="tr"><span class="tk">${k}</span><span class="tv num ${cls}">${v}</span></div>`;
+    let h = `<div class="th"><span>${stamp(c.t, d.range, true)}</span><span class="num ${fmt.tone(chp)}">${fmt.pct(chp)}</span></div>`;
+    h += row("Open", fmt.price(c.o)) + row("High", fmt.price(c.h)) + row("Low", fmt.price(c.l)) + row("Close", fmt.price(c.c), fmt.tone(ch));
+    h += `<div class="tsep"></div>`;
+    h += row(prev != null ? "Change" : "Open to close", `${ch >= 0 ? "+" : ""}${fmt.price(ch)}`, fmt.tone(ch));
+    h += row("Range", `${fmt.price(range)} <span class="dim">${((range / c.o) * 100).toFixed(2)}%</span>`);
+    if (c.v) h += row("Volume", `${fmt.size(c.v)}${avgV ? ` <span class="${c.v > avgV * 1.5 ? "violet" : "dim"}">${(c.v / avgV).toFixed(1)}× avg</span>` : ""}`);
+    if (this.opts.studies.has("ma")) {
+      if (d.sma_fast[i] != null) h += row(`<i style="background:${C.maFast}"></i>MA 50`, fmt.price(d.sma_fast[i]));
+      if (d.sma_slow[i] != null) h += row(`<i style="background:${C.maSlow}"></i>MA 200`, fmt.price(d.sma_slow[i]));
+    }
+    if (this.opts.studies.has("bb") && d.bands[i]) h += row("Bollinger", `${fmt.price(d.bands[i].lower)} – ${fmt.price(d.bands[i].upper)}`);
+    const gv = this.opts.graham?.value;
+    if (gv > 0) {
+      const gap = (c.c / gv - 1) * 100;
+      h += `<div class="tsep"></div>` + row(`<i style="background:${C.graham}"></i>Graham`, `${fmt.price(gv)} <span class="${gap > 0 ? "down" : "up"}">${gap >= 0 ? "+" : ""}${gap.toFixed(0)}%</span>`);
+    }
+    const tip = this.tip;
+    tip.innerHTML = h;
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    // Beside the candle, on whichever side has room, never under the cursor.
+    let left = x + 16;
+    if (left + tw > pw - 4) left = x - tw - 16;
+    left = Math.max(4, left);
+    let topY = Math.max(30, Math.min(H - TIME_H - th - 4, hv.y - th / 2));
+    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(topY)}px)`;
   }
 
   renderLegend(c, i) {
@@ -428,6 +522,11 @@ export class Chart {
       if (d.sma_fast[i] != null) h += `<span style="color:${C.maFast}">MA50 ${fmt.price(d.sma_fast[i])}</span>`;
       if (d.sma_slow[i] != null) h += `<span style="color:${C.maSlow}">MA200 ${fmt.price(d.sma_slow[i])}</span>`;
     }
+    const gr = this.opts.graham;
+    if (gr?.value > 0) {
+      const gap = (c.c / gr.value - 1) * 100;
+      h += `<span style="color:${C.graham}">Graham ${fmt.price(gr.value)} <span class="${gap > 0 ? "down" : "up"}">(${gap >= 0 ? "price +" : "price "}${gap.toFixed(0)}%)</span></span>`;
+    }
     this.legend.innerHTML = h;
   }
 }
@@ -439,6 +538,23 @@ function tag(g, x, y, text, bg, fg) {
   g.fillStyle = fg;
   g.textBaseline = "middle";
   g.fillText(text, x + 8, y + 0.5);
+}
+
+/** A label pinned to the top or bottom of the price axis. */
+function edgeTag(g, pw, y, text) {
+  g.font = MONO;
+  const w = g.measureText(text).width + 14;
+  const x = pw - w - 6;
+  g.fillStyle = "rgba(154, 134, 255, 0.16)";
+  g.strokeStyle = "rgba(154, 134, 255, 0.6)";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.roundRect(x + 0.5, y + 0.5, w, 18, 4);
+  g.fill();
+  g.stroke();
+  g.fillStyle = C.graham;
+  g.textBaseline = "middle";
+  g.fillText(text, x + 7, y + 9.5);
 }
 
 function niceTicks(lo, hi, count) {
