@@ -17,7 +17,9 @@
         "minWidth": 900,
         "minHeight": 560,
         "backgroundColor": "#040407",
-        "center": true
+        "center": true,
+        "decorations": false,
+        "resizable": true
       }
     ],
     "security": {
@@ -26,7 +28,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi", "deb", "rpm", "appimage"],
+    "targets": [
+      "nsis",
+      "msi",
+      "deb",
+      "rpm",
+      "appimage"
+    ],
     "category": "Finance",
     "shortDescription": "A calm, fast market terminal",
     "longDescription": "Sontara shows live stock and crypto prices, order books from ten exchanges, charts with Darvas boxes and moving averages, news and company numbers.",
@@ -39,11 +47,17 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper" },
-      "nsis": { "installMode": "currentUser" }
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
     },
     "linux": {
-      "deb": { "depends": [] }
+      "deb": {
+        "depends": []
+      }
     }
   }
 }

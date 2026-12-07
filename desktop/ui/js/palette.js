@@ -3,7 +3,7 @@
 import { call } from "./api.js";
 import * as fmt from "./format.js";
 import { openSettings } from "./settings.js";
-import { isCrypto, open, pub, pushWants, setRange, state, toast } from "./store.js";
+import { closeTab, isCrypto, newTab, open, openView, pub, pushWants, setRange, state, toast } from "./store.js";
 
 function commands() {
   const s = state.symbol;
@@ -13,9 +13,12 @@ function commands() {
     { label: "50/200 moving averages on or off", kind: "study", run: () => toggleStudy("ma") },
     { label: "Bollinger bands on or off", kind: "study", run: () => toggleStudy("bb") },
     { label: "Candles or line chart", kind: "chart", run: () => { state.chartStyle = state.chartStyle === "candles" ? "line" : "candles"; call("set_chart_style", { style: state.chartStyle }); pub("chart"); } },
-    ...["chart", "book", "trades", "news", "stats", "company", "watchlist", "movers", "portfolio"].map((p) => ({
-      label: `Open ${p} in a new window`, kind: "window", run: () => call("open_window", { panel: p, symbol: s }).catch(toast),
-    })),
+    { label: "New tab", kind: "tab", run: () => newTab("dashboard") },
+    { label: "Close this tab", kind: "tab", run: () => closeTab(state.active) },
+    ...[["dashboard", "Dashboard"], ["chart", "Chart"], ["book", "Order book"], ["trades", "Trades"], ["news", "News"], ["stats", "Key stats"], ["company", "Company and Graham value"], ["watchlist", "Watchlist"], ["movers", "Movers"], ["portfolio", "Portfolio"]].flatMap(([p, name]) => [
+      { label: `${name} tab`, kind: "tab", run: () => openView(p) },
+      { label: `${name} in a new window`, kind: "window", run: () => call("open_window", { panel: p, symbol: s }).catch(toast) },
+    ]),
     { label: "Settings and API keys", kind: "app", run: () => openSettings() },
   ];
   if (s && !state.watchlist.includes(s)) {

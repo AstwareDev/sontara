@@ -10,6 +10,7 @@
 
 pub mod alpaca;
 pub mod binance;
+pub mod bonds;
 pub mod book;
 pub mod coinbase;
 pub mod crypto;
@@ -20,6 +21,7 @@ pub mod finnhub;
 pub mod fundamentals;
 pub mod history;
 pub mod keycheck;
+pub mod logos;
 pub mod movers;
 pub mod news;
 pub mod stocks;

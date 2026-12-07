@@ -12,7 +12,12 @@ export const state = {
   venues: [],
   coins: new Map(), // BTC -> Bitcoin
   symbol: null, // the ticker on screen
-  tickers: [], // open ticker tabs
+  // Browser-style tabs, as in the terminal app: each shows the whole
+  // dashboard or one panel full size, for one ticker.
+  tabs: [], // [{ view: "dashboard" | panel id, symbol }]
+  active: 0,
+  bond: null, // { percent, date } AAA corporate bond yield, for the Graham value
+  status: "", // the status bar's message
   range: "6m",
   chartStyle: "candles",
   studies: new Set(["box", "ma"]),
@@ -31,9 +36,10 @@ export const state = {
   portfolio: { holdings: [], realized: 0 },
   secContact: "",
   hasKeys: true,
-  /** Panels on screen in this window, so the hub follows only those. */
-  showing: new Set(),
 };
+
+export const tab = () => state.tabs[state.active];
+export const view = () => tab()?.view || "dashboard";
 
 const subs = new Map();
 export function sub(topic, fn) {
@@ -78,11 +84,18 @@ export function needMovers() {
   if (due("movers", 2 * 60e3)) call("movers").catch(toast);
 }
 
-/** Opens a ticker in this window. */
+/** Opens a ticker in the current tab. */
 export function open(symbol) {
   symbol = (symbol || "").trim().toUpperCase();
   if (!symbol) return;
-  if (!state.tickers.includes(symbol)) state.tickers = [...state.tickers, symbol].slice(-8);
+  if (!state.tabs.length) state.tabs = [{ view: "dashboard", symbol }];
+  state.tabs[state.active].symbol = symbol;
+  show(symbol);
+  pub("tabs");
+}
+
+/** Puts a ticker on screen (the active tab's). */
+function show(symbol) {
   if (state.symbol !== symbol) {
     state.symbol = symbol;
     state.book = null;
@@ -96,15 +109,52 @@ export function open(symbol) {
   needFundamentals(symbol);
   pushWants();
   pub("symbol", symbol);
-  pub("tickers");
 }
 
-export function closeTicker(symbol) {
-  const i = state.tickers.indexOf(symbol);
-  state.tickers = state.tickers.filter((s) => s !== symbol);
-  if (state.symbol === symbol && state.tickers.length) open(state.tickers[Math.max(0, i - 1)]);
-  else pushWants();
-  pub("tickers");
+/** Switches to tab `i`. */
+export function switchTab(i) {
+  if (!state.tabs[i]) return;
+  state.active = i;
+  show(state.tabs[i].symbol);
+  pushWants();
+  pub("tabs");
+  pub("view");
+}
+
+/** Opens a new tab after the current one and switches to it. */
+export function newTab(view = "dashboard", symbol = state.symbol) {
+  if (state.tabs.length >= 12) return toast("Twelve tabs is the most. Close one first.");
+  state.tabs.splice(state.active + 1, 0, { view, symbol: symbol || "AAPL" });
+  switchTab(state.active + 1);
+}
+
+/** Switches to a tab showing `view` for the current ticker, opening one if needed. */
+export function openView(view, symbol = state.symbol) {
+  const i = state.tabs.findIndex((t) => t.view === view && t.symbol === symbol);
+  if (i >= 0) switchTab(i);
+  else newTab(view, symbol);
+}
+
+export function closeTab(i) {
+  if (state.tabs.length <= 1) return;
+  state.tabs.splice(i, 1);
+  const next = i < state.active || state.active >= state.tabs.length ? Math.max(0, state.active - 1) : state.active;
+  state.active = -1;
+  switchTab(Math.min(next, state.tabs.length - 1));
+}
+
+export function closeOtherTabs(i) {
+  state.tabs = [state.tabs[i]];
+  state.active = -1;
+  switchTab(0);
+}
+
+export function moveTab(from, to) {
+  const current = tab();
+  const [t] = state.tabs.splice(from, 1);
+  state.tabs.splice(to, 0, t);
+  state.active = state.tabs.indexOf(current);
+  pub("tabs");
 }
 
 export function setRange(r) {
@@ -116,10 +166,10 @@ export function setRange(r) {
 /** Tells Rust what this window shows. */
 export function pushWants() {
   const s = state.symbol;
-  const bookOn = state.showing.has("book") || state.showing.has("trades");
+  const bookOn = ["dashboard", "book", "trades"].includes(view());
   const compare = bookOn && state.bookMode === "compare" && isCrypto(s);
   const wants = {
-    quotes: [...state.tickers, ...(s ? [s] : [])],
+    quotes: [...new Set(state.tabs.map((t) => t.symbol).concat(s ? [s] : []))],
     book: bookOn && !compare && s ? s : null,
     bookFrom: state.bookFrom,
     compare: compare ? s : null,

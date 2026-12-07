@@ -22,6 +22,10 @@ pub struct Fundamentals {
     pub beta: Option<f64>,
     pub week52: Option<(f64, f64)>,
     pub earnings: Option<Earnings>,
+    /// Earnings per share over the last 12 months, and their yearly growth
+    /// over five years in percent, for the Graham value.
+    pub eps_ttm: Option<f64>,
+    pub eps_growth_5y: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -63,6 +67,12 @@ struct Metrics {
     /// Millions of dollars.
     #[serde(rename = "marketCapitalization")]
     market_cap: Option<f64>,
+    #[serde(rename = "epsTTM")]
+    eps_ttm: Option<f64>,
+    #[serde(rename = "epsExclExtraItemsTTM")]
+    eps_excl: Option<f64>,
+    #[serde(rename = "epsGrowth5Y")]
+    eps_growth_5y: Option<f64>,
 }
 
 pub fn parse_metrics(text: &str, f: &mut Fundamentals) {
@@ -74,6 +84,8 @@ pub fn parse_metrics(text: &str, f: &mut Fundamentals) {
     f.dividend_yield = m.div_yield.filter(|d| *d > 0.0);
     f.beta = m.beta;
     f.market_cap = f.market_cap.or(m.market_cap.map(|c| c * 1e6));
+    f.eps_ttm = m.eps_ttm.or(m.eps_excl).filter(|e| e.is_finite());
+    f.eps_growth_5y = m.eps_growth_5y.filter(|g| g.is_finite());
 }
 
 #[derive(Deserialize)]

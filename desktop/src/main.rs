@@ -17,6 +17,7 @@
 
 mod bridge;
 mod commands;
+mod logos;
 
 use tauri::Manager;
 
@@ -69,6 +70,8 @@ fn run() -> anyhow::Result<()> {
             commands::open_window,
             commands::open_link,
             commands::search,
+            commands::logo,
+            commands::bond_yield,
         ])
         .run(tauri::generate_context!())?;
     Ok(())

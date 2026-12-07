@@ -1280,6 +1280,7 @@ mod tests {
                 date: chrono::NaiveDate::from_ymd_opt(2027, 1, 28).unwrap(),
                 hour: "amc".into(),
             }),
+            ..Fundamentals::default()
         };
         app.on_update(crate::data::Update::Fundamentals { symbol: "AAPL".into(), result: Ok(f) });
         let screen = render(170, 45, &mut app);

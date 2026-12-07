@@ -1,0 +1,42 @@
+// Line icons, drawn for Sontara: 16-unit grid, 1.4 stroke, round ends,
+// never filled. They take the text colour, so they dim and light up with it.
+
+const P = {
+  dashboard: '<rect x="2" y="2.5" width="4.5" height="11" rx="1"/><rect x="8" y="2.5" width="6" height="5" rx="1"/><rect x="8" y="9" width="6" height="4.5" rx="1"/>',
+  watchlist: '<path d="M8 2.2l1.7 3.5 3.8.5-2.8 2.6.7 3.8L8 10.8l-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z"/>',
+  chart: '<path d="M4 3v10M4 5.5h0M2.8 5.5h2.4v4H2.8zM8 2v12M6.8 4h2.4v6.5H6.8zM12 4.5v8M10.8 6.5h2.4v3.5h-2.4z"/>',
+  book: '<path d="M2.5 4h6M2.5 6.5h8M2.5 9h4.5M2.5 11.5h7"/><path d="M12.5 3.5v9" opacity=".55"/>',
+  trades: '<path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/>',
+  stats: '<path d="M2.5 13.5h11M4.5 11V8M8 11V4.5M11.5 11V6.5"/>',
+  news: '<rect x="2.5" y="3" width="11" height="10" rx="1.2"/><path d="M5 6h6M5 8.5h6M5 11h3.5"/>',
+  company: '<path d="M2.5 13.5h11M4 13.5V3.5h5v10M9 6.5h3v7M5.8 5.5h1.4M5.8 8h1.4M5.8 10.5h1.4"/>',
+  movers: '<path d="M2.5 11l3.5-3.5 2.5 2.5 5-5M10 5h3.5v3.5"/>',
+  portfolio: '<rect x="2.5" y="5" width="11" height="8" rx="1.2"/><path d="M6 5V3.5h4V5M2.5 8.5h11"/>',
+  value: '<path d="M8 2.5v11M4 13.5h8M3 5h10M3 5l-1.5 4h3zM13 5l-1.5 4h3z"/>',
+  search: '<circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3l3.2 3.2"/>',
+  settings: '<circle cx="8" cy="8" r="2.1"/><path d="M8 1.8v1.7M8 12.5v1.7M14.2 8h-1.7M3.5 8H1.8M12.4 3.6l-1.2 1.2M4.8 11.2l-1.2 1.2M12.4 12.4l-1.2-1.2M4.8 4.8L3.6 3.6"/>',
+  plus: '<path d="M8 3.5v9M3.5 8h9"/>',
+  close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+  popout: '<path d="M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>',
+  min: '<path d="M3.5 8h9"/>',
+  max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>',
+  restore: '<rect x="3.5" y="5.5" width="7" height="7" rx="1"/><path d="M5.5 5.5V3.5h7v7h-2"/>',
+  link: '<path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 0 1 3.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 0 1 4.5 9l1-1"/>',
+  duplicate: '<rect x="5" y="5" width="8.5" height="8.5" rx="1.2"/><path d="M3 10.5V3.5a1 1 0 0 1 1-1h6.5"/>',
+  keys: '<circle cx="5.5" cy="10.5" r="3"/><path d="M7.7 8.3L13.5 2.5M11 5l1.8 1.8M12.5 3.5l1.5 1.5"/>',
+  live: '<circle cx="8" cy="8" r="2"/><path d="M4.5 4.5a5 5 0 0 0 0 7M11.5 4.5a5 5 0 0 1 0 7"/>',
+  clock: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/>',
+  coin: '<circle cx="8" cy="8" r="5.5"/><path d="M6.2 5.5h2.6a1.25 1.25 0 0 1 0 2.5H6.2h3a1.25 1.25 0 0 1 0 2.5H6.2zM7 4.5v1M7 10.5v1"/>',
+  compare: '<path d="M5 3v10M11 3v10M2.5 6h5M8.5 10h5"/>',
+  candles: '<path d="M5 3v10M3.8 5.5h2.4v5H3.8zM11 2.5v11M9.8 4.5h2.4v4h-2.4z"/>',
+  line: '<path d="M2 11.5l3.5-4 3 2.5 5.5-6"/>',
+};
+
+export function icon(name, cls = "ic") {
+  return `<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ""}</svg>`;
+}
+
+export const PANEL_ICON = {
+  dashboard: "dashboard", watchlist: "watchlist", chart: "chart", book: "book", trades: "trades",
+  stats: "stats", news: "news", company: "company", movers: "movers", portfolio: "portfolio",
+};
