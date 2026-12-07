@@ -169,13 +169,24 @@ export const demo = {
       case "chart":
         later(250, () => emit("chart", { ok: chart(a.symbol, a.range) }));
         return null;
-      case "news":
-        later(300, () => emit("update", { News: { symbol: a.symbol, result: { Ok: { source: "Yahoo", items: [
+      case "news": {
+        const pubs = ["Reuters", "Bloomberg", "CNBC", "Barron's", "MarketWatch", "The Wall Street Journal"];
+        const heads = [
           "Shares rise as quarterly sales beat estimates", "What analysts expect from next week's report",
-          "Company expands its buyback by $10 billion", "Supplier signs a multi-year chip deal", "Why the stock lagged the market today",
-          "New product line ships in the spring, people familiar say",
-        ].map((title, i) => ({ time: Math.floor(Date.now() / 1000) - i * 5400, title, publisher: ["Reuters", "Bloomberg", "CNBC", "Barron's"][i % 4], url: "https://example.com", related: [a.symbol] })) } } } }));
+          "Company expands its buyback by $10 billion", "Supplier signs a multi-year chip deal with the company",
+          "Why the stock lagged the market today", "New product line ships in the spring, people familiar say",
+          "Regulators open a review of the app store rules", "Fund managers add to positions in big tech",
+          "Chief executive says demand in China is steadying", "Options traders brace for a big move after earnings",
+          "The company hires a new finance chief from a rival", "Five charts that explain this year's rally",
+        ];
+        const peers = { AAPL: ["MSFT", "GOOGL"], MSFT: ["AAPL", "NVDA"], NVDA: ["AMD", "TSM"], BTC: ["ETH", "COIN"], ETH: ["BTC", "SOL"] };
+        const off = [...a.symbol].reduce((x, c) => x + c.charCodeAt(0), 0) % 7;
+        later(300, () => emit("update", { News: { symbol: a.symbol, result: { Ok: { source: "Finnhub", items: heads.map((title, i) => ({
+          time: Math.floor(Date.now() / 1000) - (i + off * 0.3) * 4 * 3600 - off * 600, title: i % 3 === 0 ? `${a.symbol}: ${title}` : title,
+          publisher: pubs[(i + off) % pubs.length], url: `https://example.com/${a.symbol}/${i}`,
+          related: [a.symbol, ...(i % 2 ? (peers[a.symbol] || []).slice(0, 1 + (i % 3)) : [])] })) } } } }));
         return null;
+      }
       case "fundamentals":
         later(300, () => emit("update", { Fundamentals: { symbol: a.symbol, result: { Ok: { name: a.symbol + " Inc.", industry: "Technology", market_cap: 3.42e12, pe: 34.2, dividend_yield: 0.44, beta: 1.21, week52: [164.1, 237.5], earnings: { date: "2027-01-29", hour: "amc" }, eps_ttm: +(price(a.symbol) / 31).toFixed(2), eps_growth_5y: 11.8 } } } }));
         return null;
@@ -189,12 +200,17 @@ export const demo = {
         const q = Array.from({ length: 16 }, (_, i) => {
           const r = 8.5e10 * (1 + i * 0.018) * (1 + 0.12 * Math.sin(i * 1.6));
           const d = new Date(2023, i * 3 + 2, 30);
-          return { end: d.toISOString().slice(0, 10), revenue: r, gross: r * 0.45, operating: r * 0.3, net: r * 0.25, eps: 1.3 + i * 0.05, cash_ops: r * 0.3, capex: r * 0.03, buybacks: r * 0.2, dividends: r * 0.04, shares: 1.52e10 - i * 6e7, cash: 6e10, debt: 1e11, derived: false };
+          const gm = 0.43 + i * 0.002 + 0.01 * Math.sin(i);
+          return { end: d.toISOString().slice(0, 10), revenue: r, gross: r * gm, operating: r * (gm - 0.14), net: r * (gm - 0.2), eps: 1.3 + i * 0.05 + 0.2 * Math.sin(i * 1.6), rnd: r * 0.08, cash_ops: r * (0.28 + 0.05 * Math.cos(i)), capex: r * 0.03, buybacks: r * (0.17 + 0.04 * Math.sin(i)), dividends: r * 0.04, shares: 1.52e10 - i * 6e7, cash: 6e10 + i * 1.2e9, debt: 1.1e11 - i * 2.5e9, derived: false };
         });
         later(400, () => emit("update", { Financials: { symbol: a.symbol, result: { Ok: {
           name: a.symbol + " Inc.", currency: "USD", fy_end_month: 9, quarters: q, years: [], shares: [1.51e10, "2026-10-18"],
           events: [{ date: "2026-11-01", form: "8-K", what: "Quarterly results", url: "https://www.sec.gov" }, { date: "2026-10-31", form: "10-K", what: "Annual report", url: "https://www.sec.gov" }],
-          next_report: null, surprises: [], ratings: [{ month: "2026-12-01", strong_buy: 14, buy: 21, hold: 12, sell: 2, strong_sell: 1 }], insiders: [], filings_url: "https://www.sec.gov", notes: [],
+          next_report: { Scheduled: { date: "2027-01-29", hour: "amc", eps: 2.36, revenue: 1.24e11 } },
+          surprises: q.slice(-8).map((p, i) => ({ period: p.end, estimate: p.eps * (0.97 + 0.02 * Math.cos(i)), actual: p.eps })),
+          ratings: Array.from({ length: 6 }, (_, i) => ({ month: new Date(2026, 6 + i, 1).toISOString().slice(0, 10), strong_buy: 12 + (i % 3), buy: 20 + i, hold: 13 - (i % 2), sell: 2, strong_sell: i % 2 })),
+          insiders: [["COOK TIMOTHY D", "2026-11-03", -120000, 228.5], ["WILLIAMS JEFFREY E", "2026-10-21", -45000, 231.2], ["LEVINSON ARTHUR D", "2026-09-30", 8000, 219.9], ["ADAMS KATHERINE L", "2026-08-14", -32000, 224.1]].map(([name, date, shares, price]) => ({ name, date, shares, price })),
+          filings_url: "https://www.sec.gov", notes: [],
         } } } }));
         later(900, () => emit("update", { Breakdown: { symbol: a.symbol, result: { Ok: {
           form: "10-K", filed: "2026-10-31", url: "https://www.sec.gov", end: "2026-09-27", months: 12,

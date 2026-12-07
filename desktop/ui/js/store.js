@@ -16,6 +16,14 @@ export const state = {
   // dashboard or one panel full size, for one ticker.
   tabs: [], // [{ view: "dashboard" | panel id, symbol }]
   active: 0,
+  closed: [], // closed tabs, newest last, for Ctrl+Shift+T
+  // The panel the keys go to (Tab cycles it), and the row each list's
+  // cursor is on, as in the terminal app.
+  focus: "watchlist",
+  cursor: { watchlist: 0, portfolio: 0, news: 0, company: 0, movers: 0 },
+  companyPage: "overview",
+  newsScope: "ticker", // "ticker" | "watchlist"
+  grahamLine: localStorage.getItem("sontara.grahamLine") !== "0",
   bond: null, // { percent, date } AAA corporate bond yield, for the Graham value
   status: "", // the status bar's message
   range: "6m",
@@ -115,6 +123,8 @@ function show(symbol) {
 export function switchTab(i) {
   if (!state.tabs[i]) return;
   state.active = i;
+  if (state.tabs[i].view !== "dashboard") state.focus = state.tabs[i].view;
+  else if (!DASH_ORDER.includes(state.focus)) state.focus = "chart";
   show(state.tabs[i].symbol);
   pushWants();
   pub("tabs");
@@ -137,16 +147,48 @@ export function openView(view, symbol = state.symbol) {
 
 export function closeTab(i) {
   if (state.tabs.length <= 1) return;
+  state.closed.push(state.tabs[i]);
+  if (state.closed.length > 20) state.closed.shift();
   state.tabs.splice(i, 1);
   const next = i < state.active || state.active >= state.tabs.length ? Math.max(0, state.active - 1) : state.active;
   state.active = -1;
   switchTab(Math.min(next, state.tabs.length - 1));
 }
 
+/** Ctrl+Shift+T: brings back the last closed tab, next to this one. */
+export function reopenTab() {
+  const t = state.closed.pop();
+  if (!t) return toast("No closed tabs to bring back.", false);
+  newTab(t.view, t.symbol);
+}
+
 export function closeOtherTabs(i) {
+  state.closed.push(...state.tabs.filter((_, k) => k !== i));
+  state.closed = state.closed.slice(-20);
   state.tabs = [state.tabs[i]];
   state.active = -1;
   switchTab(0);
+}
+
+export function closeTabsRight(i) {
+  const gone = state.tabs.splice(i + 1);
+  state.closed = [...state.closed, ...gone].slice(-20);
+  if (state.active > i) {
+    state.active = -1;
+    switchTab(i);
+  } else pub("tabs");
+}
+
+/** Next or previous tab, wrapping round. */
+export function cycleTab(step) {
+  const n = state.tabs.length;
+  switchTab((((state.active + step) % n) + n) % n);
+}
+
+/** Moves the current tab left or right by one. */
+export function shiftTab(step) {
+  const to = state.active + step;
+  if (to >= 0 && to < state.tabs.length) moveTab(state.active, to);
 }
 
 export function moveTab(from, to) {
@@ -156,6 +198,17 @@ export function moveTab(from, to) {
   state.active = state.tabs.indexOf(current);
   pub("tabs");
 }
+
+/** The dashboard's panels in Tab order, as in the terminal app. */
+export const DASH_ORDER = ["watchlist", "portfolio", "chart", "book", "trades", "stats", "news", "movers"];
+
+export function setFocus(p) {
+  if (state.focus === p) return;
+  state.focus = p;
+  pub("focus");
+}
+
+export const RANGES = ["1d", "5d", "1m", "6m", "1y", "5y"];
 
 export function setRange(r) {
   state.range = r;

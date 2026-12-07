@@ -3,7 +3,7 @@
 import { call } from "./api.js";
 import * as fmt from "./format.js";
 import { openSettings } from "./settings.js";
-import { closeTab, isCrypto, newTab, open, openView, pub, pushWants, setRange, state, toast } from "./store.js";
+import { closeTab, isCrypto, newTab, open, openView, pub, pushWants, reopenTab, setRange, state, toast } from "./store.js";
 
 function commands() {
   const s = state.symbol;
@@ -12,6 +12,9 @@ function commands() {
     { label: "Darvas boxes on or off", kind: "study", run: () => toggleStudy("box") },
     { label: "50/200 moving averages on or off", kind: "study", run: () => toggleStudy("ma") },
     { label: "Bollinger bands on or off", kind: "study", run: () => toggleStudy("bb") },
+    { label: "Graham value line on or off", kind: "study", run: () => { state.grahamLine = !state.grahamLine; localStorage.setItem("sontara.grahamLine", state.grahamLine ? "1" : "0"); pub("chart"); } },
+    { label: "Reopen closed tab", kind: "tab", run: () => reopenTab() },
+    { label: "Help: all keys", kind: "app", run: () => import("./keys.js").then((k) => k.showHelp()) },
     { label: "Candles or line chart", kind: "chart", run: () => { state.chartStyle = state.chartStyle === "candles" ? "line" : "candles"; call("set_chart_style", { style: state.chartStyle }); pub("chart"); } },
     { label: "New tab", kind: "tab", run: () => newTab("dashboard") },
     { label: "Close this tab", kind: "tab", run: () => closeTab(state.active) },
@@ -49,12 +52,12 @@ function toggleStudy(k) {
   pub("chart");
 }
 
-export function openPalette(initial = "") {
+export function openPalette(initial = "", { hint = "" } = {}) {
   if (document.querySelector(".overlay")) return;
   const ov = document.createElement("div");
   ov.className = "overlay";
-  ov.innerHTML = `<div class="palette"><input placeholder="Ticker, coin or command" spellcheck="false"><div class="list"></div>
-    <div class="foot"><span><span class="kbd">↑↓</span> choose</span><span><span class="kbd">Enter</span> open</span><span><span class="kbd">Esc</span> close</span></div></div>`;
+  ov.innerHTML = `<div class="palette"><input placeholder="Ticker, coin or command" spellcheck="false">${hint ? `<div class="pal-hint">${fmt.esc(hint)}</div>` : ""}<div class="list"></div>
+    <div class="foot"><span><span class="kbd">↑↓</span> choose</span><span><span class="kbd">Tab</span> complete</span><span><span class="kbd">Enter</span> open</span><span><span class="kbd">Ctrl Enter</span> new tab</span><span><span class="kbd">Esc</span> close</span></div></div>`;
   document.body.appendChild(ov);
   const input = ov.querySelector("input");
   const listEl = ov.querySelector(".list");
@@ -94,11 +97,39 @@ export function openPalette(initial = "") {
     render();
   };
   input.addEventListener("input", update);
+  const move = (step) => {
+    sel = Math.max(0, Math.min(items.length - 1, sel + step));
+    render();
+  };
+  // The terminal palette's keys: ↑↓ or Ctrl+P/N, PgUp/PgDn, Ctrl+U
+  // clears, Tab completes the highlighted ticker.
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowDown") { sel = Math.min(items.length - 1, sel + 1); render(); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
-    else if (e.key === "Enter") run(items[sel]);
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key;
+    let used = true;
+    if (k === "Escape") close();
+    else if (k === "ArrowDown" || (ctrl && k === "n")) move(1);
+    else if (k === "ArrowUp" || (ctrl && k === "p")) move(-1);
+    else if (k === "PageDown") move(8);
+    else if (k === "PageUp") move(-8);
+    else if (ctrl && k === "u") {
+      input.value = "";
+      update();
+    } else if (k === "Tab") {
+      const it = items[sel];
+      if (it) {
+        input.value = it.s || it.label;
+        update();
+      }
+    } else if (k === "Enter") {
+      const it = items[sel];
+      if (it && ctrl && it.s) {
+        close();
+        newTab("dashboard", it.s);
+      } else run(it);
+    } else used = false;
+    if (used) e.preventDefault();
+    e.stopPropagation();
   });
   input.value = initial;
   input.focus();
