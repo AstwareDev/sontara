@@ -1,0 +1,20 @@
+[package]
+name = "sontara-core"
+version = "0.1.0"
+edition = "2024"
+description = "Sontara's market data: live feeds, order books, company data and studies, shared by the terminal and desktop apps."
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0.105"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
+directories = "6.0.0"
+futures-util = "0.3.34"
+keyring = "4.2.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+toml = "1.2.3"

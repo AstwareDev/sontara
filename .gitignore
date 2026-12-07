@@ -2,3 +2,6 @@
 
 # graphify knowledge graph (rebuilt locally at session start)
 graphify-out/
+
+# Tauri writes these on every build
+desktop/gen/
