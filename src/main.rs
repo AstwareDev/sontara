@@ -7,20 +7,17 @@ mod anim;
 mod app;
 mod candles;
 mod command;
-mod config;
-mod data;
 mod graphics;
 mod keys_form;
 mod launch;
 mod palette;
-mod portfolio;
-mod sample;
-mod secrets;
 mod setup;
-mod studies;
-mod supply;
 mod tabs;
 mod ui;
+
+// The data side lives in the shared `sontara-core` crate, so the desktop app
+// can use it too. These names keep `crate::data::...` working here.
+pub(crate) use sontara_core::{config, data, portfolio, sample, secrets, studies, supply};
 
 use std::time::Duration;
 
@@ -1283,6 +1280,7 @@ mod tests {
                 date: chrono::NaiveDate::from_ymd_opt(2027, 1, 28).unwrap(),
                 hour: "amc".into(),
             }),
+            ..Fundamentals::default()
         };
         app.on_update(crate::data::Update::Fundamentals { symbol: "AAPL".into(), result: Ok(f) });
         let screen = render(170, 45, &mut app);

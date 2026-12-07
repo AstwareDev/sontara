@@ -1,0 +1,22 @@
+[package]
+name = "sontara-desktop"
+version = "0.1.0"
+edition = "2024"
+description = "Sontara as a desktop app: the same market data as the terminal app, with a web UI in a Tauri window."
+license = "MIT"
+default-run = "sontara-desktop"
+
+[build-dependencies]
+tauri-build = { version = "2.6", features = [] }
+
+[dependencies]
+sontara-core = { path = "../crates/core" }
+anyhow = "1.0.105"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tauri = { version = "2.13", features = [] }
+tauri-plugin-opener = "2"
+base64 = "0.22"
+reqwest = { version = "0.13.5", default-features = false }
+directories = "6.0.0"
