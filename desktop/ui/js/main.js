@@ -10,8 +10,11 @@ import { logo } from "./logo.js";
 import { openPalette } from "./palette.js";
 import { PANELS } from "./panels.js";
 import { openSettings } from "./settings.js";
+import { installKeys, showHelp } from "./keys.js";
+import { paintFocus } from "./nav.js";
 import {
-  closeOtherTabs, closeTab, listen, moveTab, newTab, open, pub, pushWants, state, sub, switchTab, toast, view,
+  closeOtherTabs, closeTab, closeTabsRight, listen, moveTab, newTab, open, pub, pushWants, reopenTab, state, sub,
+  switchTab, toast, view,
 } from "./store.js";
 
 const params = new URLSearchParams(location.search);
@@ -110,39 +113,31 @@ function titlebar() {
   return bar;
 }
 
-/** Browser-style tabs: click, middle-click to close, drag to reorder,
- * right-click for the same menu as the terminal app. */
+/** Browser-style tabs, all by mouse: click to switch, drag to reorder,
+ * drag off the bar to give the tab its own window, middle-click or × to
+ * close, wheel to step through them, right-click for the rest. */
 function tabStrip(host) {
-  let drag = null;
+  let drag = null; // { i, el, x0, y0, started, rects, to, torn }
   const paint = () => {
+    if (drag?.started) return; // redraw after the drop
     host.innerHTML = "";
     state.tabs.forEach((t, i) => {
       const q = state.quotes.get(fmt.feedSym(t.symbol));
       const dash = t.view === "dashboard";
       const el = document.createElement("div");
       el.className = "vtab" + (i === state.active ? " active" : "");
-      el.draggable = !soloPanel;
+      el.dataset.i = i;
       el.innerHTML = `<span class="vt-logo"></span>
         <span class="vt-label">${dash ? "" : `<span class="vt-view">${VIEW_NAMES[t.view]}</span> · `}<b>${fmt.esc(t.symbol)}</b></span>
         ${dash && q ? `<span class="num vt-chg ${q.live ? fmt.tone(q.change_pct) : "sample"}">${fmt.pct(q.change_pct)}</span>` : ""}
         ${state.tabs.length > 1 ? `<span class="vt-x" title="Close (Ctrl W)">${icon("close")}</span>` : ""}`;
       el.querySelector(".vt-logo").replaceWith(dash ? logo(t.symbol, 16) : iconSpan(PANEL_ICON[t.view]));
-      el.title = `${VIEW_NAMES[t.view]} · ${t.symbol}${i < 9 ? `  (Ctrl ${i + 1})` : ""}`;
-      el.onmousedown = (e) => {
-        if (e.button === 1) e.preventDefault();
-      };
-      el.onclick = (e) => (e.target.closest(".vt-x") ? closeTab(i) : switchTab(i));
+      el.title = `${VIEW_NAMES[t.view]} · ${t.symbol}${i < 8 ? `  (${i + 1})` : ""}\nDrag to move · drag down for its own window · middle-click closes`;
+      el.addEventListener("pointerdown", (e) => onDown(e, i, el));
       el.onauxclick = (e) => e.button === 1 && closeTab(i);
       el.oncontextmenu = (e) => {
         e.preventDefault();
         tabMenu(e.clientX, e.clientY, i);
-      };
-      el.ondragstart = () => (drag = i);
-      el.ondragover = (e) => e.preventDefault();
-      el.ondrop = (e) => {
-        e.preventDefault();
-        if (drag != null && drag !== i) moveTab(drag, i);
-        drag = null;
       };
       host.appendChild(el);
     });
@@ -159,6 +154,78 @@ function tabStrip(host) {
       host.appendChild(plus);
     }
   };
+
+  const onDown = (e, i, el) => {
+    if (e.button === 1) return e.preventDefault(); // no autoscroll; auxclick closes
+    if (e.button !== 0) return;
+    if (e.target.closest(".vt-x")) {
+      e.stopPropagation();
+      closeTab(i);
+      return;
+    }
+    switchTab(i);
+    if (soloPanel) return;
+    const tabs = [...host.querySelectorAll(".vtab")];
+    drag = { i, el: tabs[i], x0: e.clientX, y0: e.clientY, started: false, tabs, to: i, torn: false };
+    tabs[i].setPointerCapture(e.pointerId);
+  };
+  const onMove = (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x0;
+    const dy = e.clientY - drag.y0;
+    if (!drag.started) {
+      if (Math.hypot(dx, dy) < 5) return;
+      drag.started = true;
+      drag.rects = drag.tabs.map((t) => t.getBoundingClientRect());
+      drag.el.classList.add("dragging");
+      document.body.classList.add("tab-dragging");
+    }
+    const r = drag.rects;
+    const me = r[drag.i];
+    // Stay inside the strip sideways.
+    const minDx = r[0].left - me.left;
+    const maxDx = r[r.length - 1].right - me.right;
+    const x = Math.max(minDx, Math.min(maxDx, dx));
+    drag.torn = state.tabs.length > 1 && Math.abs(dy) > 46;
+    drag.el.style.transform = `translate(${x}px, ${drag.torn ? Math.max(-6, Math.min(26, dy)) : 0}px)`;
+    drag.el.classList.toggle("torn", drag.torn);
+    // Where the dragged tab's middle is decides its new place; the others
+    // slide over to make room.
+    const mid = me.left + me.width / 2 + x;
+    let to = drag.i;
+    r.forEach((rc, k) => {
+      if (k < drag.i && mid < rc.left + rc.width / 2) to = Math.min(to, k);
+      if (k > drag.i && mid > rc.left + rc.width / 2) to = Math.max(to, k);
+    });
+    drag.to = drag.torn ? drag.i : to;
+    const shift = me.width + 2;
+    drag.tabs.forEach((t, k) => {
+      if (k === drag.i) return;
+      const off = drag.to > drag.i && k > drag.i && k <= drag.to ? -shift : drag.to < drag.i && k >= drag.to && k < drag.i ? shift : 0;
+      t.style.transform = off ? `translateX(${off}px)` : "";
+    });
+  };
+  const onUp = (e) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    document.body.classList.remove("tab-dragging");
+    if (!d.started) return;
+    d.tabs.forEach((t) => (t.style.transform = ""));
+    if (d.torn) popOut(d.i, e.screenX, e.screenY);
+    else if (d.to !== d.i) moveTab(d.i, d.to);
+    else paint();
+  };
+  host.addEventListener("pointermove", onMove);
+  host.addEventListener("pointerup", onUp);
+  host.addEventListener("pointercancel", onUp);
+  // The wheel steps through the tabs, as in many browsers.
+  host.addEventListener("wheel", (e) => {
+    if (soloPanel || Math.abs(e.deltaY) < 4) return;
+    e.preventDefault();
+    const n = state.tabs.length;
+    switchTab((state.active + (e.deltaY > 0 ? 1 : n - 1)) % n);
+  }, { passive: false });
   const p = () => requestAnimationFrame(paint);
   sub("tabs", p);
   sub("quotes", throttle(p, 1000));
@@ -199,23 +266,32 @@ function menu(x, y, items) {
 
 function tabMenu(x, y, i) {
   const t = state.tabs[i];
-  menu(x, y, [
+  const n = state.tabs.length;
+  const items = [
+    { icon: "plus", label: "New tab to the right", key: "Ctrl T", run: () => { switchTab(i); newTab("dashboard"); } },
     { icon: "duplicate", label: "Duplicate", run: () => { switchTab(i); newTab(t.view, t.symbol); } },
     { icon: "popout", label: "Move to its own window", run: () => popOut(i) },
-    "-",
-    { icon: "close", label: "Close", key: "Ctrl W", run: () => closeTab(i) },
-    { icon: "close", label: "Close other tabs", run: () => closeOtherTabs(i) },
-  ]);
+  ];
+  if (n > 1) {
+    items.push("-");
+    if (i > 0) items.push({ icon: "left", label: "Move left", key: "Alt Shift ←", run: () => moveTab(i, i - 1) });
+    if (i < n - 1) items.push({ icon: "right", label: "Move right", key: "Alt Shift →", run: () => moveTab(i, i + 1) });
+  }
+  items.push("-", { icon: "close", label: "Close", key: "Ctrl W", run: () => closeTab(i) });
+  if (n > 1) items.push({ icon: "close", label: "Close other tabs", run: () => closeOtherTabs(i) });
+  if (i < n - 1) items.push({ icon: "close", label: "Close tabs to the right", run: () => closeTabsRight(i) });
+  if (state.closed.length) items.push({ icon: "restore", label: "Reopen closed tab", key: "Ctrl Shift T", run: () => reopenTab() });
+  menu(x, y, items);
 }
 
 function newTabMenu(x, y) {
   menu(x, y, Object.keys(VIEW_NAMES).map((v) => ({ icon: PANEL_ICON[v], label: `${VIEW_NAMES[v]} · ${state.symbol}`, run: () => newTab(v) })));
 }
 
-async function popOut(i) {
+async function popOut(i, x, y) {
   const t = state.tabs[i];
   try {
-    await call("open_window", { panel: t.view, symbol: t.symbol });
+    await call("open_window", { panel: t.view, symbol: t.symbol, x: x ?? null, y: y ?? null });
     if (state.tabs.length > 1) closeTab(i);
   } catch (e) {
     toast(e);
@@ -353,9 +429,11 @@ function statusbar() {
   bar.className = "statusbar";
   bar.innerHTML = `<span class="msg"></span><span class="keys">
       <span><span class="kbd">Ctrl K</span> Search</span><span><span class="kbd">Ctrl T</span> New tab</span>
-      <span><span class="kbd">Ctrl W</span> Close</span><span><span class="kbd">Ctrl 1-9</span> Switch</span></span>
+      <span><span class="kbd">Ctrl W</span> Close</span><span><span class="kbd">1-9</span> Switch</span>
+      <span><span class="kbd">Tab</span> Panel</span><span class="help-link"><span class="kbd">?</span> All keys</span></span>
     <span class="spacer"></span><span class="feeds"></span><span class="num clock"></span>`;
   const msg = bar.querySelector(".msg");
+  bar.querySelector(".help-link").onclick = () => showHelp();
   const feeds = bar.querySelector(".feeds");
   const paintFeeds = () => {
     const one = (name, label) => {
@@ -372,7 +450,7 @@ function statusbar() {
   let timer = 0;
   sub("toast", ({ msg: m, err }) => {
     msg.textContent = m;
-    msg.className = "msg show" + (err ? " err" : "");
+    msg.className = m ? "msg show" + (err ? " err" : "") : "msg";
     clearTimeout(timer);
     timer = setTimeout(() => (msg.className = "msg"), 6000);
   });
@@ -403,36 +481,9 @@ function throttle(fn, ms) {
 
 // ------------------------------------------------------------------ keys
 
-window.addEventListener("keydown", (e) => {
-  const mod = e.ctrlKey || e.metaKey;
-  const k = e.key.toLowerCase();
-  if (mod && k === "k") {
-    e.preventDefault();
-    openPalette();
-  } else if (mod && e.key === ",") {
-    e.preventDefault();
-    openSettings();
-  } else if (mod && k === "t" && !soloPanel) {
-    e.preventDefault();
-    newTab("dashboard");
-  } else if (mod && k === "w") {
-    e.preventDefault();
-    if (state.tabs.length > 1) closeTab(state.active);
-  } else if (mod && e.key === "Tab") {
-    e.preventDefault();
-    const n = state.tabs.length;
-    switchTab((state.active + (e.shiftKey ? n - 1 : 1)) % n);
-  } else if (mod && /^[1-9]$/.test(e.key)) {
-    e.preventDefault();
-    switchTab(Math.min(Number(e.key), state.tabs.length) - 1);
-  } else if (!mod && !e.altKey && e.key.length === 1 && /[a-z0-9]/i.test(e.key) && !isTyping(e)) {
-    // Typing a ticker anywhere opens search with it.
-    openPalette(e.key.toUpperCase());
-    e.preventDefault();
-  }
-});
-
-const isTyping = (e) => ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || document.querySelector(".overlay");
+installKeys({ solo: !!soloPanel });
+sub("focus", paintFocus);
+sub("tabs", () => requestAnimationFrame(paintFocus));
 
 sub("toast", ({ msg, err }) => {
   if (!err) return;

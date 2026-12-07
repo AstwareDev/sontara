@@ -510,32 +510,51 @@ and the screen is a small web page drawn by the system's own web view
 (WebView2 on Windows 11, WebKitGTK on Linux), so it starts fast and stays small.
 
 - **Same layout as the terminal**: Sontara's own title bar with browser-style
-  tabs (each tab is the dashboard or one panel, for one ticker; right-click for
-  Duplicate, Move to its own window, Close, Close other tabs), the watchlist in a
+  tabs (each tab is the dashboard or one panel, for one ticker), the watchlist in a
   still quote strip, then watchlist and portfolio | chart over order book and
   trades | key stats, news and movers, and a status bar with the keys and feeds.
   Drag any divider to resize; sizes and tabs are remembered.
+- **Tabs by mouse**: click to switch, drag to reorder, drag a tab down off the
+  bar to give it its own window, middle-click or × to close, scroll over the
+  bar to step through, right-click for new, duplicate, move, close others or
+  to the right, and reopen closed.
 - **Logos** for every ticker, stocks and coins: from Finnhub (with a key),
   Financial Modeling Prep or Parqet for stocks, and CoinCap,
   cryptocurrency-icons or CoinGecko for coins. Each is downloaded once and
   kept in the cache folder; a letter badge stands in until then.
 - **Graham value**: Benjamin Graham's formula, value = EPS × (8.5 + 2g) × 4.4 ÷ Y,
-  in Key stats and in full on the Company tab. EPS is the last 12 months
+  drawn on the chart as a dashed violet line (on by default; the Graham chip
+  turns it off), in Key stats, and in full on the Company tab. EPS is the last 12 months
   (Finnhub, or the last four quarters from SEC filings), g is past five-year
   earnings growth kept between 0 and 15%, and Y is Moody's AAA corporate bond
   yield from FRED. Growth and the yield can be typed over. The answer is
   compared with the live price.
 - **Charts**: smooth candles or a line, volume, Darvas boxes, 50/200 moving
   averages and Bollinger bands, worked out by the same Rust code as the
-  terminal's. Scroll to zoom, drag to pan, double-click to reset; the
-  crosshair shows each bar's numbers. The last candle moves with the live price.
+  terminal's. Scroll to zoom, drag to pan, double-click to reset; hovering a
+  candle shows its open, high, low, close, change, range, volume against
+  normal, averages and distance from the Graham value. The last candle moves
+  with the live price.
+- **Company**: the terminal's three pages (← → or the tabs): Overview (sales
+  and profit, margins, key numbers, how sales split, what's next), Cash &
+  shareholders (cash flow, cash and debt, buybacks and dividends, share count,
+  a plain-words summary) and Valuation & Wall Street (the Graham value, price
+  to sales and to earnings against their own history, earnings against
+  forecasts, analyst ratings, insider trades). Hover any chart for its numbers.
+- **News**: grouped by day, for this ticker or the whole watchlist (← →), with
+  each story's tickers and their moves. As its own tab it adds a search box,
+  a filter by source and a reading pane showing how far each ticker has moved
+  since the story came out.
 - **Order book**: 20 levels a side from Binance (Coinbase as backup), any one
   of ten exchanges, or all ten merged with the exchanges at each level shown.
   **Compare** puts every exchange's price side by side.
 - **Separate windows**: the arrow at the top right of any panel opens it in a
   window of its own, for a second screen.
-- **Keys**: `Ctrl K` search (or just type a ticker), `Ctrl T` new tab,
-  `Ctrl W` close, `Ctrl 1-9` and `Ctrl Tab` switch.
+- **Keys**: the same as the terminal app; `?` lists them all. `Ctrl K` or `/`
+  search (or just type a ticker), `Tab` next panel, `↑ ↓ Enter` pick and open,
+  `← →` chart range or page, `[ ]` order book source, `Ctrl T`/`Ctrl W`/
+  `Ctrl Shift T` new, close and reopen a tab, `1-9`, `Ctrl Tab` or `Alt ← →`
+  switch tabs, `Alt Shift ← →` move one, `q` quit.
 - **Settings** (gear icon or `Ctrl ,`): the same Alpaca and Finnhub keys as the
   terminal app, kept in the system keyring and tested when saved.
 

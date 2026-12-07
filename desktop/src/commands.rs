@@ -361,7 +361,13 @@ pub fn hold_remove(shared: State<'_, Shared>, symbol: String) -> Res<PortfolioOu
 /// Opens a panel in a window of its own (any panel, any ticker). Async, as
 /// creating a window from a plain command can stall on Windows.
 #[tauri::command]
-pub async fn open_window(app: AppHandle, panel: String, symbol: Option<String>) -> Res<()> {
+pub async fn open_window(
+    app: AppHandle,
+    panel: String,
+    symbol: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> Res<()> {
     const PANELS: [&str; 10] =
         ["chart", "book", "trades", "news", "stats", "company", "movers", "watchlist", "portfolio", "dashboard"];
     if !PANELS.contains(&panel.as_str()) {
@@ -378,15 +384,24 @@ pub async fn open_window(app: AppHandle, panel: String, symbol: Option<String>) 
         Some(s) => format!("{s} · {panel} · Sontara"),
         None => format!("{panel} · Sontara"),
     };
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
+    let mut b = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title(title)
         .inner_size(if panel == "dashboard" { 1280.0 } else { 760.0 }, if panel == "dashboard" { 800.0 } else { 540.0 })
         .min_inner_size(320.0, 240.0)
         // Sontara draws its own title bar.
         .decorations(false)
-        .background_color(tauri::window::Color(4, 4, 7, 255))
-        .build()
-        .map_err(|e| e.to_string())?;
+        // Lets the page's own drag and drop (tabs, watchlist rows) work on
+        // Windows, where the file-drop handler would otherwise take it.
+        .disable_drag_drop_handler()
+        .background_color(tauri::window::Color(4, 4, 7, 255));
+    // A tab torn off the tab strip opens where it was dropped.
+    if let (Some(x), Some(y)) = (x, y)
+        && x.is_finite()
+        && y.is_finite()
+    {
+        b = b.position((x - 120.0).max(0.0), (y - 20.0).max(0.0));
+    }
+    b.build().map_err(|e| e.to_string())?;
     Ok(())
 }
 
