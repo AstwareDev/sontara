@@ -362,8 +362,8 @@ pub fn hold_remove(shared: State<'_, Shared>, symbol: String) -> Res<PortfolioOu
 /// creating a window from a plain command can stall on Windows.
 #[tauri::command]
 pub async fn open_window(app: AppHandle, panel: String, symbol: Option<String>) -> Res<()> {
-    const PANELS: [&str; 9] =
-        ["chart", "book", "trades", "news", "stats", "company", "movers", "watchlist", "portfolio"];
+    const PANELS: [&str; 10] =
+        ["chart", "book", "trades", "news", "stats", "company", "movers", "watchlist", "portfolio", "dashboard"];
     if !PANELS.contains(&panel.as_str()) {
         return Err(format!("unknown panel {panel}"));
     }
@@ -380,8 +380,10 @@ pub async fn open_window(app: AppHandle, panel: String, symbol: Option<String>) 
     };
     WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title(title)
-        .inner_size(720.0, 520.0)
+        .inner_size(if panel == "dashboard" { 1280.0 } else { 760.0 }, if panel == "dashboard" { 800.0 } else { 540.0 })
         .min_inner_size(320.0, 240.0)
+        // Sontara draws its own title bar.
+        .decorations(false)
         .background_color(tauri::window::Color(4, 4, 7, 255))
         .build()
         .map_err(|e| e.to_string())?;
@@ -436,4 +438,29 @@ pub fn search(shared: State<'_, Shared>, query: String) -> Vec<Hit> {
     }
     hits.truncate(12);
     hits
+}
+
+// ---------------------------------------------------------------------------
+// Logos
+
+/// A ticker's logo as a `data:` address, or None if no source has one.
+/// Downloaded once, then read from the disk cache.
+#[tauri::command]
+pub async fn logo(shared: State<'_, Shared>, symbol: String) -> Res<Option<String>> {
+    let symbol = ticker(&symbol)?;
+    Ok(shared.logos.get(&shared.client, &symbol).await)
+}
+
+/// The AAA corporate bond yield (FRED), read at most twice a day.
+#[tauri::command]
+pub async fn bond_yield(shared: State<'_, Shared>) -> Res<sontara_core::data::bonds::BondYield> {
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
+    if let Some((at, y)) = lock(&shared.bond).clone()
+        && at.elapsed() < FRESH
+    {
+        return Ok(y);
+    }
+    let y = sontara_core::data::bonds::aaa(&shared.client).await?;
+    *lock(&shared.bond) = Some((std::time::Instant::now(), y.clone()));
+    Ok(y)
 }

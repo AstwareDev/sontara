@@ -177,7 +177,7 @@ export const demo = {
         ].map((title, i) => ({ time: Math.floor(Date.now() / 1000) - i * 5400, title, publisher: ["Reuters", "Bloomberg", "CNBC", "Barron's"][i % 4], url: "https://example.com", related: [a.symbol] })) } } } }));
         return null;
       case "fundamentals":
-        later(300, () => emit("update", { Fundamentals: { symbol: a.symbol, result: { Ok: { name: a.symbol + " Inc.", industry: "Technology", market_cap: 3.42e12, pe: 34.2, dividend_yield: 0.44, beta: 1.21, week52: [164.1, 237.5], earnings: { date: "2027-01-29", hour: "amc" } } } } }));
+        later(300, () => emit("update", { Fundamentals: { symbol: a.symbol, result: { Ok: { name: a.symbol + " Inc.", industry: "Technology", market_cap: 3.42e12, pe: 34.2, dividend_yield: 0.44, beta: 1.21, week52: [164.1, 237.5], earnings: { date: "2027-01-29", hour: "amc" }, eps_ttm: +(price(a.symbol) / 31).toFixed(2), eps_growth_5y: 11.8 } } } }));
         return null;
       case "movers":
         later(300, () => emit("update", { Movers: { Ok: {
@@ -225,6 +225,8 @@ export const demo = {
       }
       case "open_window": window.open(`index.html?panel=${a.panel}${a.symbol ? "&symbol=" + a.symbol : ""}`, "_blank", "width=720,height=520"); return null;
       case "open_link": window.open(a.url, "_blank"); return null;
+      case "bond_yield": return { percent: 5.31, date: "2026-11-01" };
+      case "logo": return null;
       default: return null;
     }
   },

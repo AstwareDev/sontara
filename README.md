@@ -509,9 +509,22 @@ window, made with [Tauri](https://tauri.app): the Rust side runs the feeds,
 and the screen is a small web page drawn by the system's own web view
 (WebView2 on Windows 11, WebKitGTK on Linux), so it starts fast and stays small.
 
-- **Trader layout**: watchlist and movers on the left, the chart with key
-  stats, news, company numbers and portfolio in the middle, the order book
-  and trades on the right. Drag any divider to resize; sizes are remembered.
+- **Same layout as the terminal**: Sontara's own title bar with browser-style
+  tabs (each tab is the dashboard or one panel, for one ticker; right-click for
+  Duplicate, Move to its own window, Close, Close other tabs), the watchlist in a
+  still quote strip, then watchlist and portfolio | chart over order book and
+  trades | key stats, news and movers, and a status bar with the keys and feeds.
+  Drag any divider to resize; sizes and tabs are remembered.
+- **Logos** for every ticker, stocks and coins: from Finnhub (with a key),
+  Financial Modeling Prep or Parqet for stocks, and CoinCap,
+  cryptocurrency-icons or CoinGecko for coins. Each is downloaded once and
+  kept in the cache folder; a letter badge stands in until then.
+- **Graham value**: Benjamin Graham's formula, value = EPS × (8.5 + 2g) × 4.4 ÷ Y,
+  in Key stats and in full on the Company tab. EPS is the last 12 months
+  (Finnhub, or the last four quarters from SEC filings), g is past five-year
+  earnings growth kept between 0 and 15%, and Y is Moody's AAA corporate bond
+  yield from FRED. Growth and the yield can be typed over. The answer is
+  compared with the live price.
 - **Charts**: smooth candles or a line, volume, Darvas boxes, 50/200 moving
   averages and Bollinger bands, worked out by the same Rust code as the
   terminal's. Scroll to zoom, drag to pan, double-click to reset; the
@@ -521,7 +534,8 @@ and the screen is a small web page drawn by the system's own web view
   **Compare** puts every exchange's price side by side.
 - **Separate windows**: the arrow at the top right of any panel opens it in a
   window of its own, for a second screen.
-- **Search**: press `Ctrl K`, or just start typing a ticker anywhere.
+- **Keys**: `Ctrl K` search (or just type a ticker), `Ctrl T` new tab,
+  `Ctrl W` close, `Ctrl 1-9` and `Ctrl Tab` switch.
 - **Settings** (gear icon or `Ctrl ,`): the same Alpaca and Finnhub keys as the
   terminal app, kept in the system keyring and tested when saved.
 

@@ -60,6 +60,11 @@ pub struct Shared {
     pub feeds: Mutex<BTreeMap<String, FeedOut>>,
     /// The order book the hub follows now: its coin or ticker, and where from.
     pub book: Mutex<(Option<String>, BookFrom)>,
+    pub logos: crate::logos::Logos,
+    /// For logos; the hub has its own.
+    pub client: reqwest::Client,
+    /// The AAA bond yield for the Graham value, and when it was read.
+    pub bond: Mutex<Option<(Instant, sontara_core::data::bonds::BondYield)>>,
     /// A config or portfolio file that could not be read, shown once.
     pub problems: Mutex<Vec<String>>,
 }
@@ -96,6 +101,9 @@ impl Shared {
             quotes: Mutex::default(),
             feeds: Mutex::default(),
             book: Mutex::new((None, BookFrom::Auto)),
+            logos: crate::logos::Logos::default(),
+            client: sontara_core::data::keycheck::client(),
+            bond: Mutex::new(None),
             problems: Mutex::new(problems),
         })
     }
