@@ -86,7 +86,7 @@ export function model(symbol) {
     yFrom = "your figure";
   } else if (state.bond?.percent) {
     y = state.bond.percent;
-    yFrom = `AAA bonds · FRED, ${state.bond.date.slice(0, 7)}`;
+    yFrom = `AAA bonds · FRED, ${state.bond.date.length > 7 ? state.bond.date : state.bond.date.slice(0, 7)}`;
   } else {
     y = 4.4;
     yFrom = "Graham's 1962 rate (live rate unavailable)";

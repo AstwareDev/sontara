@@ -535,7 +535,7 @@ pub async fn oil(shared: State<'_, Shared>) -> Res<sontara_core::oil::Report> {
 
 /// A company's supply chain: the curated map, plus its latest annual
 /// report (SEC EDGAR) and Finnhub's lists when they answer. Those two are
-/// read at most twice a day (a failure is tried again after ten minutes)
+/// read at most once an hour (a failure is tried again after ten minutes)
 /// and are asked for at the same time. `name` names a company the curated
 /// map doesn't know, from its profile.
 #[tauri::command]
@@ -546,7 +546,7 @@ pub async fn supply(
 ) -> Res<sontara_core::supply::Chain> {
     use sontara_core::supply::{Chain, Graph};
     use std::time::{Duration, Instant};
-    const FRESH: Duration = Duration::from_secs(12 * 3600);
+    const FRESH: Duration = Duration::from_secs(3600);
     const RETRY: Duration = Duration::from_secs(600);
     let graph = Graph::curated();
     let query = symbol.trim();
@@ -604,10 +604,10 @@ pub fn world_map() -> &'static str {
     sontara_core::oil::map::SOURCE
 }
 
-/// The AAA corporate bond yield (FRED), read at most twice a day.
+/// The AAA corporate bond yield (FRED), read at most once an hour.
 #[tauri::command]
 pub async fn bond_yield(shared: State<'_, Shared>) -> Res<sontara_core::data::bonds::BondYield> {
-    const FRESH: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(3600);
     if let Some((at, y)) = lock(&shared.bond).clone()
         && at.elapsed() < FRESH
     {

@@ -533,10 +533,10 @@ fn chart_fresh_for(range: Range) -> Duration {
 const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 /// The oil sources update daily or weekly; once an hour is plenty.
 const OIL_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
-/// FRED updates the bond yield monthly.
 /// Written in the config's study list when the Graham line is hidden.
 pub const GRAHAM_OFF: &str = "graham-off";
-const BOND_FRESH_FOR: Duration = Duration::from_secs(12 * 60 * 60);
+/// FRED updates the bond yield daily.
+const BOND_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const MOVERS_FRESH_FOR: Duration = Duration::from_secs(2 * 60);
 const FUNDAMENTALS_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 /// Reports come out a few times a year; estimates and filings move a bit
