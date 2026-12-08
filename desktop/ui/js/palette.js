@@ -18,7 +18,7 @@ function commands() {
     { label: "Candles or line chart", kind: "chart", run: () => { state.chartStyle = state.chartStyle === "candles" ? "line" : "candles"; call("set_chart_style", { style: state.chartStyle }); pub("chart"); } },
     { label: "New tab", kind: "tab", run: () => newTab("dashboard") },
     { label: "Close this tab", kind: "tab", run: () => closeTab(state.active) },
-    ...[["dashboard", "Dashboard"], ["chart", "Chart"], ["book", "Order book"], ["trades", "Trades"], ["news", "News"], ["stats", "Key stats"], ["company", "Company and Graham value"], ["watchlist", "Watchlist"], ["movers", "Movers"], ["portfolio", "Portfolio"]].flatMap(([p, name]) => [
+    ...[["dashboard", "Dashboard"], ["chart", "Chart"], ["book", "Order book"], ["trades", "Trades"], ["news", "News"], ["stats", "Key stats"], ["company", "Company and Graham value"], ["watchlist", "Watchlist"], ["movers", "Movers"], ["portfolio", "Portfolio"], ["supply", "Supply chain map"]].flatMap(([p, name]) => [
       { label: `${name} tab`, kind: "tab", run: () => openView(p) },
       { label: `${name} in a new window`, kind: "window", run: () => call("open_window", { panel: p, symbol: s }).catch(toast) },
     ]),

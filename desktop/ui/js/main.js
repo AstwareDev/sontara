@@ -26,7 +26,7 @@ const persist = !params.get("panel");
 
 const VIEW_NAMES = {
   dashboard: "Dashboard", chart: "Chart", book: "Order book", trades: "Trades", news: "News", stats: "Key stats",
-  company: "Company", movers: "Movers", watchlist: "Watchlist", portfolio: "Portfolio", oil: "Oil",
+  company: "Company", movers: "Movers", watchlist: "Watchlist", portfolio: "Portfolio", oil: "Oil", supply: "Supply chain",
 };
 const appWindow = inApp ? window.__TAURI__.window.getCurrentWindow() : null;
 
