@@ -1097,7 +1097,7 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         .iter()
         .enumerate()
         .flat_map(|(i, v)| {
-            let on = *v == current;
+            let on = Some(*v) == current;
             let key = if on { Style::new().fg(t.window).bg(t.accent).bold() } else { Style::new().fg(t.dim) };
             let label = if on { Style::new().fg(t.text).bold() } else { Style::new().fg(t.subtitle) };
             [Span::styled(format!(" F{} ", i + 1), key), Span::styled(format!("{} ", v.label()), label)]
@@ -1142,7 +1142,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         key("", "right-click for duplicate or its own window"),
         Line::raw(""),
         head("Keys"),
-        key("F1-F7", "Dash, Chart, Company, Energy, Crypto, Supply, News"),
+        key("F1-F6", "Dash, Chart, Company, Energy, Supply, News"),
         key("Ctrl+K  /", "Search everything: tickers, companies, views, tabs"),
         key("  in search", "Ctrl+S watchlist, → a ticker's actions, Shift+Tab category"),
         key("  NVDA AMD", "Several tickers: add all to the watchlist (+ adds, - removes)"),

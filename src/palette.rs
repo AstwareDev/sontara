@@ -31,7 +31,7 @@ pub enum Action {
     /// Shows tab `n`.
     Goto(usize),
     Tab(TabAct, usize),
-    /// Switches this tab to a view (F1 to F7).
+    /// Switches this tab to a view (F1 to F6).
     View(View),
     /// Lists what can be done with a ticker (→).
     Actions(String),
@@ -490,7 +490,7 @@ fn tickers(app: &App, q: &str, cat: Cat) -> Vec<Item> {
     v
 }
 
-/// F1 to F7.
+/// F1 to F6.
 fn views(app: &App) -> Vec<Item> {
     let now = app.current_view();
     View::ALL
@@ -504,7 +504,6 @@ fn views(app: &App) -> Vec<Item> {
                     (Icon::Company, "Company", "sales, profit, cash, valuation", "financials fundamentals")
                 }
                 View::Energy => (Icon::Oil, "Energy", "oil stocks and reserves, with tanks", "oil spr tanks"),
-                View::Crypto => (Icon::Coin, "Crypto", "order book and trades from the exchanges", "book bitcoin"),
                 View::Supply => (Icon::Supply, "Supply chain", "suppliers and customers on a map", "suppliers"),
                 View::News => (Icon::News, "News", "headlines", "headlines"),
             };
@@ -512,7 +511,7 @@ fn views(app: &App) -> Vec<Item> {
                 .caption(about)
                 .key(format!("F{}", i + 1))
                 .keys(format!("view go {words}"));
-            if *v == now {
+            if Some(*v) == now {
                 it.hint = "showing".into();
             }
             it
