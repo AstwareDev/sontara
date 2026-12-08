@@ -35,6 +35,7 @@ const P = {
   filter: '<path d="M2.5 3.5h11l-4.2 5v4l-2.6 1.2V8.5z"/>',
   help: '<circle cx="8" cy="8" r="5.5"/><path d="M6.4 6.3a1.7 1.7 0 0 1 3.2.6c0 1.2-1.6 1.4-1.6 2.5M8 11.3v.1"/>',
   line: '<path d="M2 11.5l3.5-4 3 2.5 5.5-6"/>',
+  oil: '<path d="M3.5 4.2c0-1 2-1.7 4.5-1.7s4.5.7 4.5 1.7v7.6c0 1-2 1.7-4.5 1.7s-4.5-.7-4.5-1.7z"/><path d="M3.5 4.2c0 1 2 1.7 4.5 1.7s4.5-.7 4.5-1.7M3.5 8.5c0 1 2 1.7 4.5 1.7s4.5-.7 4.5-1.7"/>',
 };
 
 export function icon(name, cls = "ic") {
@@ -43,5 +44,5 @@ export function icon(name, cls = "ic") {
 
 export const PANEL_ICON = {
   dashboard: "dashboard", watchlist: "watchlist", chart: "chart", book: "book", trades: "trades",
-  stats: "stats", news: "news", company: "company", movers: "movers", portfolio: "portfolio",
+  stats: "stats", news: "news", company: "company", movers: "movers", portfolio: "portfolio", oil: "oil",
 };
