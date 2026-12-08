@@ -18,7 +18,8 @@ use ratatui::style::{Color, Style};
 
 use crate::data::history::Candle;
 use crate::graphics::{Canvas, Gfx, Slot, rgba};
-use crate::studies::{Band, DarvasBox};
+use crate::studies::{Band, DarvasBox, Path, Projected};
+use crate::theories::{Ink, Mark};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChartStyle {
@@ -56,6 +57,56 @@ pub struct Colors {
     /// Volume bars, muted so they don't compete with the candles.
     pub vol_up: Color,
     pub vol_down: Color,
+    /// Fibonacci lines, the trend channel, the expected-range cone and the
+    /// Graham value line.
+    pub fib: Color,
+    pub channel: Color,
+    pub cone: Color,
+    pub graham: Color,
+    /// The panel colour, which tints are mixed towards.
+    pub paper: Color,
+}
+
+impl Colors {
+    fn ink(&self, ink: Ink) -> Color {
+        match ink {
+            Ink::Support | Ink::CloudUp => self.up,
+            Ink::Resistance | Ink::CloudDown => self.down,
+            Ink::Fib => self.fib,
+            Ink::Channel => self.channel,
+            Ink::Cone => self.cone,
+        }
+    }
+
+    fn path(&self, p: Path) -> Color {
+        match p {
+            Path::Up => self.up,
+            Path::Down => self.down,
+            Path::Flat => self.boxes,
+        }
+    }
+}
+
+/// Cuts a line at bar `max`, so nothing is drawn past the chart's end.
+fn clip(x0: f64, y0: f64, x1: f64, y1: f64, max: f64) -> Option<(f64, f64, f64, f64)> {
+    if x0 > max {
+        return None;
+    }
+    if x1 <= max || x1 == x0 {
+        return Some((x0, y0, x1.min(max), y1));
+    }
+    Some((x0, y0, max, y0 + (y1 - y0) * (max - x0) / (x1 - x0)))
+}
+
+/// `a` faded towards `paper`: 0 is all paper, 1 all `a`. Only for RGB.
+pub fn mix(a: Color, paper: Color, alpha: f32) -> Color {
+    match (a, paper) {
+        (Color::Rgb(r, g, b), Color::Rgb(pr, pg, pb)) => {
+            let m = |x: u8, y: u8| (y as f32 + (x as f32 - y as f32) * alpha).round() as u8;
+            Color::Rgb(m(r, pr), m(g, pg), m(b, pb))
+        }
+        _ => paper,
+    }
 }
 
 /// Everything to draw, all indexed like `candles`.
@@ -66,6 +117,14 @@ pub struct ChartData<'a> {
     pub ma_slow: Option<&'a [Option<f64>]>,
     pub bands: Option<&'a [Option<Band>]>,
     pub boxes: &'a [DarvasBox],
+    /// Boxes projected past the last candle, and the theories' overlays.
+    pub projected: &'a [Projected],
+    pub marks: &'a [Mark],
+    /// Graham's value per share: a line the price is above or below, with
+    /// a dot where a close crossed it.
+    pub graham: Option<f64>,
+    /// Empty bars to leave after the last candle, for what's projected.
+    pub future: usize,
     /// Labels for the x axis: (candle index, text).
     pub x_labels: Vec<(usize, String)>,
     pub price_label: fn(f64) -> String,
@@ -106,11 +165,16 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
     let plot = Rect { height: full.height - vol_h, ..full };
     let vol_area = Rect { y: plot.bottom(), height: vol_h, ..full };
     let n = data.candles.len();
-    let groups = buckets(n, plot.width as usize);
+    // Columns cover the candles and the empty future after them.
+    let all_groups = buckets(n + data.future, plot.width as usize);
     // With few candles, leave a gap column between them so they read as bars.
-    let step = if groups.len() * 2 <= plot.width as usize { 2 } else { 1 };
+    let step = if all_groups.len() * 2 <= plot.width as usize { 2 } else { 1 };
     let bucket_x = |b: usize| plot.x + (b * step) as u16;
-    let x_of = |i: usize| bucket_x(groups.partition_point(|g| g.end <= i).min(groups.len() - 1));
+    let x_of = |i: usize| bucket_x(all_groups.partition_point(|g| g.end <= i).min(all_groups.len() - 1));
+    // A fractional or future bar index, to a column.
+    let x_at = |x: f64| x_of(x.max(0.0).round() as usize).min(plot.right() - 1);
+    let groups: Vec<std::ops::Range<usize>> =
+        all_groups.iter().filter(|g| g.start < n).map(|g| g.start..g.end.min(n)).collect();
 
     // Merge candles into one per column.
     let buckets: Vec<Candle> = groups
@@ -152,6 +216,24 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
             see(b.lower);
             see(b.upper);
         });
+    }
+    for b in data.projected.iter().filter(|b| b.start < n + data.future) {
+        see(b.top);
+        see(b.bottom);
+    }
+    for m in data.marks {
+        m.prices().into_iter().for_each(&mut see);
+    }
+    // Graham's value joins the scale only when it is near the price; when
+    // it is far off, its tag sits on the axis edge instead.
+    if let Some(g) = data.graham
+        && hi > lo
+    {
+        let span = hi - lo;
+        if g < hi + span * 0.35 && g > lo - span * 0.35 {
+            lo = lo.min(g);
+            hi = hi.max(g);
+        }
     }
     if hi <= lo {
         hi = lo + lo.abs().max(1.0) * 0.01;
@@ -197,6 +279,7 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
             );
         }
         price_tag(data, c, plot, frac, rows, rising, buf);
+        graham_tag(data, c, plot, lo, hi, buf);
         time_labels(
             data,
             c,
@@ -230,6 +313,110 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
         dots.line(sx0, sy(b.top), sx1, sy(b.top), c.boxes);
         dots.line(sx0, sy(b.bottom), sx1, sy(b.bottom), c.boxes);
     }
+    let sy = |p: f64| (frac(p) * rows * 4.0) as i32;
+    let sx = |x: u16| (x - plot.x) as i32 * 2;
+    let row = |p: f64| plot.y + (frac(p) * rows) as u16;
+
+    // --- areas (the cloud, the cone): a tint behind each column
+    for m in data.marks {
+        let Mark::Area { xs, top, bottom, ink } = m else { continue };
+        let last_bar = (n + data.future) as f64 - 1.0;
+        let keep = xs.iter().take_while(|x| **x <= last_bar).count();
+        let (xs, top, bottom) = (&xs[..keep], &top[..keep], &bottom[..keep]);
+        let tint = mix(c.ink(*ink), c.paper, if *ink == Ink::Cone { 0.10 } else { 0.16 });
+        for k in 0..xs.len() {
+            let x = x_at(xs[k]);
+            let next = xs.get(k + 1).map(|v| x_at(*v)).unwrap_or(x);
+            for col in x..=next.max(x) {
+                for y in row(top[k])..=row(bottom[k]).min(plot.bottom() - 1) {
+                    buf[(col.min(plot.right() - 1), y)].set_bg(tint);
+                }
+            }
+        }
+        for edge in [top, bottom] {
+            for k in 1..xs.len() {
+                dots.line(
+                    sx(x_at(xs[k - 1])),
+                    sy(edge[k - 1]),
+                    sx(x_at(xs[k])),
+                    sy(edge[k]),
+                    mix(c.ink(*ink), c.paper, 0.6),
+                );
+            }
+        }
+    }
+
+    // --- the future: a faint line where today ends
+    if data.future > 0 {
+        let now = x_of(n - 1) + 1;
+        if now < plot.right() {
+            for y in plot.y..plot.bottom() {
+                if buf[(now, y)].symbol() == " " {
+                    buf[(now, y)].set_symbol("┊").set_fg(c.grid);
+                }
+            }
+            if now + 10 < plot.right() {
+                buf.set_string(now + 1, plot.y, "projected", Style::new().fg(c.axis));
+            }
+        }
+    }
+
+    // --- projected boxes: dotted outlines, the likelier side brighter
+    let mut odds_labels: Vec<(u16, u16, String, Color)> = Vec::new();
+    for b in data.projected {
+        let last_bar = n + data.future - 1;
+        if b.start > last_bar {
+            continue;
+        }
+        let (x0, x1) = (x_at(b.start as f64), x_at(b.end.min(last_bar) as f64));
+        let color = if b.step > 1 { mix(c.path(b.path), c.paper, 0.55) } else { c.path(b.path) };
+        let (t, bo) = (sy(b.top), sy(b.bottom));
+        let (l, r) = (sx(x0), sx(x1) + 1);
+        // Every other dot, so it reads as dashed: not a real box yet.
+        for xx in (l..=r).step_by(2) {
+            dots.set(xx, t, color);
+            dots.set(xx, bo, color);
+        }
+        for yy in (t..=bo).step_by(2) {
+            dots.set(l, yy, color);
+            dots.set(r, yy, color);
+        }
+        if let Some(p) = b.odds {
+            let arrow = match b.path {
+                Path::Up => "↑",
+                Path::Down => "↓",
+                Path::Flat => "",
+            };
+            let y = if b.path == Path::Down { row(b.bottom).saturating_sub(1) } else { row(b.top) + 1 };
+            odds_labels.push((x0 + 1, y, format!("{arrow}{:.0}%", p * 100.0), color));
+        }
+    }
+
+    // --- theory lines (levels, Fibonacci, the channel)
+    let mut line_labels: Vec<(u16, u16, String, Color)> = Vec::new();
+    for m in data.marks {
+        let Mark::Line { x0, y0, x1, y1, ink, dashed, label } = m else { continue };
+        let Some((x0, y0, x1, y1)) = clip(*x0, *y0, *x1, *y1, (n + data.future) as f64 - 1.0) else { continue };
+        let (x0, y0, x1, y1) = (&x0, &y0, &x1, &y1);
+        let color = c.ink(*ink);
+        let (a, b) = ((sx(x_at(*x0)), sy(*y0)), (sx(x_at(*x1)) + 1, sy(*y1)));
+        if *dashed {
+            dots.dashed(a.0, a.1, b.0, b.1, color);
+        } else {
+            dots.line(a.0, a.1, b.0, b.1, color);
+        }
+        if let Some(text) = label {
+            let x = x_at(*x1).saturating_sub(text.chars().count() as u16).max(plot.x);
+            line_labels.push((x, row(*y1).saturating_sub(1).max(plot.y), text.clone(), color));
+        }
+    }
+
+    // --- Graham's value: a dashed line, a dot where a close crossed it
+    let graham_row = data.graham.filter(|g| *g <= hi && *g >= lo).map(|g| {
+        let y = sy(g);
+        dots.dashed(0, y, plot.width as i32 * 2 - 1, y, c.graham);
+        row(g)
+    });
 
     // --- lines: bands, then averages, then the close in line mode
     let plot_line = |dots: &mut Dots, values: &dyn Fn(usize) -> Option<f64>, color: Color| {
@@ -304,8 +491,26 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
         }
     }
     dots.draw(buf, &taken);
+    for (x, y, text, color) in line_labels.into_iter().chain(odds_labels) {
+        if y < plot.bottom() && x < plot.right() {
+            let room = (plot.right() - x) as usize;
+            buf.set_string(x, y, text.chars().take(room).collect::<String>(), Style::new().fg(color));
+        }
+    }
+    if let (Some(g), Some(y)) = (data.graham, graham_row) {
+        for x in crate::valuation::crosses(data.candles, g) {
+            let col = x_of(x.at);
+            if col < plot.right() {
+                buf[(col, y)].set_symbol(if x.up { "▲" } else { "▼" }).set_fg(if x.up { c.up } else { c.down });
+            }
+        }
+        if plot.width > 20 {
+            buf.set_string(plot.x + 1, y.saturating_sub(1).max(plot.y), "Graham value", Style::new().fg(c.graham));
+        }
+    }
 
     price_tag(data, c, plot, frac, rows, rising, buf);
+    graham_tag(data, c, plot, lo, hi, buf);
 
     // --- volume: thin bars, two levels per row, like the candles
     if vol_h > 0 {
@@ -381,6 +586,31 @@ fn price_tag(
     }
 }
 
+/// Graham's value on the price axis; at the top or bottom edge with an
+/// arrow when it is off the chart.
+fn graham_tag(data: &ChartData, c: &Colors, plot: Rect, lo: f64, hi: f64, buf: &mut Buffer) {
+    let Some(g) = data.graham else { return };
+    let label = (data.price_label)(g);
+    let (y, text) = if g > hi {
+        (plot.y, format!("▲{label}"))
+    } else if g < lo {
+        (plot.bottom() - 1, format!("▼{label}"))
+    } else {
+        (
+            plot.y + (((hi - g) / (hi - lo)) * plot.height as f64).min(plot.height as f64 - 1.0) as u16,
+            format!(" {label}"),
+        )
+    };
+    // The last price's tag wins its row.
+    if let Some(k) = data.candles.last()
+        && plot.y + (((hi - k.c) / (hi - lo)) * plot.height as f64) as u16 == y
+    {
+        return;
+    }
+    let text = format!("{:<w$}", text, w = AXIS_W as usize);
+    buf.set_string(plot.right(), y, text, Style::new().fg(Color::Black).bg(c.graham));
+}
+
 /// Dates under the chart. `x_of` gives the column of a candle.
 fn time_labels(data: &ChartData, c: &Colors, plot: Rect, y: u16, x_of: impl Fn(usize) -> u16, buf: &mut Buffer) {
     let mut next_free = plot.x;
@@ -418,7 +648,8 @@ impl Pixels<'_> {
 
         // Merge candles only when they'd be thinner than 3 pixels each.
         let n = data.candles.len();
-        let per = n.div_ceil((w / 3.0).max(1.0) as usize).max(1);
+        let total = n + data.future;
+        let per = total.div_ceil((w / 3.0).max(1.0) as usize).max(1);
         let merged: Vec<Candle> = data
             .candles
             .chunks(per)
@@ -431,8 +662,10 @@ impl Pixels<'_> {
                 v: ch.iter().map(|k| k.v).sum(),
             })
             .collect();
-        let slot = w / merged.len().max(1) as f32;
+        let slot = w / total.div_ceil(per).max(1) as f32;
         let cx = move |i: usize| ((i / per) as f32 + 0.5) * slot;
+        // A fractional or future bar index, to pixels.
+        let fx = move |x: f64| ((x.max(0.0) / per as f64) as f32 + 0.5) * slot;
 
         // Grid lines on the label rows, and the line above the volume pane.
         for r in self.label_rows {
@@ -443,6 +676,27 @@ impl Pixels<'_> {
             cv.line((0.0, plot_h), (w, plot_h), 1.0, rgba(c.grid, 1.0), None);
         }
 
+        // Areas: the Ichimoku cloud and the expected-range cone.
+        for m in data.marks {
+            if let Mark::Area { xs, top, bottom, ink } = m {
+                let keep = xs.iter().take_while(|x| **x <= (total - 1) as f64).count();
+                let (xs, top, bottom) = (&xs[..keep], &top[..keep], &bottom[..keep]);
+                let up: Vec<(f32, f32)> = xs.iter().zip(top).map(|(x, p)| (fx(*x), y(*p))).collect();
+                let dn: Vec<(f32, f32)> = xs.iter().zip(bottom).map(|(x, p)| (fx(*x), y(*p))).collect();
+                let col = c.ink(*ink);
+                cv.fill_between(&up, &dn, rgba(col, if *ink == Ink::Cone { 0.09 } else { 0.14 }));
+                cv.polyline(&up, 1.0, rgba(col, 0.45), None);
+                cv.polyline(&dn, 1.0, rgba(col, 0.45), None);
+            }
+        }
+
+        // The future: a faint wash right of today, edged with a dashed line.
+        if data.future > 0 && n > 0 {
+            let x = cx(n - 1) + slot / 2.0;
+            cv.rect(x, 0.0, w - x, plot_h, rgba(c.grid, 0.35));
+            cv.line((x, 0.0), (x, plot_h), 1.0, rgba(c.axis, 0.5), Some((3.0, 4.0)));
+        }
+
         // Darvas boxes: a faint fill with dashed top and bottom.
         for b in data.boxes {
             let (x0, x1) = (cx(b.start) - slot / 2.0, cx(b.end) + slot / 2.0);
@@ -450,6 +704,28 @@ impl Pixels<'_> {
             cv.rect(x0, y0, x1 - x0, y1 - y0, rgba(c.boxes, 0.09));
             cv.line((x0, y0), (x1, y0), 1.0, rgba(c.boxes, 0.9), Some((4.0, 3.0)));
             cv.line((x0, y1), (x1, y1), 1.0, rgba(c.boxes, 0.9), Some((4.0, 3.0)));
+        }
+
+        // Projected boxes: dashed outlines in the colour of their path,
+        // brighter for the likelier side, fainter further out.
+        for b in data.projected.iter().filter(|b| b.start < total) {
+            let (x0, x1) = (fx(b.start as f64) - slot / 2.0, fx(b.end.min(total - 1) as f64) + slot / 2.0);
+            let (y0, y1) = (y(b.top), y(b.bottom));
+            let strength = match (b.step, b.odds) {
+                (1, Some(p)) => 0.45 + 0.5 * p as f32,
+                (1, None) => 0.8,
+                _ => 0.4,
+            };
+            let col = c.path(b.path);
+            cv.rect(x0, y0, x1 - x0, y1 - y0, rgba(col, 0.06 * strength + 0.02));
+            let dash = Some((5.0, 4.0));
+            cv.polyline(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], 1.2, rgba(col, strength), dash);
+            // How likely, as a bar along the box's inner edge: a full bar
+            // is 100%.
+            if let Some(p) = b.odds {
+                let edge = if b.path == Path::Down { y1 - 3.0 } else { y0 + 3.0 };
+                cv.line((x0 + 3.0, edge), (x0 + 3.0 + (x1 - x0 - 6.0) * p as f32, edge), 2.0, rgba(col, 0.8), None);
+            }
         }
 
         // A line through one value per merged candle, broken where a value
@@ -483,6 +759,30 @@ impl Pixels<'_> {
             }
         }
 
+        // Theory lines: levels, Fibonacci, the trend channel.
+        for m in data.marks {
+            if let Mark::Line { x0, y0, x1, y1, ink, dashed, .. } = m
+                && (x0 != x1 || y0 != y1)
+                && let Some((x0, y0, x1, y1)) = clip(*x0, *y0, *x1, *y1, (total - 1) as f64)
+            {
+                let (x0, y0, x1, y1) = (&x0, &y0, &x1, &y1);
+                let dash = dashed.then_some((5.0, 4.0));
+                let a = if *ink == Ink::Fib { 0.7 } else { 0.9 };
+                cv.line((fx(*x0), y(*y0)), (fx(*x1), y(*y1)), 1.2, rgba(c.ink(*ink), a), dash);
+            }
+        }
+
+        // Graham's value: a dashed line, with the zone under it (at or
+        // below the value) washed faintly, and a dot where a close crossed.
+        if let Some(g) = data.graham
+            && g <= hi
+            && g >= lo
+        {
+            let gy = y(g);
+            cv.rect(0.0, gy, w, (plot_h - gy).max(0.0), rgba(c.graham, 0.05));
+            cv.line((0.0, gy), (w, gy), 1.4, rgba(c.graham, 0.95), Some((7.0, 5.0)));
+        }
+
         let trend = if self.rising { c.up } else { c.down };
         match data.style {
             ChartStyle::Line => {
@@ -503,6 +803,19 @@ impl Pixels<'_> {
                     let (top, bot) = (y(k.o.max(k.c)), y(k.o.min(k.c)));
                     cv.rect(x - body / 2.0, top, body, (bot - top).max(1.0), color);
                 }
+            }
+        }
+
+        // Where a close crossed Graham's value: a square on the line, green
+        // going above, red going below. Drawn over the candles.
+        if let Some(g) = data.graham.filter(|g| *g <= hi && *g >= lo) {
+            let gy = y(g);
+            for x in crate::valuation::crosses(data.candles, g) {
+                let px = cx(x.at);
+                let col = rgba(if x.up { c.up } else { c.down }, 1.0);
+                let r = 3.5 * cv.scale;
+                cv.rect(px - r, gy - r, r * 2.0, r * 2.0, rgba(c.graham, 1.0));
+                cv.rect(px - r + 1.5, gy - r + 1.5, r * 2.0 - 3.0, r * 2.0 - 3.0, col);
             }
         }
 
@@ -573,13 +886,28 @@ impl Dots {
         self.color[cell] = Some(color);
     }
 
-    /// A straight line between two dots (Bresenham).
+    /// A line with every other pair of dots left out.
+    fn dashed(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
+        let mut k = 0;
+        self.walk(x0, y0, x1, y1, |d, x, y| {
+            if k % 4 < 2 {
+                d.set(x, y, color);
+            }
+            k += 1;
+        });
+    }
+
     fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
+        self.walk(x0, y0, x1, y1, |d, x, y| d.set(x, y, color));
+    }
+
+    /// Visits every dot on a straight line between two dots (Bresenham).
+    fn walk(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, mut f: impl FnMut(&mut Self, i32, i32)) {
         let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
         let (sx, sy) = (if x0 < x1 { 1 } else { -1 }, if y0 < y1 { 1 } else { -1 });
         let (mut x, mut y, mut err) = (x0, y0, dx + dy);
         loop {
-            self.set(x, y, color);
+            f(self, x, y);
             if x == x1 && y == y1 {
                 break;
             }
@@ -630,6 +958,11 @@ mod tests {
             band: c,
             vol_up: c,
             vol_down: c,
+            fib: c,
+            channel: c,
+            cone: c,
+            graham: c,
+            paper: c,
         }
     }
 
@@ -656,6 +989,10 @@ mod tests {
             ma_slow: None,
             bands: None,
             boxes: &[],
+            projected: &[],
+            marks: &[],
+            graham: None,
+            future: 0,
             x_labels: vec![(0, "Jan 01".into()), (29, "Jan 30".into())],
             price_label: |p| format!("{p:.2}"),
             reveal: 1.0,
@@ -708,6 +1045,18 @@ mod tests {
             .map(|b| DarvasBox { start: b.start.max(from) - from, end: b.end - from, ..b })
             .collect();
         let shown = &candles[from..];
+        let projected: Vec<Projected> = studies::outlook(&candles, &studies::darvas(&candles))
+            .unwrap()
+            .boxes
+            .into_iter()
+            .map(|b| Projected { start: b.start - from, end: b.end - from, ..b })
+            .collect();
+        let mut marks = Vec::new();
+        for th in crate::theories::Theory::ALL {
+            marks.extend(th.marks(&candles, from, 30));
+        }
+        marks.iter_mut().for_each(|m| m.shift(from as f64));
+        let future = projected.iter().map(|b| b.end + 1 - shown.len()).max().unwrap_or(0).max(30);
         let data = ChartData {
             candles: shown,
             style: ChartStyle::Candles,
@@ -715,6 +1064,10 @@ mod tests {
             ma_slow: Some(&slow),
             bands: Some(&bands),
             boxes: &boxes,
+            projected: &projected,
+            marks: &marks,
+            graham: Some(shown[shown.len() / 2].c),
+            future,
             x_labels: vec![(0, "Jan 01".into()), (199, "Jul 19".into())],
             price_label: |p| format!("{p:.2}"),
             reveal: 1.0,
@@ -736,6 +1089,11 @@ mod tests {
             band: dark(96, 96, 120),
             vol_up: dark(34, 96, 66),
             vol_down: dark(118, 46, 46),
+            fib: dark(226, 182, 96),
+            channel: dark(196, 198, 206),
+            cone: dark(134, 146, 190),
+            graham: dark(112, 136, 255),
+            paper: dark(15, 17, 20),
         };
         render(&data, &colors, area, &mut buf, Some(&gfx));
         let pics = gfx.take();
@@ -753,6 +1111,42 @@ mod tests {
             img.draw_pixmap(0, 0, p.pixmap.as_ref(), &Default::default(), tiny_skia::Transform::identity(), None);
             img.save_png(format!("{dir}/chart-pixels.png")).unwrap();
         }
+    }
+
+    #[test]
+    fn text_chart_shows_projections_theories_and_graham() {
+        use crate::studies;
+        let candles: Vec<Candle> = (0..300)
+            .map(|i| {
+                let f = i as f64;
+                let base = 100.0 + f * 0.01 + (f * 0.09).sin() * 8.0;
+                Candle { t: i, o: base - 0.5, c: base + 0.5, h: base + 1.5, l: base - 1.5, v: 1000.0 }
+            })
+            .collect();
+        let projected = studies::outlook(&candles, &studies::darvas(&candles)).unwrap().boxes;
+        let mut marks = crate::theories::Theory::Levels.marks(&candles, 0, 20);
+        marks.extend(crate::theories::Theory::Cone.marks(&candles, 0, 20));
+        let data = ChartData {
+            candles: &candles,
+            style: ChartStyle::Candles,
+            ma_fast: None,
+            ma_slow: None,
+            bands: None,
+            boxes: &[],
+            projected: &projected,
+            marks: &marks,
+            graham: Some(101.0),
+            future: 40,
+            x_labels: vec![],
+            price_label: |p| format!("{p:.2}"),
+            reveal: 1.0,
+        };
+        let s = screen(&data, 120, 30);
+        println!("{s}");
+        assert!(s.contains("projected"), "the future is marked");
+        assert!(s.contains("Graham value") && (s.contains('▲') || s.contains('▼')), "line and crosses");
+        assert!(s.contains("support ×") || s.contains("resistance ×"), "level labels");
+        assert!(s.contains('%'), "odds on the projected boxes");
     }
 
     #[test]

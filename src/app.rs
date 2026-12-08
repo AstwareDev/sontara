@@ -220,6 +220,8 @@ pub struct App {
     pub oil: Option<OilView>,
     /// Fuel stocks, strategic reserves and hub stocks.
     pub oil_data: Option<Cached<oil::Report>>,
+    /// The AAA bond yield, for Graham's value.
+    pub bond: Option<Cached<crate::data::bonds::BondYield>>,
     /// Order book and recent trades for the open ticker.
     pub flow: OrderFlow,
     /// State of the crypto order book connection.
@@ -533,6 +535,10 @@ fn chart_fresh_for(range: Range) -> Duration {
 const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 /// The oil sources update daily or weekly; once an hour is plenty.
 const OIL_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
+/// FRED updates the bond yield monthly.
+/// Written in the config's study list when the Graham line is hidden.
+pub const GRAHAM_OFF: &str = "graham-off";
+const BOND_FRESH_FOR: Duration = Duration::from_secs(12 * 60 * 60);
 const MOVERS_FRESH_FOR: Duration = Duration::from_secs(2 * 60);
 const FUNDAMENTALS_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 /// Reports come out a few times a year; estimates and filings move a bit
@@ -593,6 +599,7 @@ impl App {
             company: None,
             oil: None,
             oil_data: None,
+            bond: None,
             financials: HashMap::new(),
             breakdowns: HashMap::new(),
             gfx: Gfx::text(),
@@ -690,6 +697,7 @@ impl App {
             Update::Breakdown { symbol, result } => {
                 self.breakdowns.insert(symbol, Cached::new(loaded(result)));
             }
+            Update::BondYield(result) => self.bond = Some(Cached::new(loaded(result))),
             Update::Oil(result) => {
                 // A failed refresh keeps the figures already on screen.
                 let keep = result.is_err() && matches!(self.oil_data.as_ref().map(|c| &c.state), Some(Load::Ready(_)));
@@ -925,6 +933,9 @@ impl App {
         {
             self.outbox.push(Request::Fundamentals { symbol: self.ticker.clone() });
         }
+        if !crypto::is_crypto(&self.ticker) && self.study_on_graham() && due(&mut self.bond, BOND_FRESH_FOR) {
+            self.outbox.push(Request::BondYield);
+        }
     }
 
     pub fn chart_style(&self) -> ChartStyle {
@@ -933,6 +944,45 @@ impl App {
 
     pub fn study_on(&self, s: Study) -> bool {
         self.config.studies.iter().any(|k| Study::parse(k) == Some(s))
+    }
+
+    /// Graham's value line is on unless turned off with `study graham`.
+    pub fn study_on_graham(&self) -> bool {
+        !self.config.studies.iter().any(|k| k == GRAHAM_OFF)
+    }
+
+    /// Graham's value per share for the open stock, from the same inputs
+    /// as the desktop app: earnings from Finnhub or the SEC filings,
+    /// growth from the past five years (0–15%), today's AAA bond yield.
+    pub fn graham_value(&self) -> Option<f64> {
+        use crate::valuation::{GRAHAM_YIELD, clamp_growth, graham};
+        if crypto::is_crypto(&self.ticker) {
+            return None;
+        }
+        let f = match self.ticker_fundamentals() {
+            Some(Load::Ready(f)) => Some(f),
+            _ => None,
+        };
+        let fin = match self.ticker_financials() {
+            Some(Load::Ready(f)) => Some(f),
+            _ => None,
+        };
+        let eps = f.and_then(|f| f.eps_ttm).or_else(|| {
+            let q = &fin?.quarters;
+            let last4 = q.get(q.len().checked_sub(4)?..)?;
+            last4.iter().map(|p| p.eps).sum::<Option<f64>>()
+        })?;
+        let growth = f.and_then(|f| f.eps_growth_5y).or_else(|| {
+            let ys: Vec<f64> = fin?.years.iter().filter_map(|y| y.eps).collect();
+            let (first, last) = (*ys.first()?, *ys.last()?);
+            (ys.len() >= 3 && first > 0.0 && last > 0.0)
+                .then(|| ((last / first).powf(1.0 / (ys.len() - 1) as f64) - 1.0) * 100.0)
+        });
+        let y = match self.bond.as_ref().map(|c| &c.state) {
+            Some(Load::Ready(b)) => b.percent,
+            _ => GRAHAM_YIELD,
+        };
+        graham(eps, growth.map(clamp_growth).unwrap_or(5.0), y)
     }
 
     pub fn chart(&self, range: Range) -> Option<&ChartState> {
@@ -1585,8 +1635,18 @@ impl App {
                 }
                 None => self.error(format!("Unknown view \"{v}\". Use candles or line.")),
             },
+            Command::Study(s) if s == "graham" || s == "value" => {
+                let on = !self.study_on_graham();
+                if on {
+                    self.config.studies.retain(|k| k != GRAHAM_OFF);
+                } else {
+                    self.config.studies.push(GRAHAM_OFF.into());
+                }
+                self.save_config(format!("Graham value line {}.", if on { "on" } else { "off" }));
+            }
             Command::Study(s) if s == "off" || s == "none" => {
                 self.config.studies.clear();
+                self.config.studies.push(GRAHAM_OFF.into());
                 self.save_config("Chart overlays off. Signals still show under Key stats.".into());
             }
             Command::Study(s) => match Study::parse(&s) {
@@ -1600,7 +1660,9 @@ impl App {
                     }
                     self.save_config(format!("{} {}.", study.name(), if on { "on" } else { "off" }));
                 }
-                None => self.error(format!("Unknown study \"{s}\". Use box, ma, bb, or off.")),
+                None => self.error(format!(
+                    "Unknown study \"{s}\". Use box, ma, bb, sr, fib, cloud, trend, cone, graham, or off."
+                )),
             },
             Command::Supply(query, tree) => {
                 // A one-panel tab becomes the map.

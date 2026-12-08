@@ -17,7 +17,9 @@ mod ui;
 
 // The data side lives in the shared `sontara-core` crate, so the desktop app
 // can use it too. These names keep `crate::data::...` working here.
-pub(crate) use sontara_core::{config, data, names, oil, portfolio, sample, secrets, studies, supply};
+pub(crate) use sontara_core::{
+    config, data, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
+};
 
 use std::time::Duration;
 
@@ -375,6 +377,7 @@ fn check_feeds() -> Result<()> {
                 data::Update::VenueFeed(..)
                 | data::Update::VenueTicker { .. }
                 | data::Update::Oil(_)
+                | data::Update::BondYield(_)
                 | data::Update::Logo { .. },
             ) => {}
             Ok(data::Update::Book { symbol, book, source }) => {
