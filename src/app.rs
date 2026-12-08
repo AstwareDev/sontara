@@ -29,6 +29,39 @@ use crate::studies::Study;
 use crate::supply::{self, Company, Edge, Graph, Peer, TreeRow};
 use crate::tabs::Tab;
 
+/// The views the F keys switch between, in the order of the desktop dock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Dash,
+    Chart,
+    Company,
+    Energy,
+    Crypto,
+    Supply,
+    News,
+}
+
+impl View {
+    pub const ALL: [View; 7] =
+        [View::Dash, View::Chart, View::Company, View::Energy, View::Crypto, View::Supply, View::News];
+
+    pub fn from_key(n: u8) -> Option<View> {
+        View::ALL.get((n as usize).checked_sub(1)?).copied()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            View::Dash => "Dash",
+            View::Chart => "Chart",
+            View::Company => "Company",
+            View::Energy => "Energy",
+            View::Crypto => "Crypto",
+            View::Supply => "Supply",
+            View::News => "News",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Watchlist,
@@ -990,6 +1023,7 @@ impl App {
             }
             KeyCode::Tab => self.cycle_focus(1),
             KeyCode::BackTab => self.cycle_focus(-1),
+            KeyCode::F(n) if View::from_key(n).is_some() => self.go_view(View::from_key(n).unwrap()),
             _ if self.focus == Panel::Supply && self.supply.is_some() && self.on_supply_key(key) => {}
             _ if self.focus == Panel::Company && self.company.is_some() && self.on_company_key(key) => {}
             _ if self.focus == Panel::Oil && self.oil.is_some() && self.on_oil_key(key) => {}
@@ -1010,6 +1044,65 @@ impl App {
             // Just start typing: letters go straight to the command bar.
             KeyCode::Char(c) if c.is_ascii_alphanumeric() && !ctrl => self.start_typing(&c.to_string()),
             _ => {}
+        }
+    }
+
+    /// Which view this tab shows, for the F-key bar.
+    pub fn current_view(&self) -> View {
+        if self.oil.is_some() {
+            View::Energy
+        } else if self.company.is_some() {
+            View::Company
+        } else if self.supply.is_some() {
+            View::Supply
+        } else if self.solo == Some(Panel::Chart) {
+            View::Chart
+        } else if self.solo == Some(Panel::News) {
+            View::News
+        } else if self.solo == Some(Panel::Book) {
+            View::Crypto
+        } else {
+            View::Dash
+        }
+    }
+
+    /// F1 to F7: switch this tab to a view, like the desktop app's dock.
+    pub fn go_view(&mut self, v: View) {
+        let one_panel = |app: &mut App, p: Panel| {
+            app.supply = None;
+            app.company = None;
+            app.oil = None;
+            app.solo = Some(p);
+            app.focus = p;
+        };
+        match v {
+            View::Dash => self.run("dashboard"),
+            View::Chart => one_panel(self, Panel::Chart),
+            View::Company => {
+                self.solo = None;
+                // Company pages are for stocks: from a coin, the first stock watched.
+                let stock = self.config.watchlist.iter().find(|s| !crypto::is_crypto(s)).cloned();
+                match stock.filter(|_| crypto::is_crypto(&self.ticker)) {
+                    Some(s) => self.run(&format!("company {s}")),
+                    None => self.run("company"),
+                }
+            }
+            View::Energy => {
+                self.solo = None;
+                self.run("oil");
+            }
+            View::Crypto => {
+                one_panel(self, Panel::Book);
+                if !crypto::is_crypto(&self.ticker) {
+                    self.run("crypto BTC");
+                }
+            }
+            View::Supply => {
+                self.solo = None;
+                // A coin has no suppliers: show the AI chip chain instead.
+                self.run(if crypto::is_crypto(&self.ticker) { "supply NVDA" } else { "supply" });
+            }
+            View::News => one_panel(self, Panel::News),
         }
     }
 

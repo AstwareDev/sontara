@@ -6,8 +6,8 @@
 import * as fmt from "./format.js";
 
 const MONO = '11px "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace';
-const GRID = "#17162a";
-const AXIS = "#8a86a3";
+const GRID = "#1a1d24";
+const AXIS = "#8b909a";
 
 /**
  * spec = {
@@ -76,7 +76,7 @@ export function miniChart(spec) {
     }
     if (!isFinite(lo) || !isFinite(hi)) {
       g.fillStyle = AXIS;
-      g.font = '12px "Jost", system-ui, sans-serif';
+      g.font = '12px "Instrument Sans", system-ui, sans-serif';
       g.fillText("Not reported.", 8, 20);
       return;
     }
@@ -119,7 +119,7 @@ export function miniChart(spec) {
     }
     g.textAlign = "left";
     if (lo < 0 && hi > 0) {
-      g.strokeStyle = "#2c2a40";
+      g.strokeStyle = "#2c323e";
       g.beginPath();
       g.moveTo(left, Math.round(yOf(0)) + 0.5);
       g.lineTo(W, Math.round(yOf(0)) + 0.5);
@@ -128,7 +128,7 @@ export function miniChart(spec) {
 
     // The hovered period.
     if (hover != null) {
-      g.fillStyle = "rgba(154, 134, 255, 0.07)";
+      g.fillStyle = "rgba(112, 136, 255, 0.07)";
       g.fillRect(left + slot * hover, top - 2, slot, bottom - top + 4);
     }
 
@@ -139,7 +139,7 @@ export function miniChart(spec) {
     const every = Math.max(1, Math.ceil(lw / slot));
     for (let i = n - 1; i >= 0; i -= every) {
       const w = g.measureText(spec.labels[i]).width;
-      g.fillStyle = i === hover ? "#e0deee" : AXIS;
+      g.fillStyle = i === hover ? "#eeece7" : AXIS;
       g.fillText(spec.labels[i], Math.max(0, Math.min(W - w, xOf(i) - w / 2)), H - 5);
     }
 
@@ -192,7 +192,7 @@ export function miniChart(spec) {
         g.stroke();
         s.values.forEach((v, i) => {
           if (v == null) return;
-          g.fillStyle = i === hover ? s.color : "#0a0a0f";
+          g.fillStyle = i === hover ? s.color : "#0f1114";
           g.strokeStyle = s.color;
           g.lineWidth = 1.4;
           g.beginPath();
@@ -206,7 +206,7 @@ export function miniChart(spec) {
     // The reference line.
     if (spec.ref) {
       const y = Math.round(yOf(spec.ref.value)) + 0.5;
-      g.strokeStyle = "rgba(224, 222, 238, 0.45)";
+      g.strokeStyle = "rgba(238, 236, 231, 0.45)";
       g.setLineDash([4, 4]);
       g.lineWidth = 1;
       g.beginPath();
@@ -226,7 +226,7 @@ export function miniChart(spec) {
         const v = spec.above.values[i];
         if (v == null) continue;
         const good = spec.above.downGood ? v < 0 : v > 0;
-        g.fillStyle = Math.abs(v) < 0.5 ? AXIS : good ? "#26d07c" : "#ff5c66";
+        g.fillStyle = Math.abs(v) < 0.5 ? AXIS : good ? "#3acf85" : "#ff6b6b";
         const t = (v > 0 ? "+" : "") + v.toFixed(0) + "%";
         const w = g.measureText(t).width;
         g.fillText(t, xOf(i) - w / 2, 9);

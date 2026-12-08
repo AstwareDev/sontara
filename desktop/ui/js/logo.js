@@ -62,10 +62,10 @@ export function fillLogos(root) {
   });
 }
 
-// A steady tint per ticker for the letter badge, kept in the violet family
-// (never cyan): hues 230 to 330.
+// A steady tint per ticker for the letter badge, kept in the signal blue
+// to violet family (never cyan): hues 225 to 285.
 function hue(s) {
   let h = 0;
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return 230 + (h % 100);
+  return 225 + (h % 60);
 }
