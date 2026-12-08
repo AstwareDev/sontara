@@ -57,6 +57,8 @@ fn run() -> anyhow::Result<()> {
             commands::company,
             commands::watch_add,
             commands::watch_remove,
+            commands::watch_add_many,
+            commands::watch_remove_many,
             commands::watch_move,
             commands::set_studies,
             commands::set_chart_style,

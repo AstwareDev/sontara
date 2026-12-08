@@ -17,7 +17,7 @@ mod ui;
 
 // The data side lives in the shared `sontara-core` crate, so the desktop app
 // can use it too. These names keep `crate::data::...` working here.
-pub(crate) use sontara_core::{config, data, oil, portfolio, sample, secrets, studies, supply};
+pub(crate) use sontara_core::{config, data, names, oil, portfolio, sample, secrets, studies, supply};
 
 use std::time::Duration;
 
@@ -134,6 +134,7 @@ fn main() -> Result<()> {
     app.gfx.refresh_cell_size();
     app.anim = anim::Anim::new(anim::Anim::wanted(app.config.animations, std::env::var("SONTARA_ANIMATIONS").ok()));
     app.round_tabs = round_tabs(|k| std::env::var(k).ok());
+    app.nerd_icons = nerd_icons(|k| std::env::var(k).ok());
     // The main window remembers its tabs; windows opened for one tab don't.
     let main_window = args.is_empty();
     if main_window && !app.config.tabs.is_empty() {
@@ -370,7 +371,12 @@ fn check_feeds() -> Result<()> {
             }
             Ok(data::Update::Feed(feed, state)) => println!("  {} feed: {state:?}", feed.name()),
             Ok(data::Update::BookFeed(state)) => println!("  order book feed: {state:?}"),
-            Ok(data::Update::VenueFeed(..) | data::Update::VenueTicker { .. } | data::Update::Oil(_)) => {}
+            Ok(
+                data::Update::VenueFeed(..)
+                | data::Update::VenueTicker { .. }
+                | data::Update::Oil(_)
+                | data::Update::Logo { .. },
+            ) => {}
             Ok(data::Update::Book { symbol, book, source }) => {
                 if !book_seen {
                     book_seen = true;
@@ -530,6 +536,17 @@ fn round_tabs(env: impl Fn(&str) -> Option<String>) -> bool {
     }
 }
 
+/// Icons in the palette come from the Nerd Font symbols, which WezTerm
+/// bundles; elsewhere plain Unicode stands in. `SONTARA_ICONS=nerd` or
+/// `plain` overrides the guess (for a terminal with a Nerd Font set up).
+fn nerd_icons(env: impl Fn(&str) -> Option<String>) -> bool {
+    match env("SONTARA_ICONS").as_deref() {
+        Some("nerd" | "1" | "on") => true,
+        Some("plain" | "0" | "off") => false,
+        _ => env("TERM_PROGRAM").is_some_and(|v| v == "WezTerm") || env("WEZTERM_PANE").is_some(),
+    }
+}
+
 fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub, main_window: bool) -> Result<()> {
     let mut screen = graphics::Screen::new(app.gfx.protocol, ui::background(&app.config.theme));
     let result = run_loop(terminal, &mut app, hub, &mut screen);
@@ -538,6 +555,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, mut app: App, hub: &data::Hub, m
         let mut config = config::Config::load().unwrap_or_else(|_| app.config.clone());
         config.tabs = app.session();
         config.active_tab = app.active;
+        config.recent = app.config.recent.clone();
         let _ = config.save();
     }
     // Leave no pictures behind on the way out.
@@ -651,7 +669,7 @@ mod tests {
             _ => fallback.into(),
         };
         let mut out = String::from(
-            "<html><head><meta charset='utf-8'></head><body style='background:#040407;margin:0'><div style='position:relative;margin:8px;font:15px/1.15 \"DejaVu Sans Mono\",monospace'><pre style='font:inherit;color:#dadad4;margin:0'>",
+            "<html><head><meta charset='utf-8'></head><body style='background:#040407;margin:0'><div style='position:relative;margin:8px;font:15px/1.15 \"DejaVu Sans Mono\",\"Symbols Nerd Font Mono\",monospace'><pre style='font:inherit;color:#dadad4;margin:0'>",
         );
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
@@ -1194,6 +1212,67 @@ mod tests {
         let _ = render_named("ui-light", 170, 45, &mut light);
         let mut small = setup("dark");
         let _ = render_named("ui-small", 100, 30, &mut small);
+    }
+
+    /// The command palette in its states, with Nerd Font icons and logos:
+    /// `SONTARA_SNAPSHOT=dir SONTARA_LOGOS=dir-of-PNGs cargo test palette_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn palette_preview() {
+        use crate::data::{Feed, FeedState, Source, Update};
+        use std::time::{Duration, Instant};
+        let mut app = App::new(Config::default());
+        app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+        app.gfx.cell = (9, 17);
+        app.nerd_icons = true;
+        app.on_update(Update::Feed(Feed::Stocks, FeedState::Live(Source::Alpaca)));
+        app.on_update(Update::Feed(Feed::Crypto, FeedState::Live(Source::Binance)));
+        for (sym, p, c) in [
+            ("AAPL", 231.42, 0.84),
+            ("MSFT", 512.10, -0.41),
+            ("NVDA", 181.20, 2.31),
+            ("TSLA", 402.55, -3.12),
+            ("AMZN", 226.80, 1.05),
+            ("SPY", 668.30, 0.22),
+            ("AMD", 162.75, 1.94),
+            ("TSM", 289.10, 0.67),
+            ("BTC", 97_412.0, 1.12),
+            ("ETH", 3612.0, 1.41),
+        ] {
+            app.on_update(Update::Quote { symbol: sym.into(), price: p, change_pct: c, source: Source::Alpaca });
+        }
+        if let Ok(dir) = std::env::var("SONTARA_LOGOS") {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let sym = e.path().file_stem().unwrap().to_string_lossy().to_string();
+                let bytes = std::fs::read(e.path()).unwrap();
+                let logo = data::logos::Logo { mime: "image/png", bytes, from: "test" };
+                app.on_update(Update::Logo { symbol: sym, logo: Some(logo) });
+            }
+        }
+        app.config.recent = vec!["AMD".into(), "TSM".into()];
+        app.run("nvda");
+        let open = |app: &mut App, text: &str| {
+            app.close_palette();
+            app.start_typing(text);
+            app.palette_at = Instant::now() - Duration::from_secs(1);
+        };
+        open(&mut app, "");
+        let _ = render_named("palette-start", 170, 45, &mut app);
+        let _ = render_named("palette-start", 170, 45, &mut app);
+        open(&mut app, "aapl amd tsm");
+        let _ = render_named("palette-several", 170, 45, &mut app);
+        open(&mut app, "apple");
+        let _ = render_named("palette-company", 170, 45, &mut app);
+        open(&mut app, "");
+        app.palette_cat = palette::Cat::Crypto;
+        let _ = render_named("palette-crypto", 170, 45, &mut app);
+        open(&mut app, "");
+        app.palette_sub = Some("NVDA".into());
+        let _ = render_named("palette-actions", 170, 45, &mut app);
+        app.nerd_icons = false;
+        app.gfx = graphics::Gfx::text();
+        open(&mut app, "chart");
+        let _ = render_named("palette-text", 170, 45, &mut app);
     }
 
     /// Frames of the tabs and palette moving, for a preview GIF:

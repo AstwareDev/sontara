@@ -10,7 +10,11 @@ const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) / 1.15;
 
 const BASE = { AAPL: 231.4, MSFT: 438.2, NVDA: 142.6, TSLA: 352.1, AMZN: 214.8, SPY: 604.3, BTC: 96420, ETH: 3612, SOL: 238.4 };
-const NAMES = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" };
+const NAMES = {
+  BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", AAPL: "Apple", MSFT: "Microsoft", NVDA: "Nvidia", TSLA: "Tesla",
+  AMZN: "Amazon", SPY: "S&P 500 fund (SPDR)", AMD: "Advanced Micro Devices (AMD)", TSM: "Taiwan Semiconductor (TSMC)",
+  GOOGL: "Alphabet (Google) class A", META: "Meta Platforms (Facebook)", PLTR: "Palantir",
+};
 const CRYPTO = ["BTC", "ETH", "SOL", "XRP", "DOGE"];
 const VENUES = [
   ["Binance", "BIN"], ["Coinbase", "CB"], ["Kraken", "KRK"], ["OKX", "OKX"], ["Bybit", "BYB"],
@@ -223,6 +227,8 @@ export const demo = {
       }
       case "watch_add": if (!watchlist.includes(a.symbol.toUpperCase())) watchlist = [...watchlist, a.symbol.toUpperCase()]; return watchlist;
       case "watch_remove": watchlist = watchlist.filter((s) => s !== a.symbol); return watchlist;
+      case "watch_add_many": watchlist = [...watchlist, ...a.symbols.map((s) => s.toUpperCase()).filter((s) => !watchlist.includes(s))]; return watchlist;
+      case "watch_remove_many": watchlist = watchlist.filter((s) => !a.symbols.includes(s)); return watchlist;
       case "watch_move": { const l = watchlist.filter((s) => s !== a.symbol); l.splice(a.to, 0, a.symbol); watchlist = l; return watchlist; }
       case "keys":
         return [
@@ -235,7 +241,10 @@ export const demo = {
       case "hold_remove": portfolio.holdings = portfolio.holdings.filter((h) => h.symbol !== a.symbol); return portfolio;
       case "search": {
         const q = a.query.trim().toUpperCase();
-        const hits = watchlist.filter((s) => s.includes(q)).map((s) => ({ symbol: s, name: NAMES[s] || "", kind: "watchlist" }));
+        const hits = watchlist.filter((s) => s.includes(q) || (q.length > 1 && (NAMES[s] || "").toUpperCase().includes(q))).map((s) => ({ symbol: s, name: NAMES[s] || "", kind: "watchlist" }));
+        for (const [s, n] of Object.entries(NAMES)) {
+          if (q && !hits.some((h) => h.symbol === s) && (s.startsWith(q) || n.toUpperCase().split(/\W+/).some((w) => w.startsWith(q)))) hits.push({ symbol: s, name: n, kind: "stock" });
+        }
         if (q && !hits.some((h) => h.symbol === q)) hits.push({ symbol: q, name: "", kind: isCrypto(q) ? "crypto" : "ticker" });
         return hits;
       }
@@ -245,7 +254,8 @@ export const demo = {
       case "oil": return import("./demo-oil.js").then((m) => m.OIL);
       // Served from the repository root, the demo reads the real map file.
       case "world_map": return fetch("../../crates/core/src/oil/world.txt").then((r) => (r.ok ? r.text() : ""));
-      case "logo": return null;
+      // Logos for a look at the UI: put PNGs in demo-logos/ (AAPL.png …).
+      case "logo": return fetch(`demo-logos/${a.symbol}.png`).then((r) => (r.ok ? r.blob() : null)).then((b) => b && new Promise((res) => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(b); })).catch(() => null);
       default: return null;
     }
   },

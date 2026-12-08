@@ -103,20 +103,41 @@ pub fn cell_size() -> Option<(u16, u16)> {
 /// and a new picture in a slot replaces the old one in place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
-    Chart = 1,
-    SupplyLeft = 2,
-    SupplyRight = 3,
+    Chart,
+    SupplyLeft,
+    SupplyRight,
     /// For the order book panel (depth chart).
-    OrderBook = 4,
+    OrderBook,
     /// The company view: sales and profit bars, and the margin lines.
-    CompanyBars = 5,
-    CompanyMargins = 6,
+    CompanyBars,
+    CompanyMargins,
     /// The company view's third and fourth charts (pages with four).
-    CompanyThird = 7,
-    CompanyFourth = 8,
+    CompanyThird,
+    CompanyFourth,
     /// The oil view: the map and the row of tanks.
-    OilMap = 9,
-    OilTanks = 10,
+    OilMap,
+    OilTanks,
+    /// A ticker logo on row `n` of the command palette.
+    Logo(u8),
+}
+
+impl Slot {
+    /// The picture's number in the terminal (Kitty image id).
+    pub fn id(self) -> u32 {
+        match self {
+            Slot::Chart => 1,
+            Slot::SupplyLeft => 2,
+            Slot::SupplyRight => 3,
+            Slot::OrderBook => 4,
+            Slot::CompanyBars => 5,
+            Slot::CompanyMargins => 6,
+            Slot::CompanyThird => 7,
+            Slot::CompanyFourth => 8,
+            Slot::OilMap => 9,
+            Slot::OilTanks => 10,
+            Slot::Logo(n) => 100 + n as u32,
+        }
+    }
 }
 
 pub struct Picture {
@@ -190,6 +211,23 @@ impl Gfx {
             let (r, g, b) = self.paper.get();
             p.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
             Canvas { pixmap: p, scale: (self.cell.1 as f32 / 20.0).max(1.0), paper: (r, g, b) }
+        })
+    }
+
+    /// A canvas for a picture inside a popup (a logo in the palette): the
+    /// popup's own pictures are drawn even while panels under it are text.
+    pub fn canvas_on_top(&self, area: Rect, paper: (u8, u8, u8)) -> Option<Canvas> {
+        if !self.enabled() || area.width == 0 || area.height == 0 {
+            return None;
+        }
+        let w = area.width as u32 * self.cell.0 as u32;
+        let h = area.height as u32 * self.cell.1 as u32;
+        if w > 2048 || h > 2048 {
+            return None;
+        }
+        Pixmap::new(w, h).map(|mut p| {
+            p.fill(tiny_skia::Color::from_rgba8(paper.0, paper.1, paper.2, 255));
+            Canvas { pixmap: p, scale: (self.cell.1 as f32 / 20.0).max(1.0), paper }
         })
     }
 
@@ -402,6 +440,43 @@ pub fn depth_chart(canvas: &mut Canvas, bids: &[(f64, f64)], asks: &[(f64, f64)]
     }
 }
 
+/// A logo, ready to draw: decoded once and shrunk to at most 96 pixels.
+/// Only PNG logos are drawn as pictures; others get the letter badge.
+pub fn decode_logo(bytes: &[u8]) -> Option<Pixmap> {
+    let mut p = Pixmap::decode_png(bytes).ok()?;
+    // Halve step by step, so a big logo shrinks smoothly.
+    while p.width().max(p.height()) > 96 {
+        let (w, h) = ((p.width() / 2).max(1), (p.height() / 2).max(1));
+        let mut half = Pixmap::new(w, h)?;
+        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        half.draw_pixmap(0, 0, p.as_ref(), &paint, Transform::from_scale(0.5, 0.5), None);
+        p = half;
+    }
+    Some(p)
+}
+
+/// A round badge holding `logo` on a light disc (as the desktop app shows
+/// them), centred in the canvas.
+pub fn logo_badge(canvas: &mut Canvas, logo: &Pixmap) {
+    let (w, h) = (canvas.width(), canvas.height());
+    let d = w.min(h) - 2.0 * canvas.scale;
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let Some(circle) = PathBuilder::from_circle(cx, cy, d / 2.0) else { return };
+    let mut disc = Paint::default();
+    disc.set_color_rgba8(0xf4, 0xf3, 0xef, 255);
+    disc.anti_alias = true;
+    canvas.pixmap.fill_path(&circle, &disc, FillRule::Winding, Transform::identity(), None);
+    let Some(mut mask) = tiny_skia::Mask::new(canvas.pixmap.width(), canvas.pixmap.height()) else { return };
+    mask.fill_path(&circle, FillRule::Winding, true, Transform::identity());
+    // The logo fits inside the disc with a little room.
+    let inner = d * 0.74;
+    let k = inner / logo.width().max(logo.height()) as f32;
+    let (lw, lh) = (logo.width() as f32 * k, logo.height() as f32 * k);
+    let t = Transform::from_scale(k, k).post_translate(cx - lw / 2.0, cy - lh / 2.0);
+    let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+    canvas.pixmap.draw_pixmap(0, 0, logo.as_ref(), &paint, t, Some(&mask));
+}
+
 /// Sends pictures to the terminal and remembers what is on screen.
 pub struct Screen {
     protocol: Protocol,
@@ -434,7 +509,7 @@ impl Screen {
         for slot in gone {
             self.shown.remove(&slot);
             if self.protocol == Protocol::Kitty {
-                write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", slot as u32)?;
+                write!(out, "\x1b_Ga=d,d=I,i={},q=2\x1b\\", slot.id())?;
             }
             redraw = true;
         }
@@ -490,7 +565,9 @@ fn kitty(out: &mut impl Write, p: &Picture) -> io::Result<()> {
             write!(
                 out,
                 "\x1b_Ga=T,f=100,t=d,i={},p=1,c={},r={},C=1,q=2,m={more};",
-                p.slot as u32, p.rect.width, p.rect.height
+                p.slot.id(),
+                p.rect.width,
+                p.rect.height
             )?;
         } else {
             write!(out, "\x1b_Gm={more},q=2;")?;

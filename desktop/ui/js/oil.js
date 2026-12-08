@@ -157,7 +157,8 @@ export function oil(opts) {
     sel[scope] = Math.max(0, Math.min(n - 1, sel[scope] + step));
     paint(false);
   });
-  sub("oil-scope", () => f.root.offsetParent && setScope(scope === "world" ? "europe" : "world"));
+  // A scope from the command bar ("world", "europe"), or none to switch.
+  sub("oil-scope", (to) => f.root.offsetParent && setScope(to || (scope === "world" ? "europe" : "world")));
 
   let mapKey = "";
   const paint = (rebuild) => {
