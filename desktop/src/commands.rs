@@ -466,6 +466,33 @@ pub async fn logo(shared: State<'_, Shared>, symbol: String) -> Res<Option<Strin
     Ok(shared.logos.get(&shared.client, &symbol).await)
 }
 
+/// Fuel stocks, strategic reserves and hub stocks (EuroOilWatch,
+/// UKOilWatch, World Oil Monitor), read at most once an hour. A failed
+/// refresh keeps the last good figures.
+#[tauri::command]
+pub async fn oil(shared: State<'_, Shared>) -> Res<sontara_core::oil::Report> {
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(3600);
+    let cached = lock(&shared.oil).clone();
+    if let Some((at, r)) = &cached
+        && at.elapsed() < FRESH
+    {
+        return Ok(r.clone());
+    }
+    match sontara_core::oil::fetch(&shared.client).await {
+        Ok(r) => {
+            *lock(&shared.oil) = Some((std::time::Instant::now(), r.clone()));
+            Ok(r)
+        }
+        Err(e) => cached.map(|(_, r)| r).ok_or(e),
+    }
+}
+
+/// The country outlines the oil map is drawn from (see tools/worldmap.py).
+#[tauri::command]
+pub fn world_map() -> &'static str {
+    sontara_core::oil::map::SOURCE
+}
+
 /// The AAA corporate bond yield (FRED), read at most twice a day.
 #[tauri::command]
 pub async fn bond_yield(shared: State<'_, Shared>) -> Res<sontara_core::data::bonds::BondYield> {

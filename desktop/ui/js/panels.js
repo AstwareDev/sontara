@@ -11,6 +11,7 @@ import { fillLogos, logo, logoHtml } from "./logo.js";
 import { company } from "./company.js";
 import { markCursor } from "./nav.js";
 import { news } from "./news.js";
+import { oil } from "./oil.js";
 import {
   isCrypto, nameOf, needChart, needCompany, needFundamentals, needMovers, needNews, newTab, open, openView, pub,
   pushWants, quote, setRange, state, sub, toast,
@@ -570,6 +571,6 @@ export function portfolio(opts) {
   return f.root;
 }
 
-export const PANELS = { watchlist, chart, book, trades, news, stats, company, movers, portfolio };
+export const PANELS = { watchlist, chart, book, trades, news, stats, company, movers, portfolio, oil };
 
 export { inApp };

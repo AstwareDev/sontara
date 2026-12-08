@@ -450,12 +450,43 @@ their own currency, and the price ratios are left out. Many companies (Apple
 among them) give no outlook figures in their release; the view says so
 rather than leaving a gap.
 
+## Oil stocks and reserves
+
+`oil` opens a map of how much fuel each European country holds, with a row of
+oil tanks underneath; `oil world` (or ← → on the map) switches to the strategic
+reserves governments keep around the world.
+
+- **Europe**: every EU country and the UK, tinted by its average days of fuel
+  cover (safe, watch, warning, critical, as the sources rate them). Each one
+  gets a tank filled to its days against the dashed 90-day line, the EU's
+  minimum stock. The card on the right shows petrol, diesel and jet fuel one
+  by one, with tonnes held and used a month, plus the weekly stocks at the
+  ARA hub (Amsterdam–Rotterdam–Antwerp).
+- **World**: reserves as bubbles sized by barrels (China, Japan, the US,
+  Germany, France and others), a tank each, the US Strategic Petroleum
+  Reserve's fill against its 714 million barrel capacity and its last ten
+  years, and US commercial crude, gasoline and distillate stocks with the
+  weekly change.
+- ↑ ↓ pick a country (or click it on the map or a tank in the desktop app).
+  In WezTerm the map and tanks are drawn as pictures; elsewhere in Braille.
+- `sontara oil world` opens it in its own window; `sontara --check-oil` asks
+  every source once and prints what came back.
+
+The figures come from three free sources that need no key:
+[EuroOilWatch](https://eurooilwatch.com/api) (Eurostat stocks, Argus ARA
+stocks), [UKOilWatch](https://ukoilwatch.com/api) (DESNZ) and
+[World Oil Monitor](https://worldoilmonitor.com/downloads) (EIA, IEA and
+national agencies). They ask to be credited, and the screen does. They update
+daily to monthly, so Sontara asks once an hour. If one is down the others
+still show, and the footer says which failed. The map outlines are Natural
+Earth's (public domain), simplified by `tools/worldmap.py`.
+
 ## One panel per window
 
 Any panel can run on its own, full size, in its own terminal:
 
 ```sh
-sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply, company
+sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply, company, oil
 sontara dashboard TSLA  # every panel
 ```
 

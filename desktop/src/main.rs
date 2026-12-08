@@ -72,6 +72,8 @@ fn run() -> anyhow::Result<()> {
             commands::search,
             commands::logo,
             commands::bond_yield,
+            commands::oil,
+            commands::world_map,
         ])
         .run(tauri::generate_context!())?;
     Ok(())

@@ -4,7 +4,7 @@
 //   ?                      help          q (twice)   quit
 //   Tab  Shift+Tab         next or previous panel
 //   ↑ ↓  PgUp PgDn  Enter  move in a list and open the row
-//   ← →                    chart range (chart), page (company)
+//   ← →                    chart range (chart), page (company), Europe or world (oil)
 //   [  ]                   order book source (book, crypto)
 //   Ctrl+O                 SEC filings (company)
 //   Ctrl+T  Ctrl+W  Ctrl+Shift+T          new, close, reopen a tab
@@ -97,11 +97,13 @@ function onKey(e, solo) {
     case "ArrowDown": {
       done();
       const step = k === "ArrowUp" ? -1 : 1;
+      if (f === "oil") return pub("oil-move", step);
       const list = ["news", "portfolio", "company", "movers"].includes(f) ? f : "watchlist";
       return moveCursor(list, step);
     }
     case "PageUp":
     case "PageDown": {
+      if (f === "oil") return done(), pub("oil-move", k === "PageUp" ? -8 : 8);
       const list = ["news", "portfolio", "company", "movers", "watchlist"].includes(f) ? f : null;
       if (list) done(), moveCursor(list, k === "PageUp" ? -8 : 8);
       return;
@@ -119,6 +121,7 @@ function onKey(e, solo) {
         return setRange(RANGES[Math.max(0, Math.min(RANGES.length - 1, i + step))]);
       }
       if (f === "company") return done(), pub("company-page", step);
+      if (f === "oil") return done(), pub("oil-scope");
       if (f === "news") return done(), pub("news-scope");
       return;
     }

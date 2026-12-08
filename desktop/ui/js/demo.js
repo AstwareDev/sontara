@@ -242,6 +242,9 @@ export const demo = {
       case "open_window": window.open(`index.html?panel=${a.panel}${a.symbol ? "&symbol=" + a.symbol : ""}`, "_blank", "width=720,height=520"); return null;
       case "open_link": window.open(a.url, "_blank"); return null;
       case "bond_yield": return { percent: 5.31, date: "2026-11-01" };
+      case "oil": return import("./demo-oil.js").then((m) => m.OIL);
+      // Served from the repository root, the demo reads the real map file.
+      case "world_map": return fetch("../../crates/core/src/oil/world.txt").then((r) => (r.ok ? r.text() : ""));
       case "logo": return null;
       default: return null;
     }
