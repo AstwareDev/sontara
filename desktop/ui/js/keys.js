@@ -85,7 +85,7 @@ function onKey(e, solo) {
   if (ctrl || alt) return;
 
   const f = focusOn();
-  if (f === "supply" && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Enter", "Backspace", " "].includes(k)) {
+  if (f === "supply" && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Enter", "Backspace", "Escape", " "].includes(k)) {
     return done(), pub("supply-key", k);
   }
   switch (k) {
