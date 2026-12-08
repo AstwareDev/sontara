@@ -589,7 +589,7 @@ fn chart(app: &App) -> Vec<Item> {
         if line_view { "Chart as candles" } else { "Chart as a line" },
         if line_view { "view candles" } else { "view line" },
     ));
-    for s in [Study::Boxes, Study::Averages, Study::Bands] {
+    for s in Study::ALL {
         let on = app.study_on(s);
         v.push(
             Item::line(
@@ -600,9 +600,21 @@ fn chart(app: &App) -> Vec<Item> {
                 format!("study {}", s.key()),
             )
             .hint(if on { "on" } else { "" })
-            .keys("study overlay indicator framework darvas"),
+            .keys("study overlay indicator framework theory darvas ichimoku fibonacci support resistance channel"),
         );
     }
+    let on = app.study_on_graham();
+    v.push(
+        Item::line(
+            g,
+            c,
+            Icon::Study,
+            format!("{} the Graham value line", if on { "Hide" } else { "Show" }),
+            "study graham",
+        )
+        .hint(if on { "on" } else { "" })
+        .keys("study intrinsic value benjamin graham"),
+    );
     v.push(Item::line(g, c, Icon::Close, "Clear every overlay", "study off").keys("study none remove"));
     v
 }

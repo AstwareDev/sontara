@@ -185,6 +185,8 @@ pub enum Update {
     },
     /// Fuel stocks, strategic reserves and hub stocks.
     Oil(Result<crate::oil::Report, String>),
+    /// The AAA corporate bond yield, for the Graham value.
+    BondYield(Result<bonds::BondYield, String>),
     /// A ticker's logo, or None when no source has one.
     Logo {
         symbol: String,
@@ -195,6 +197,8 @@ pub enum Update {
 /// Work the UI asks the background side to do.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
+    /// The AAA corporate bond yield (FRED), for the Graham value.
+    BondYield,
     CheckAlpaca {
         key_id: String,
         secret: String,
@@ -398,6 +402,7 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                     Update::Breakdown { symbol, result }
                 }
                 Request::Oil => Update::Oil(crate::oil::fetch(&client).await),
+                Request::BondYield => Update::BondYield(bonds::aaa(&client).await),
                 Request::Logo { symbol } => {
                     let logo = logos::cached(&client, &symbol).await;
                     Update::Logo { symbol, logo }

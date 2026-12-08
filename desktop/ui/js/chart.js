@@ -6,7 +6,13 @@
 // and hovering a candle shows its numbers in a card beside it.
 //
 // For stocks, Benjamin Graham's value per share is drawn as a dashed
-// blue line, so the price can be read against it at a glance.
+// blue line, so the price can be read against it at a glance, with a
+// marker wherever a close crossed it.
+//
+// Right of the last candle is the future: projected Darvas boxes (where
+// the price would trade if it follows this chart's earlier boxes) and the
+// theories that reach ahead (the Ichimoku cloud, the trend channel, the
+// expected-range cone). All of them are guides, not forecasts.
 
 import * as fmt from "./format.js";
 
@@ -29,7 +35,22 @@ const C = {
   label: "#161920",
   graham: "#7088ff",
   grahamFill: "rgba(112, 136, 255, 0.06)",
+  fib: "#e2b660",
+  channel: "#c4c6ce",
+  cone: "#8692be",
+  future: "rgba(128, 133, 143, 0.06)",
 };
+
+/** A theory mark's colour. */
+const INK = { Support: C.up, Resistance: C.down, Fib: C.fib, CloudUp: C.up, CloudDown: C.down, Channel: C.channel, Cone: C.cone };
+const PATH = { Up: C.up, Down: C.down, Flat: C.signal };
+/** The theories that are drawn from `theories`, by study key. */
+export const THEORIES = ["sr", "fib", "cloud", "trend", "cone"];
+
+function alpha(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
 const TIME_H = 22;
 const MONO = '11px "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace';
 
@@ -63,16 +84,35 @@ export class Chart {
   set(data, opts) {
     const same = this.data && data && this.data.symbol === data.symbol && this.data.range === data.range;
     const keepView = same && this.view && this.data.candles.length === data.candles.length;
+    const before = this.data ? this.future() : 0;
     this.data = data;
     this.opts = { ...this.opts, ...opts };
-    if (!keepView) this.reset();
+    if (!keepView || this.future() !== before) this.reset();
     this.draw();
+  }
+
+  /** Bars after the last candle that something is drawn into. */
+  future() {
+    const d = this.data;
+    if (!d) return 0;
+    const n = d.candles.length;
+    const on = this.opts.studies;
+    let f = 0;
+    if (on.has("box")) for (const b of d.outlook?.boxes || []) f = Math.max(f, b.end + 1 - n);
+    for (const k of THEORIES) {
+      if (!on.has(k)) continue;
+      for (const m of d.theories?.[k] || []) {
+        const xs = m.kind === "Area" ? m.xs : [m.x0, m.x1];
+        for (const x of xs) f = Math.max(f, Math.ceil(x) + 1 - n);
+      }
+    }
+    return Math.min(f, Math.max(10, n - (d.start || 0)));
   }
 
   reset() {
     if (!this.data) return;
     const n = this.data.candles.length;
-    this.view = [Math.min(this.data.start || 0, Math.max(0, n - 10)), n];
+    this.view = [Math.min(this.data.start || 0, Math.max(0, n - 10)), n + this.future()];
   }
 
   /** A live price moves the last candle, so the chart never looks stale. */
@@ -97,7 +137,8 @@ export class Chart {
         const dx = (e.clientX - drag.x) * per;
         const n = this.data.candles.length;
         const w = drag.view[1] - drag.view[0];
-        let from = Math.max(-w * 0.5, Math.min(n - w * 0.5, drag.view[0] - dx));
+        const end = n + this.future();
+        let from = Math.max(-w * 0.5, Math.min(end - w * 0.5, drag.view[0] - dx));
         this.view = [from, from + w];
       }
       this.draw();
@@ -126,7 +167,7 @@ export class Chart {
         const at = a + (b - a) * f;
         const k = Math.exp(Math.sign(e.deltaY) * Math.min(Math.abs(e.deltaY), 120) * 0.0022);
         const n = this.data.candles.length;
-        const w = Math.max(12, Math.min(n * 1.2, (b - a) * k));
+        const w = Math.max(12, Math.min((n + this.future()) * 1.2, (b - a) * k));
         this.view = [at - w * f, at - w * f + w];
         this.draw();
       },
@@ -208,6 +249,31 @@ export class Chart {
         }
       }
     }
+    const fut = this.future();
+    const lastX = n - 1 + fut;
+    const seen = (x) => x >= vf - 1 && x <= vt + 1 && x <= lastX;
+    if (this.opts.studies.has("box")) {
+      for (const b of d.outlook?.boxes || []) {
+        if (b.end >= vf && b.start <= vt && b.start <= lastX) {
+          lo = Math.min(lo, b.bottom);
+          hi = Math.max(hi, b.top);
+        }
+      }
+    }
+    const marks = THEORIES.filter((k) => this.opts.studies.has(k)).flatMap((k) => d.theories?.[k] || []);
+    for (const m of marks) {
+      if (m.kind === "Area") {
+        m.xs.forEach((x, k) => {
+          if (seen(x)) {
+            lo = Math.min(lo, m.bottom[k]);
+            hi = Math.max(hi, m.top[k]);
+          }
+        });
+      } else if (m.kind === "Line" && (seen(m.x0) || seen(m.x1) || (m.x0 < vf && m.x1 > vt))) {
+        lo = Math.min(lo, m.y0, m.y1);
+        hi = Math.max(hi, m.y0, m.y1);
+      }
+    }
     // Graham's value joins the scale when it is near the price; when it is
     // far off, a marker at the edge points to it instead.
     const gv = this.opts.graham?.value;
@@ -264,6 +330,46 @@ export class Chart {
     g.rect(0, 0, pw, H - TIME_H);
     g.clip();
 
+    // The future: a faint wash right of today, and a label.
+    const nowX = xOf(n - 1) + step / 2;
+    if (fut > 0 && nowX < pw) {
+      g.fillStyle = C.future;
+      g.fillRect(nowX, 0, pw - nowX, priceBottom + 4);
+      g.strokeStyle = "rgba(128, 133, 143, 0.45)";
+      g.setLineDash([3, 4]);
+      g.beginPath();
+      g.moveTo(Math.round(nowX) + 0.5, top - 10);
+      g.lineTo(Math.round(nowX) + 0.5, priceBottom + 4);
+      g.stroke();
+      g.setLineDash([]);
+      g.font = '10.5px "Instrument Sans", system-ui, sans-serif';
+      g.fillStyle = C.axis;
+      g.textBaseline = "bottom";
+      const label = pw - nowX > 150 ? "PROJECTED · a guide, not a forecast" : "PROJECTED";
+      g.fillText(label, nowX + 6, priceBottom);
+    }
+
+    // Areas: the Ichimoku cloud and the expected-range cone.
+    for (const m of marks) {
+      if (m.kind !== "Area") continue;
+      const idx = m.xs.map((x, k) => k).filter((k) => m.xs[k] <= lastX);
+      if (idx.length < 2) continue;
+      const col = INK[m.ink];
+      g.fillStyle = alpha(col, m.ink === "Cone" ? 0.07 : 0.12);
+      g.beginPath();
+      idx.forEach((k, j) => (j ? g.lineTo : g.moveTo).call(g, xOf(m.xs[k]), yOf(m.top[k])));
+      for (let j = idx.length - 1; j >= 0; j--) g.lineTo(xOf(m.xs[idx[j]]), yOf(m.bottom[idx[j]]));
+      g.closePath();
+      g.fill();
+      g.strokeStyle = alpha(col, 0.4);
+      g.lineWidth = 1;
+      for (const key of ["top", "bottom"]) {
+        g.beginPath();
+        idx.forEach((k, j) => (j ? g.lineTo : g.moveTo).call(g, xOf(m.xs[k]), yOf(m[key][k])));
+        g.stroke();
+      }
+    }
+
     // Bollinger bands.
     if (this.opts.studies.has("bb")) {
       const pts = [];
@@ -298,12 +404,28 @@ export class Chart {
         const x1 = xOf(b.end) + step / 2;
         const y0 = yOf(b.top);
         const y1 = yOf(b.bottom);
+        // True Darvas boxes (their top was a new high) are solid; plain
+        // trading ranges are dotted.
         g.fillStyle = C.boxFill;
         g.fillRect(x0, y0, x1 - x0, y1 - y0);
         g.strokeStyle = C.boxLine;
         g.lineWidth = 1;
+        if (b.new_high === false) g.setLineDash([2, 3]);
         g.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(x1 - x0), Math.round(y1 - y0));
-        if (b.broke) {
+        g.setLineDash([]);
+        if (b.broke && b.failed) {
+          // A false breakout: a small grey cross where it slipped back in.
+          const x = xOf(b.end);
+          const y = b.broke === "Up" ? y0 - 7 : y1 + 7;
+          g.strokeStyle = C.axis;
+          g.lineWidth = 1.4;
+          g.beginPath();
+          g.moveTo(x - 3, y - 3);
+          g.lineTo(x + 3, y + 3);
+          g.moveTo(x + 3, y - 3);
+          g.lineTo(x - 3, y + 3);
+          g.stroke();
+        } else if (b.broke) {
           const up = b.broke === "Up";
           const x = xOf(b.end);
           const y = up ? y0 - 7 : y1 + 7;
@@ -315,6 +437,72 @@ export class Chart {
           g.closePath();
           g.fill();
         }
+      }
+    }
+
+    // Projected boxes: dashed outlines in the colour of their path, the
+    // likelier side brighter, the second step fainter; each says how
+    // often boxes in this chart went that way.
+    this.projHit = [];
+    if (this.opts.studies.has("box")) {
+      for (const b of d.outlook?.boxes || []) {
+        if (b.start > lastX) continue;
+        const x0 = xOf(b.start) - step / 2;
+        const x1 = xOf(Math.min(b.end, lastX)) + step / 2;
+        const y0 = yOf(b.top);
+        const y1 = yOf(b.bottom);
+        const col = PATH[b.path];
+        const strength = b.step > 1 ? 0.35 : b.odds != null ? 0.45 + 0.5 * b.odds : 0.75;
+        g.fillStyle = alpha(col, 0.03 + 0.07 * strength);
+        g.fillRect(x0, y0, x1 - x0, y1 - y0);
+        g.strokeStyle = alpha(col, strength);
+        g.lineWidth = 1.2;
+        g.setLineDash([5, 4]);
+        g.strokeRect(Math.round(x0) + 0.5, Math.round(y0) + 0.5, Math.round(x1 - x0), Math.round(y1 - y0));
+        g.setLineDash([]);
+        if (b.odds != null && x1 - x0 > 34 && y1 - y0 > 14) {
+          const label = `${b.path === "Up" ? "↑" : b.path === "Down" ? "↓" : ""} ${Math.round(b.odds * 100)}%`;
+          g.font = '600 11px "Instrument Sans", system-ui, sans-serif';
+          g.fillStyle = alpha(col, Math.min(1, strength + 0.2));
+          g.textBaseline = b.path === "Down" ? "bottom" : "top";
+          g.fillText(label, x0 + 6, b.path === "Down" ? y1 - 4 : y0 + 4);
+        }
+        this.projHit.push({ b, x0, x1, y0, y1 });
+      }
+    }
+
+    // Theory lines: support and resistance, Fibonacci, the trend channel.
+    g.font = '10.5px "Instrument Sans", system-ui, sans-serif';
+    const labelled = []; // [x, y] of labels drawn, so close ones don't pile up
+    for (const m of marks) {
+      if (m.kind !== "Line") continue;
+      let { x0, y0, x1, y1 } = m;
+      if (x0 > lastX) continue;
+      if (x1 > lastX && x1 !== x0) {
+        y1 = y0 + ((y1 - y0) * (lastX - x0)) / (x1 - x0);
+        x1 = lastX;
+      }
+      const col = INK[m.ink];
+      if (x0 !== x1 || y0 !== y1) {
+        g.strokeStyle = alpha(col, m.ink === "Fib" ? 0.7 : 0.85);
+        g.lineWidth = m.ink === "Channel" && !m.dashed ? 1.3 : 1;
+        g.setLineDash(m.dashed ? [5, 4] : []);
+        g.beginPath();
+        g.moveTo(xOf(x0), yOf(y0));
+        g.lineTo(xOf(x1), yOf(y1));
+        g.stroke();
+        g.setLineDash([]);
+      }
+      if (m.label) {
+        const t = m.ink === "Fib" ? `${m.label} ${fmt.price(y1)}` : m.label;
+        const tw = g.measureText(t).width;
+        const lx = Math.min(pw - tw - 4, xOf(x1) - tw - 2);
+        const ly = yOf(y1) - 2;
+        if (labelled.some(([x, y]) => Math.abs(y - ly) < 11 && Math.abs(x - lx) < 90)) continue;
+        labelled.push([lx, ly]);
+        g.fillStyle = alpha(col, 0.95);
+        g.textBaseline = "bottom";
+        g.fillText(t, lx, ly);
       }
     }
 
@@ -408,6 +596,27 @@ export class Chart {
         g.fillStyle = C.graham;
         g.textBaseline = "bottom";
         g.fillText("Graham value", 8, y - 3);
+        // Where a close crossed it: green going above, red going below.
+        const crosses = grahamCrosses(cs, gv);
+        this.crossAt = new Map(crosses.map((c) => [c.at, c.up]));
+        for (const c of crosses) {
+          if (c.at < i0 || c.at >= i1) continue;
+          const x = xOf(c.at);
+          g.fillStyle = "#0b0d12";
+          g.beginPath();
+          g.arc(x, y, 5, 0, Math.PI * 2);
+          g.fill();
+          g.strokeStyle = C.graham;
+          g.lineWidth = 1.2;
+          g.stroke();
+          g.fillStyle = c.up ? C.up : C.down;
+          g.beginPath();
+          g.moveTo(x - 3, c.up ? y + 1.8 : y - 1.8);
+          g.lineTo(x + 3, c.up ? y + 1.8 : y - 1.8);
+          g.lineTo(x, c.up ? y - 2.4 : y + 2.4);
+          g.closePath();
+          g.fill();
+        }
       }
     }
     g.restore();
@@ -464,7 +673,9 @@ export class Chart {
       g.fillText(tl, tx + 6, H - TIME_H / 2);
     }
     this.renderLegend(cs[n - 1], n - 1);
-    if (hv && hv.x < pw && hv.y < H - TIME_H) this.renderTip(hi_, xOf(hi_), hv, pw, H);
+    const proj = hv && hv.x > nowX && (this.projHit || []).find((p) => hv.x >= p.x0 && hv.x <= p.x1 && hv.y >= p.y0 && hv.y <= p.y1);
+    if (proj) this.renderProjTip(proj, hv, pw, H);
+    else if (hv && hv.x < pw && hv.y < H - TIME_H) this.renderTip(hi_, xOf(hi_), hv, pw, H);
     else this.tip.style.display = "none";
   }
 
@@ -496,6 +707,8 @@ export class Chart {
     if (gv > 0) {
       const gap = (c.c / gv - 1) * 100;
       h += `<div class="tsep"></div>` + row(`<i style="background:${C.graham}"></i>Graham`, `${fmt.price(gv)} <span class="${gap > 0 ? "down" : "up"}">${gap >= 0 ? "+" : ""}${gap.toFixed(0)}%</span>`);
+      const crossed = this.crossAt?.get(i);
+      if (crossed != null) h += `<div class="tnote ${crossed ? "up" : "down"}">Closed ${crossed ? "above" : "below"} Graham's value</div>`;
     }
     const tip = this.tip;
     tip.innerHTML = h;
@@ -507,6 +720,32 @@ export class Chart {
     if (left + tw > pw - 4) left = x - tw - 16;
     left = Math.max(4, left);
     let topY = Math.max(30, Math.min(H - TIME_H - th - 4, hv.y - th / 2));
+    tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(topY)}px)`;
+  }
+
+  /** A projected box: what it assumes, and how often that happened here. */
+  renderProjTip({ b }, hv, pw, H) {
+    const o = this.data.outlook;
+    const row = (k, v, cls = "") => `<div class="tr"><span class="tk">${k}</span><span class="tv num ${cls}">${v}</span></div>`;
+    const what = { Up: "If it breaks out upward", Down: "If it breaks down", Flat: b.step === 1 && b.start >= this.data.candles.length - 1 ? "If it stays in its box" : "A typical box from here" }[b.path];
+    let h = `<div class="th"><span>${b.step > 1 ? "The step after" : what}</span>${b.odds != null ? `<span class="num ${b.path === "Up" ? "up" : "down"}">${Math.round(b.odds * 100)}%</span>` : ""}</div>`;
+    h += row("Box", `${fmt.price(b.bottom)} – ${fmt.price(b.top)}`);
+    h += row("Length", `about ${b.end - b.start} bars`);
+    if (o) {
+      h += `<div class="tsep"></div>`;
+      if (o.finished) h += row("Boxes here", `${o.ups} of ${o.finished} broke up`);
+      if (o.judged) h += row("Breakouts", `${o.reached} of ${o.judged} reached a box higher`);
+      h += row("Typical box", `${(o.height * 100).toFixed(1)}% tall, ${o.bars} bars`);
+    }
+    h += `<div class="tnote">A guide from this chart's own boxes, not a forecast.</div>`;
+    const tip = this.tip;
+    tip.innerHTML = h;
+    tip.style.display = "block";
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    let left = hv.x - tw - 16;
+    if (left < 4) left = Math.min(pw - tw - 4, hv.x + 16);
+    const topY = Math.max(30, Math.min(H - TIME_H - th - 4, hv.y - th / 2));
     tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(topY)}px)`;
   }
 
@@ -529,6 +768,17 @@ export class Chart {
     }
     this.legend.innerHTML = h;
   }
+}
+
+/** Bars whose close is on the other side of `value` from the close before. */
+export function grahamCrosses(cs, value) {
+  const out = [];
+  for (let i = 1; i < cs.length; i++) {
+    const a = cs[i - 1].c >= value;
+    const b = cs[i].c >= value;
+    if (a !== b) out.push({ at: i, up: b });
+  }
+  return out;
 }
 
 function tag(g, x, y, text, bg, fg) {

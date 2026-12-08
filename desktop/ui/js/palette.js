@@ -163,9 +163,9 @@ function chart() {
     group: g, cat: "chart", icon: line ? "candles" : "line", label: line ? "Chart as candles" : "Chart as a line",
     run: () => { state.chartStyle = line ? "candles" : "line"; call("set_chart_style", { style: state.chartStyle }); pub("chart"); },
   });
-  for (const [k, name] of [["box", "Darvas boxes"], ["ma", "50/200 day averages"], ["bb", "Bollinger bands"]]) {
+  for (const [k, name] of [["box", "Darvas boxes and projected boxes"], ["ma", "50/200 day averages"], ["bb", "Bollinger bands"], ["sr", "support and resistance"], ["fib", "Fibonacci retracement"], ["cloud", "Ichimoku cloud"], ["trend", "trend channel"], ["cone", "expected range cone"]]) {
     const on = state.studies.has(k);
-    v.push({ group: g, cat: "chart", icon: "stats", label: `${on ? "Hide" : "Show"} ${name}`, hint: on ? "on" : "", words: "study overlay indicator framework", run: () => toggleStudy(k) });
+    v.push({ group: g, cat: "chart", icon: "stats", label: `${on ? "Hide" : "Show"} ${name}`, hint: on ? "on" : "", words: "study overlay indicator framework theory trading", run: () => toggleStudy(k) });
   }
   v.push({
     group: g, cat: "chart", icon: "value", label: `${state.grahamLine ? "Hide" : "Show"} the Graham value line`, words: "study intrinsic value",
