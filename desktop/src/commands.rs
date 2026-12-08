@@ -368,8 +368,20 @@ pub async fn open_window(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Res<()> {
-    const PANELS: [&str; 10] =
-        ["chart", "book", "trades", "news", "stats", "company", "movers", "watchlist", "portfolio", "dashboard"];
+    const PANELS: [&str; 12] = [
+        "chart",
+        "book",
+        "trades",
+        "news",
+        "stats",
+        "company",
+        "movers",
+        "watchlist",
+        "portfolio",
+        "dashboard",
+        "oil",
+        "supply",
+    ];
     if !PANELS.contains(&panel.as_str()) {
         return Err(format!("unknown panel {panel}"));
     }
@@ -386,7 +398,10 @@ pub async fn open_window(
     };
     let mut b = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title(title)
-        .inner_size(if panel == "dashboard" { 1280.0 } else { 760.0 }, if panel == "dashboard" { 800.0 } else { 540.0 })
+        .inner_size(
+            if matches!(panel.as_str(), "dashboard" | "oil" | "supply") { 1280.0 } else { 760.0 },
+            if matches!(panel.as_str(), "dashboard" | "oil" | "supply") { 800.0 } else { 540.0 },
+        )
         .min_inner_size(320.0, 240.0)
         // Sontara draws its own title bar.
         .decorations(false)
@@ -485,6 +500,71 @@ pub async fn oil(shared: State<'_, Shared>) -> Res<sontara_core::oil::Report> {
         }
         Err(e) => cached.map(|(_, r)| r).ok_or(e),
     }
+}
+
+/// A company's supply chain: the curated map, plus its latest annual
+/// report (SEC EDGAR) and Finnhub's lists when they answer. Those two are
+/// read at most twice a day (a failure is tried again after ten minutes)
+/// and are asked for at the same time. `name` names a company the curated
+/// map doesn't know, from its profile.
+#[tauri::command]
+pub async fn supply(
+    shared: State<'_, Shared>,
+    symbol: String,
+    name: Option<String>,
+) -> Res<sontara_core::supply::Chain> {
+    use sontara_core::supply::{Chain, Graph};
+    use std::time::{Duration, Instant};
+    const FRESH: Duration = Duration::from_secs(12 * 3600);
+    const RETRY: Duration = Duration::from_secs(600);
+    let graph = Graph::curated();
+    let query = symbol.trim();
+    if query.is_empty() {
+        return Err("Which company? Type a ticker or a name.".into());
+    }
+    let root = match graph.find(query) {
+        Some(c) => c.id.clone(),
+        None => ticker(query)?,
+    };
+    if crypto::is_crypto(&root) {
+        return Err(format!("{root} is a coin, so it has no suppliers to map."));
+    }
+    // Private companies and foreign-only listings have no SEC filings.
+    let quote = match graph.company(&root) {
+        Some(c) => c.quote.clone(),
+        None => Some(root.clone()),
+    };
+    let fresh = |at: &Instant, ok: bool| at.elapsed() < if ok { FRESH } else { RETRY };
+    let (mut filing, mut peers) = (None, None);
+    if let Some(q) = &quote {
+        filing = lock(&shared.filings).get(q).filter(|(at, r)| fresh(at, r.is_ok())).map(|(_, r)| r.clone());
+        peers = lock(&shared.peers).get(q).filter(|(at, r)| fresh(at, r.is_ok())).map(|(_, r)| r.clone());
+        let ask_filing = filing.is_none().then(|| {
+            let (client, q, contact) = (shared.client.clone(), q.clone(), lock(&shared.config).sec_contact());
+            tauri::async_runtime::spawn(async move { sontara_core::data::edgar::fetch(&client, &q, &contact).await })
+        });
+        let ask_peers = peers.is_none().then(|| {
+            let (client, q) = (shared.client.clone(), q.clone());
+            tauri::async_runtime::spawn(async move {
+                let key = tauri::async_runtime::spawn_blocking(sontara_core::data::stocks::load_keys)
+                    .await
+                    .map(|k| k.finnhub)
+                    .unwrap_or_default();
+                sontara_core::data::supply::fetch(&client, &q, key).await
+            })
+        });
+        if let Some(h) = ask_filing {
+            let r = h.await.unwrap_or_else(|e| Err(format!("The filing reader stopped: {e}")));
+            lock(&shared.filings).insert(q.clone(), (Instant::now(), r.clone()));
+            filing = Some(r);
+        }
+        if let Some(h) = ask_peers {
+            let r = h.await.unwrap_or_else(|e| Err(format!("The Finnhub request stopped: {e}")));
+            lock(&shared.peers).insert(q.clone(), (Instant::now(), r.clone()));
+            peers = Some(r);
+        }
+    }
+    Ok(Chain::build(graph, &root, name.as_deref().unwrap_or(""), filing.as_ref(), peers.as_ref()))
 }
 
 /// The country outlines the oil map is drawn from (see tools/worldmap.py).
