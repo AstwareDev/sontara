@@ -29,12 +29,13 @@ const PAGES = [
 const QUARTERS = 12;
 
 const COL = {
-  violet: "#9a86ff",
-  up: "#26d07c",
-  down: "#ff5c66",
-  blue: "#5ca6ff",
-  amber: "#f0b050",
-  grey: "#6f6b88",
+  // The brand's categorical series, in their fixed order.
+  s1: "#6f86ff",
+  s2: "#e57a35",
+  s3: "#a57cf2",
+  up: "#3acf85",
+  down: "#ff6b6b",
+  grey: "#80858f",
 };
 
 // --------------------------------------------------------------- numbers
@@ -202,7 +203,7 @@ function head({ s, F, q }) {
     <div class="co-facts">
       <div class="co-fact"><span>Price</span><b class="num">${q ? fmt.price(q.price) : "—"}</b><em class="${q ? fmt.tone(q.change_pct) : ""}">${q ? fmt.pct(q.change_pct) + " today" : ""}</em></div>
       <div class="co-fact"><span>Market value</span><b class="num">${mcap ? fmt.money(mcap) : "—"}</b><em>${F.shares ? fmt.size(F.shares[0]) + " shares" : ""}</em></div>
-      <div class="co-fact go" data-go="market" title="How it is worked out"><span>${icon("value")} Graham value</span><b class="num violet">${m.value ? fmt.price(m.value) : "—"}</b><em class="${m.gap == null ? "" : m.gap > 0 ? "down" : "up"}">${m.gap == null ? "" : m.gap > 0 ? `price ${m.gap.toFixed(0)}% above` : `price ${(-m.gap).toFixed(0)}% below`}</em></div>
+      <div class="co-fact go" data-go="market" title="How it is worked out"><span>${icon("value")} Graham value</span><b class="num accent">${m.value ? fmt.price(m.value) : "—"}</b><em class="${m.gap == null ? "" : m.gap > 0 ? "down" : "up"}">${m.gap == null ? "" : m.gap > 0 ? `price ${m.gap.toFixed(0)}% above` : `price ${(-m.gap).toFixed(0)}% below`}</em></div>
       ${next}
     </div></div>`);
 }
@@ -238,7 +239,7 @@ function overview({ s, F, br, q }) {
     labels,
     fmt: money,
     series: [
-      { name: "Sales", color: COL.violet, values: rq.map(([, p]) => p.revenue) },
+      { name: "Sales", color: COL.s1, values: rq.map(([, p]) => p.revenue) },
       { name: "Profit", color: COL.up, values: rq.map(([, p]) => p.net) },
     ],
     above: { name: "Sales on a year before", values: rq.map(([i]) => yoy(qs, i, (p) => p.revenue)) },
@@ -248,8 +249,8 @@ function overview({ s, F, br, q }) {
     labels,
     fmt: (v) => v.toFixed(0) + "%",
     series: [
-      { name: "Gross", color: COL.violet, values: rq.map(([, p]) => margin(p, p.gross)) },
-      { name: "Operating", color: COL.blue, values: rq.map(([, p]) => margin(p, p.operating)) },
+      { name: "Gross", color: COL.s1, values: rq.map(([, p]) => margin(p, p.gross)) },
+      { name: "Operating", color: COL.s3, values: rq.map(([, p]) => margin(p, p.operating)) },
       { name: "Net", color: COL.up, values: rq.map(([, p]) => margin(p, p.net)) },
     ],
   });
@@ -362,7 +363,7 @@ function cashPage({ F }) {
     labels,
     fmt: money,
     series: [
-      { name: "From operations", color: COL.violet, values: rq.map(([, p]) => p.cash_ops) },
+      { name: "From operations", color: COL.s1, values: rq.map(([, p]) => p.cash_ops) },
       { name: "Free cash", color: COL.up, values: rq.map(([, p]) => freeCash(p)) },
     ],
   });
@@ -380,15 +381,15 @@ function cashPage({ F }) {
     labels,
     fmt: money,
     series: [
-      { name: "Buybacks", color: COL.violet, values: rq.map(([, p]) => p.buybacks) },
-      { name: "Dividends", color: COL.amber, values: rq.map(([, p]) => p.dividends) },
+      { name: "Buybacks", color: COL.s1, values: rq.map(([, p]) => p.buybacks) },
+      { name: "Dividends", color: COL.s2, values: rq.map(([, p]) => p.dividends) },
     ],
   });
   const shares = miniChart({
     kind: "lines",
     labels,
     fmt: (v) => fmt.size(v),
-    series: [{ name: "Diluted shares", color: COL.blue, values: rq.map(([, p]) => p.shares) }],
+    series: [{ name: "Diluted shares", color: COL.s3, values: rq.map(([, p]) => p.shares) }],
     above: { name: "On a year before", values: rq.map(([i]) => yoy(qs, i, (p) => p.shares)), downGood: true },
   });
 
@@ -413,7 +414,7 @@ function cashPage({ F }) {
   if (out > 0) {
     let t = bb && dv ? `${money(bb)} buying back shares and ${money(dv)} in dividends.` : bb ? `${money(bb)} buying back its own shares.` : `${money(dv)} in dividends.`;
     if (free > 0) t += ` That is ${((out / free) * 100).toFixed(0)}% of its free cash.`;
-    say.push(["Paid out", money(out), "violet", t]);
+    say.push(["Paid out", money(out), "accent", t]);
   } else say.push(["Paid out", "nothing", "dim", "No buybacks or dividends in the last year."]);
   const sg = yoy(qs, qs.length - 1, (p) => p.shares);
   if (sg != null) {
@@ -483,10 +484,10 @@ function marketPage({ s, F, q }) {
   const loading = state.charts.get(s + "|5y");
   const why = loading?.err ? `Couldn't load price history: ${fmt.esc(loading.err)}` : F.currency !== "USD" ? "Reports in another currency, so the ratios are left out." : "Loading five years of prices…";
   const ps = hasHist
-    ? miniChart({ kind: "lines", labels: v.labels, fmt: times, series: [{ name: "Price to sales", color: COL.violet, values: v.ps }], ref: psMed != null ? { value: psMed, label: `usual ${psMed.toFixed(1)}×` } : null })
+    ? miniChart({ kind: "lines", labels: v.labels, fmt: times, series: [{ name: "Price to sales", color: COL.s1, values: v.ps }], ref: psMed != null ? { value: psMed, label: `usual ${psMed.toFixed(1)}×` } : null })
     : `<div class="dim">${why}</div>`;
   const pe = hasHist
-    ? miniChart({ kind: "lines", labels: v.labels, fmt: times, series: [{ name: "Price to earnings", color: COL.blue, values: v.pe }], ref: peMed != null ? { value: peMed, label: `usual ${peMed.toFixed(1)}×` } : null })
+    ? miniChart({ kind: "lines", labels: v.labels, fmt: times, series: [{ name: "Price to earnings", color: COL.s3, values: v.pe }], ref: peMed != null ? { value: peMed, label: `usual ${peMed.toFixed(1)}×` } : null })
     : `<div class="dim">${why}</div>`;
 
   const eps = F.surprises?.length
@@ -515,11 +516,11 @@ function marketPage({ s, F, q }) {
       }),
       fmt: (x) => String(Math.round(x)),
       series: [
-        { name: "Strong buy", color: "#26d07c", values: rt.map((r) => r.strong_buy) },
-        { name: "Buy", color: "#1a8a55", values: rt.map((r) => r.buy) },
-        { name: "Hold", color: "#55526b", values: rt.map((r) => r.hold) },
-        { name: "Sell", color: "#a8424a", values: rt.map((r) => r.sell) },
-        { name: "Strong sell", color: "#ff5c66", values: rt.map((r) => r.strong_sell) },
+        { name: "Strong buy", color: "#3acf85", values: rt.map((r) => r.strong_buy) },
+        { name: "Buy", color: "#1d9460", values: rt.map((r) => r.buy) },
+        { name: "Hold", color: "#4d535e", values: rt.map((r) => r.hold) },
+        { name: "Sell", color: "#c8382f", values: rt.map((r) => r.sell) },
+        { name: "Strong sell", color: "#ff6b6b", values: rt.map((r) => r.strong_sell) },
       ],
     });
     ratings = box("What analysts say", `${tot} analysts, ${Math.round(((latest.strong_buy + latest.buy) / Math.max(1, tot)) * 100)}% say buy`, chart);

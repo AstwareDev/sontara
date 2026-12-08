@@ -81,9 +81,9 @@ pub fn draw_top_bar(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
     let y = area.y;
     let bar = Style::new().bg(t.window);
 
-    // The logo: the hairline star and the lowercase wordmark.
+    // The logo: the level mark (a tank, part full) and the wordmark.
     let mut x = area.x + 1;
-    x = put(buf, x, y, "✧", bar.fg(t.accent), right_edge);
+    x = put(buf, x, y, "◒", bar.fg(t.accent), right_edge);
     if area.width >= 50 {
         x = put(buf, x + 1, y, "sontara", bar.fg(t.text), right_edge);
     }

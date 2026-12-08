@@ -53,7 +53,7 @@ fn country_name(code: &str) -> &str {
 
 /// One colour per kind of business, so the chain reads at a glance.
 fn sector_color(s: Sector, t: &Theme) -> Color {
-    let light = t.text == Color::Black;
+    let light = matches!(t.bg, Color::Rgb(r, _, _) if r > 128);
     let (dark, lite) = match s {
         Sector::Lab => ((196, 128, 255), (120, 50, 190)),
         Sector::Cloud => ((92, 166, 255), (30, 90, 200)),

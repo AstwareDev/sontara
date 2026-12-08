@@ -6,6 +6,7 @@ import { call, inApp } from "./api.js";
 import * as fmt from "./format.js";
 import { icon, PANEL_ICON } from "./icons.js";
 import { splitter } from "./layout.js";
+import { dock } from "./dock.js";
 import { logo } from "./logo.js";
 import { openPalette } from "./palette.js";
 import { PANELS } from "./panels.js";
@@ -55,7 +56,7 @@ async function boot() {
   }
 
   const app = document.getElementById("app");
-  app.append(titlebar(), ...(soloPanel ? [] : [quoteStrip()]), viewHost(), statusbar());
+  app.append(titlebar(), ...(soloPanel ? [] : [quoteStrip()]), viewHost(), ...(soloPanel ? [] : [dock()]), statusbar());
 
   if (persist) {
     const save = () => localStorage.setItem("sontara.tabs", JSON.stringify({ tabs: state.tabs, active: state.active }));
@@ -79,7 +80,7 @@ function titlebar() {
   bar.className = "titlebar";
   bar.setAttribute("data-tauri-drag-region", "");
   bar.innerHTML = `
-    <div class="brand" data-tauri-drag-region><img src="assets/star.svg" alt="" data-tauri-drag-region><span class="word" data-tauri-drag-region>sontara</span></div>
+    <div class="brand" data-tauri-drag-region><img src="assets/mark.svg" alt="" data-tauri-drag-region><span class="word" data-tauri-drag-region>sontara</span></div>
     <div class="tabstrip"></div>
     <div class="drag-fill" data-tauri-drag-region></div>
     <div class="search" title="Search tickers, tabs and commands">${icon("search")}<span>Search</span><span class="kbd">Ctrl K</span></div>
