@@ -388,9 +388,8 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
     let now = n - 1;
     let h_at = |p: f64| p * height;
     let mut out = Vec::new();
-    let text;
     let recent = last.broke.is_none() || now - last.end <= 2 * bars;
-    match (last.broke, last.failed) {
+    let text = match (last.broke, last.failed) {
         (None, _) | (Some(_), true) if recent => {
             // Still inside (a failed breakout counts as inside).
             let (top, bottom) = (last.top, last.bottom);
@@ -417,7 +416,7 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
                 odds: Some(1.0 - p_up),
                 step: 1,
             });
-            text = format!(
+            format!(
                 "inside {}–{}; a close above {} aims for {}, below {} for {}",
                 fmt(bottom),
                 fmt(top),
@@ -425,7 +424,7 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
                 fmt(top + h),
                 fmt(bottom),
                 fmt((bottom - h).max(0.0))
-            );
+            )
         }
         (Some(dir), false) if recent => {
             // The staircase: the old ceiling becomes the new floor (or the
@@ -449,7 +448,7 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
                 out.push(Projected { start: s, end: e, top, bottom, path, odds: (step == 1).then_some(odds), step });
                 s = e;
             }
-            text = match dir {
+            match dir {
                 Break::Up => format!(
                     "broke out of {}–{}; next step {}–{}, a close back under {} undoes it",
                     fmt(last.bottom),
@@ -466,7 +465,7 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
                     fmt(last.bottom),
                     fmt(last.bottom)
                 ),
-            };
+            }
         }
         _ => {
             let h = h_at(price);
@@ -479,9 +478,9 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
                 odds: None,
                 step: 1,
             });
-            text = format!("no box lately; a typical box here is {:.0}% tall, {} bars long", height * 100.0, bars);
+            format!("no box lately; a typical box here is {:.0}% tall, {} bars long", height * 100.0, bars)
         }
-    }
+    };
     Some(Outlook { boxes: out, bars, height, ups, finished: done.len(), reached, judged, text })
 }
 
