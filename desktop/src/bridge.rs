@@ -65,6 +65,8 @@ pub struct Shared {
     pub client: reqwest::Client,
     /// The AAA bond yield for the Graham value, and when it was read.
     pub bond: Mutex<Option<(Instant, sontara_core::data::bonds::BondYield)>>,
+    /// Oil stocks and reserves, and when they were read.
+    pub oil: Mutex<Option<(Instant, sontara_core::oil::Report)>>,
     /// A config or portfolio file that could not be read, shown once.
     pub problems: Mutex<Vec<String>>,
 }
@@ -104,6 +106,7 @@ impl Shared {
             logos: crate::logos::Logos::default(),
             client: sontara_core::data::keycheck::client(),
             bond: Mutex::new(None),
+            oil: Mutex::new(None),
             problems: Mutex::new(problems),
         })
     }

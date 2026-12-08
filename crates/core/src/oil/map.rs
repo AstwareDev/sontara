@@ -143,7 +143,8 @@ impl View {
 
     /// A point in `w` × `h` from the top left.
     pub fn project(&self, lon: f32, lat: f32, w: f32, h: f32) -> (f32, f32) {
-        let lon = if lon < self.west - 10.0 { lon + 360.0 } else { lon };
+        // Only the world map wraps round the date line (Alaska's Aleutians).
+        let lon = if self.east - self.west > 300.0 && lon < self.west - 10.0 { lon + 360.0 } else { lon };
         ((lon - self.west) / (self.east - self.west) * w, (self.north - lat) / (self.north - self.south) * h)
     }
 

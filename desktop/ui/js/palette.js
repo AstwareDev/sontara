@@ -3,7 +3,7 @@
 import { call } from "./api.js";
 import * as fmt from "./format.js";
 import { openSettings } from "./settings.js";
-import { closeTab, isCrypto, newTab, open, openView, pub, pushWants, reopenTab, setRange, state, toast } from "./store.js";
+import { closeTab, isCrypto, newTab, open, openView, pub, pushWants, reopenTab, setRange, state, switchTab, toast } from "./store.js";
 
 function commands() {
   const s = state.symbol;
@@ -22,6 +22,8 @@ function commands() {
       { label: `${name} tab`, kind: "tab", run: () => openView(p) },
       { label: `${name} in a new window`, kind: "window", run: () => call("open_window", { panel: p, symbol: s }).catch(toast) },
     ]),
+    { label: "Oil stocks and reserves: map and tanks", kind: "tab", run: () => openOil() },
+    { label: "Oil stocks in a new window", kind: "window", run: () => call("open_window", { panel: "oil", symbol: s }).catch(toast) },
     { label: "Settings and API keys", kind: "app", run: () => openSettings() },
   ];
   if (s && !state.watchlist.includes(s)) {
@@ -34,6 +36,13 @@ function commands() {
     for (const v of state.venues) list.push({ label: `Order book from ${v.name}`, kind: "book", run: () => setBook(v.name.toLowerCase()) });
   }
   return list;
+}
+
+/** One oil tab is enough: go to it if there is one. */
+function openOil() {
+  const i = state.tabs.findIndex((t) => t.view === "oil");
+  if (i >= 0) switchTab(i);
+  else newTab("oil", state.symbol);
 }
 
 function setBook(from) {
