@@ -129,7 +129,7 @@ pub const SPECS: &[Spec] = &[
         name: "study",
         alias: "st",
         usage: "study bb",
-        about: "Toggle box (Darvas), ma (50/200), bb (Bollinger), or off",
+        about: "Toggle box (Darvas + projected boxes), ma, bb, sr (support/resistance), fib, cloud (Ichimoku), trend (channel), cone (expected range), graham, or off",
     },
     Spec {
         name: "supply",
@@ -280,7 +280,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         },
         Some("study") => match args.first() {
             Some(v) => Ok(Command::Study(v.to_ascii_lowercase())),
-            None => Err(ParseError("Try: study box, study ma, study bb, or study off".into())),
+            None => Err(ParseError("Try: study box, ma, bb, sr, fib, cloud, trend, cone, graham, or off".into())),
         },
         Some("supply") => {
             let mut tree = None;

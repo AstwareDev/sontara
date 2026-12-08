@@ -20,6 +20,11 @@ pub enum Study {
     Boxes,
     Averages,
     Bands,
+    Levels,
+    Fib,
+    Cloud,
+    Channel,
+    Cone,
 }
 
 impl Study {
@@ -29,6 +34,11 @@ impl Study {
             Study::Boxes => "box",
             Study::Averages => "ma",
             Study::Bands => "bb",
+            Study::Levels => "sr",
+            Study::Fib => "fib",
+            Study::Cloud => "cloud",
+            Study::Channel => "trend",
+            Study::Cone => "cone",
         }
     }
 
@@ -37,6 +47,35 @@ impl Study {
             Study::Boxes => "Darvas boxes",
             Study::Averages => "50/200 moving averages",
             Study::Bands => "Bollinger bands",
+            Study::Levels => "Support and resistance",
+            Study::Fib => "Fibonacci retracement",
+            Study::Cloud => "Ichimoku cloud",
+            Study::Channel => "Trend channel",
+            Study::Cone => "Expected range",
+        }
+    }
+
+    pub const ALL: [Study; 8] = [
+        Study::Boxes,
+        Study::Averages,
+        Study::Bands,
+        Study::Levels,
+        Study::Fib,
+        Study::Cloud,
+        Study::Channel,
+        Study::Cone,
+    ];
+
+    /// The theory that draws this overlay, for the ones in `theories`.
+    pub fn theory(self) -> Option<crate::theories::Theory> {
+        use crate::theories::Theory;
+        match self {
+            Study::Levels => Some(Theory::Levels),
+            Study::Fib => Some(Theory::Fib),
+            Study::Cloud => Some(Theory::Cloud),
+            Study::Channel => Some(Theory::Channel),
+            Study::Cone => Some(Theory::Cone),
+            _ => None,
         }
     }
 
@@ -45,6 +84,11 @@ impl Study {
             "box" | "boxes" | "darvas" => Some(Study::Boxes),
             "ma" | "sma" | "average" | "averages" => Some(Study::Averages),
             "bb" | "band" | "bands" | "bollinger" => Some(Study::Bands),
+            "sr" | "levels" | "level" | "support" | "resistance" => Some(Study::Levels),
+            "fib" | "fibonacci" | "retracement" => Some(Study::Fib),
+            "cloud" | "ichimoku" => Some(Study::Cloud),
+            "trend" | "channel" | "regression" => Some(Study::Channel),
+            "cone" | "range" | "volatility" => Some(Study::Cone),
             _ => None,
         }
     }
@@ -123,8 +167,8 @@ pub enum Break {
     Down,
 }
 
-/// One Darvas box, by candle index. `end` is the bar that broke out of it,
-/// or the last bar if the price is still inside.
+/// One box, by candle index. `end` is the bar that broke out of it, or the
+/// last bar if the price is still inside.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct DarvasBox {
     pub start: usize,
@@ -132,14 +176,66 @@ pub struct DarvasBox {
     pub top: f64,
     pub bottom: f64,
     pub broke: Option<Break>,
+    /// The bar where the bottom had held long enough for the box to count.
+    pub formed: usize,
+    /// A true Darvas box: its top was a new high. Otherwise it is a plain
+    /// trading range, which also forms in falling markets.
+    pub new_high: bool,
+    /// The price closed back inside within a few bars of leaving: a false
+    /// breakout (a "fakeout").
+    pub failed: bool,
 }
 
+/// Average true range: how far the price normally moves in one bar,
+/// gaps included. `None` until there are `n + 1` bars.
+pub fn atr(candles: &[Candle], n: usize) -> Vec<Option<f64>> {
+    let mut out = Vec::with_capacity(candles.len());
+    let mut avg: Option<f64> = None;
+    let mut sum = 0.0;
+    for (i, c) in candles.iter().enumerate() {
+        let tr = match i.checked_sub(1).map(|p| candles[p].c) {
+            Some(pc) => (c.h - c.l).max((c.h - pc).abs()).max((c.l - pc).abs()),
+            None => c.h - c.l,
+        };
+        avg = match avg {
+            Some(a) => Some((a * (n - 1) as f64 + tr) / n as f64),
+            None => {
+                sum += tr;
+                (i + 1 == n).then(|| sum / n as f64)
+            }
+        };
+        out.push(avg);
+    }
+    out
+}
+
+/// Bars a breakout has to stay out before it counts as real.
+const FAKEOUT: usize = 3;
+/// Boxes narrower than this many ATRs are noise; taller ones are crashes or
+/// spikes rather than a range the price is settling into.
+const MIN_ATR: f64 = 0.6;
+const MAX_ATR: f64 = 8.0;
+
+/// Finds the boxes, oldest first.
+///
+/// Darvas's rules, made a little sturdier:
+/// 1. Top: a high the next 3 bars don't beat.
+/// 2. Bottom: after the top, a low the next 3 bars don't undercut, while
+///    no high beats the top. The box now counts ("formed").
+/// 3. The box lasts until a close leaves it. Wicks poking out don't count.
+/// 4. A close back inside within 3 bars marks the breakout as failed.
+///
+/// Changes from the strict version: tops that are not new highs still make
+/// a box (a trading range, flagged `new_high: false`), so falling and
+/// sideways markets get boxes too; boxes thinner than 0.6 ATR (noise) or
+/// taller than 8 ATR (a crash, not a range) are skipped.
 pub fn darvas(candles: &[Candle]) -> Vec<DarvasBox> {
     let n = candles.len();
+    let atrs = atr(candles, 14);
     let mut boxes = Vec::new();
     let mut i = 0;
     'outer: while i < n {
-        // 1. The top: a high that the next HOLD bars don't beat.
+        // 1. The top.
         let mut top_at = i;
         let mut held = 0;
         let mut j = i + 1;
@@ -156,16 +252,8 @@ pub fn darvas(candles: &[Candle]) -> Vec<DarvasBox> {
             break;
         }
         let top = candles[top_at].h;
-        // Darvas only boxed stocks making new highs: the top must beat the
-        // previous LOOKBACK bars. Otherwise keep looking after this peak.
-        let before = &candles[top_at.saturating_sub(LOOKBACK)..top_at];
-        if before.iter().any(|c| c.h > top) {
-            i = top_at + 1;
-            continue;
-        }
 
-        // 2. The bottom: the lowest low after the top that holds for HOLD
-        //    bars. If the top is beaten first, start again from there.
+        // 2. The bottom. If the top is beaten first, start again from there.
         let mut bottom_at = top_at + 1;
         held = 0;
         let mut k = bottom_at;
@@ -186,6 +274,18 @@ pub fn darvas(candles: &[Candle]) -> Vec<DarvasBox> {
             break;
         }
         let bottom = candles[bottom_at].l;
+        let formed = k - 1;
+
+        // Too thin or too tall for its market: look again after the top.
+        if let Some(a) = atrs[formed].filter(|a| *a > 0.0) {
+            let h = (top - bottom) / a;
+            if !(MIN_ATR..=MAX_ATR).contains(&h) {
+                i = top_at + 1;
+                continue;
+            }
+        }
+        let before = &candles[top_at.saturating_sub(LOOKBACK)..top_at];
+        let new_high = before.len() >= HOLD && before.iter().all(|c| c.h <= top);
 
         // 3. The box lasts until a close leaves it.
         let mut e = k;
@@ -193,10 +293,191 @@ pub fn darvas(candles: &[Candle]) -> Vec<DarvasBox> {
             e += 1;
         }
         let broke = (e < n).then(|| if candles[e].c > top { Break::Up } else { Break::Down });
-        boxes.push(DarvasBox { start: top_at, end: e.min(n - 1), top, bottom, broke });
+        // 4. Back inside soon after? Then the breakout failed.
+        let failed =
+            broke.is_some() && candles[e + 1..n.min(e + 1 + FAKEOUT)].iter().any(|c| (bottom..=top).contains(&c.c));
+        boxes.push(DarvasBox { start: top_at, end: e.min(n - 1), top, bottom, broke, formed, new_high, failed });
         i = e.max(top_at + 1);
     }
     boxes
+}
+
+/// Which way a projected box assumes the price goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub enum Path {
+    Up,
+    Down,
+    /// The price stays in a range.
+    Flat,
+}
+
+/// A box drawn into the future: where the price would likely trade if it
+/// follows the pattern of this chart's earlier boxes. A guide, not a
+/// forecast. Indexes can be past the last candle.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Projected {
+    pub start: usize,
+    pub end: usize,
+    pub top: f64,
+    pub bottom: f64,
+    pub path: Path,
+    /// How often boxes in this chart went this way, 0 to 1, when known.
+    pub odds: Option<f64>,
+    /// 1 for the next box, 2 for the one after (drawn fainter).
+    pub step: u8,
+}
+
+/// What the earlier boxes say about the next ones.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Outlook {
+    pub boxes: Vec<Projected>,
+    /// Typical box length in bars, and height as a share of price.
+    pub bars: usize,
+    pub height: f64,
+    /// Breakouts up, out of all finished boxes.
+    pub ups: usize,
+    pub finished: usize,
+    /// Upward breakouts that went on to gain one box height, out of the
+    /// ones there was time to judge.
+    pub reached: usize,
+    pub judged: usize,
+    pub text: String,
+}
+
+fn median(mut v: Vec<f64>) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    Some(v[v.len() / 2])
+}
+
+/// Projects the next boxes from the past ones.
+///
+/// - Size: the next box is as long and as tall (in percent) as the median
+///   box so far. Darvas's stocks climbed in a staircase: each new box sat
+///   on top of the last, its floor near the old ceiling.
+/// - Inside a box: the box is drawn on to its typical length, then one box
+///   above (if it breaks out) and one below (if it breaks down), each with
+///   how often boxes in this chart broke that way.
+/// - After a breakout: the next step of the staircase, and the one after.
+/// - No recent box: a typical-size range around today's price.
+pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
+    let n = candles.len();
+    let last = boxes.last()?;
+    let price = candles.last()?.c;
+    let bars = median(boxes.iter().map(|b| (b.end - b.start + 1) as f64).collect())?.clamp(5.0, 40.0) as usize;
+    let height = median(boxes.iter().map(|b| (b.top - b.bottom) / ((b.top + b.bottom) / 2.0)).collect())?;
+    let done: Vec<&DarvasBox> = boxes.iter().filter(|b| b.broke.is_some() && !b.failed).collect();
+    let ups = done.iter().filter(|b| b.broke == Some(Break::Up)).count();
+    // Laplace's rule: with no history this is 50/50, and a few boxes only
+    // nudge it.
+    let p_up = (ups as f64 + 1.0) / (done.len() as f64 + 2.0);
+    let (mut reached, mut judged) = (0, 0);
+    for b in done.iter().filter(|b| b.broke == Some(Break::Up)) {
+        let target = b.top + (b.top - b.bottom);
+        let after = &candles[b.end..n.min(b.end + 2 * bars)];
+        if after.iter().any(|c| c.h >= target) {
+            reached += 1;
+            judged += 1;
+        } else if b.end + 2 * bars <= n {
+            judged += 1;
+        }
+    }
+
+    let now = n - 1;
+    let h_at = |p: f64| p * height;
+    let mut out = Vec::new();
+    let text;
+    let recent = last.broke.is_none() || now - last.end <= 2 * bars;
+    match (last.broke, last.failed) {
+        (None, _) | (Some(_), true) if recent => {
+            // Still inside (a failed breakout counts as inside).
+            let (top, bottom) = (last.top, last.bottom);
+            let h = top - bottom;
+            let end = (last.start + bars).max(now + bars / 2);
+            out.push(Projected { start: now, end, top, bottom, path: Path::Flat, odds: None, step: 1 });
+            out.push(Projected {
+                start: end,
+                end: end + bars,
+                top: top + h,
+                bottom: top,
+                path: Path::Up,
+                odds: Some(p_up),
+                step: 1,
+            });
+            out.push(Projected {
+                start: end,
+                end: end + bars,
+                top: bottom,
+                bottom: (bottom - h).max(0.0),
+                path: Path::Down,
+                odds: Some(1.0 - p_up),
+                step: 1,
+            });
+            text = format!(
+                "inside {}–{}; a close above {} aims for {}, below {} for {}",
+                fmt(bottom),
+                fmt(top),
+                fmt(top),
+                fmt(top + h),
+                fmt(bottom),
+                fmt((bottom - h).max(0.0))
+            );
+        }
+        (Some(dir), false) if recent => {
+            // The staircase: the old ceiling becomes the new floor (or the
+            // old floor the new ceiling, going down).
+            let h = last.top - last.bottom;
+            let (path, odds) = match dir {
+                Break::Up => (Path::Up, p_up),
+                Break::Down => (Path::Down, 1.0 - p_up),
+            };
+            let mut s = last.end;
+            for step in 1..=2u8 {
+                let k = step as f64;
+                let (bottom, top) = match dir {
+                    Break::Up => (last.top + h * (k - 1.0), last.top + h * k),
+                    Break::Down => ((last.bottom - h * k).max(0.0), last.bottom - h * (k - 1.0)),
+                };
+                let e = if step == 1 { (s + bars).max(now + bars / 2) } else { s + bars };
+                out.push(Projected { start: s, end: e, top, bottom, path, odds: (step == 1).then_some(odds), step });
+                s = e;
+            }
+            text = match dir {
+                Break::Up => format!(
+                    "broke out of {}–{}; next step {}–{}, a close back under {} undoes it",
+                    fmt(last.bottom),
+                    fmt(last.top),
+                    fmt(last.top),
+                    fmt(last.top + h),
+                    fmt(last.top)
+                ),
+                Break::Down => format!(
+                    "fell out of {}–{}; next step down {}–{}, a close back over {} undoes it",
+                    fmt(last.bottom),
+                    fmt(last.top),
+                    fmt((last.bottom - h).max(0.0)),
+                    fmt(last.bottom),
+                    fmt(last.bottom)
+                ),
+            };
+        }
+        _ => {
+            let h = h_at(price);
+            out.push(Projected {
+                start: now,
+                end: now + bars,
+                top: price + h / 2.0,
+                bottom: price - h / 2.0,
+                path: Path::Flat,
+                odds: None,
+                step: 1,
+            });
+            text = format!("no box lately; a typical box here is {:.0}% tall, {} bars long", height * 100.0, bars);
+        }
+    }
+    Some(Outlook { boxes: out, bars, height, ups, finished: done.len(), reached, judged, text })
 }
 
 /// How a reading should be coloured.
@@ -224,12 +505,25 @@ pub fn signals(candles: &[Candle], when: impl Fn(usize) -> String) -> Vec<Signal
 
     // Darvas
     let boxes = darvas(candles);
+    let kind = |b: &DarvasBox| if b.new_high { "box" } else { "range" };
     out.push(match boxes.last() {
-        None => Signal { name: "Darvas", text: "no box yet (needs a new high that holds)".into(), tone: Tone::Neutral },
+        None => {
+            Signal { name: "Darvas", text: "no box yet (needs a high and a low that hold)".into(), tone: Tone::Neutral }
+        }
         Some(b) => match b.broke {
             None => Signal {
                 name: "Darvas",
-                text: format!("inside box {}–{}", fmt(b.bottom), fmt(b.top)),
+                text: format!("inside {} {}–{}", kind(b), fmt(b.bottom), fmt(b.top)),
+                tone: Tone::Neutral,
+            },
+            Some(_) if b.failed => Signal {
+                name: "Darvas",
+                text: format!(
+                    "false breakout on {}: back inside {}–{} within {FAKEOUT} bars",
+                    when(b.end),
+                    fmt(b.bottom),
+                    fmt(b.top)
+                ),
                 tone: Tone::Neutral,
             },
             Some(dir) => {
@@ -248,6 +542,14 @@ pub fn signals(candles: &[Candle], when: impl Fn(usize) -> String) -> Vec<Signal
             }
         },
     });
+    if let Some(o) = outlook(candles, &boxes) {
+        let odds = if o.finished > 0 {
+            format!(" · {} of {} boxes here broke upward", o.ups, o.finished)
+        } else {
+            String::new()
+        };
+        out.push(Signal { name: "Next box", text: format!("{}{odds}", o.text), tone: Tone::Neutral });
+    }
 
     // Trend
     let fast = sma(candles, FAST);
@@ -411,12 +713,60 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_return_marks_a_false_breakout() {
+        let c = bars(&[
+            (7.0, 6.0, 7.0),
+            (10.0, 8.5, 9.5),
+            (9.8, 9.0, 9.2),
+            (9.5, 8.0, 8.4),
+            (9.0, 8.2, 8.8),
+            (9.4, 8.6, 9.0),
+            (9.6, 8.7, 9.3),
+            (11.5, 9.5, 10.5), // out
+            (10.4, 9.0, 9.4),  // back in
+        ]);
+        let b = darvas(&c);
+        assert!(b[0].failed && b[0].broke == Some(Break::Up));
+        let s = signals(&c, |i| format!("bar {i}"));
+        assert!(s[0].text.starts_with("false breakout on bar 7"), "{}", s[0].text);
+    }
+
+    #[test]
+    fn outlook_projects_boxes_into_the_future() {
+        // Inside a box: the box goes on, with a box above and one below.
+        let inside = bars(&[
+            (7.0, 6.0, 7.0),
+            (10.0, 8.5, 9.5),
+            (9.8, 9.0, 9.2),
+            (9.5, 8.0, 8.4),
+            (9.0, 8.2, 8.8),
+            (9.4, 8.6, 9.0),
+            (9.6, 8.7, 9.3),
+        ]);
+        let o = outlook(&inside, &darvas(&inside)).unwrap();
+        assert_eq!(o.boxes.len(), 3);
+        assert!(o.boxes.iter().all(|b| b.end > inside.len() - 1), "{o:?}");
+        let up = o.boxes.iter().find(|b| b.path == Path::Up).unwrap();
+        assert_eq!((up.bottom, up.top, up.odds), (10.0, 12.0, Some(0.5)));
+        // After a breakout: a staircase of two steps, the first on the old top.
+        let mut out = inside.clone();
+        out.push(Candle { t: 7, o: 9.5, h: 11.5, l: 9.5, c: 11.0, v: 0.0 });
+        out.push(Candle { t: 8, o: 11.0, h: 11.6, l: 10.6, c: 11.2, v: 0.0 });
+        let o = outlook(&out, &darvas(&out)).unwrap();
+        assert_eq!(o.boxes.len(), 2);
+        assert_eq!((o.boxes[0].bottom, o.boxes[0].top), (10.0, 12.0));
+        assert_eq!((o.boxes[1].bottom, o.boxes[1].top, o.boxes[1].step), (12.0, 14.0, 2));
+        assert!(o.text.starts_with("broke out of 8.00–10.00"), "{}", o.text);
+    }
+
+    #[test]
     fn trend_names_the_cross() {
         // 200 bars falling, then a long rise: the 50 ends above the 200.
         let mut v: Vec<f64> = (0..200).map(|i| 300.0 - i as f64).collect();
         v.extend((0..150).map(|i| 100.0 + 2.0 * i as f64));
         let s = signals(&closes(&v), |i| format!("bar {i}"));
-        assert_eq!(s[1].tone, Tone::Good);
-        assert!(s[1].text.starts_with("golden cross on bar"), "{}", s[1].text);
+        let t = s.iter().find(|x| x.name == "Trend").unwrap();
+        assert_eq!(t.tone, Tone::Good);
+        assert!(t.text.starts_with("golden cross on bar"), "{}", t.text);
     }
 }
