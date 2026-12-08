@@ -45,5 +45,5 @@ export function icon(name, cls = "ic") {
 
 export const PANEL_ICON = {
   dashboard: "dashboard", watchlist: "watchlist", chart: "chart", book: "book", trades: "trades",
-  stats: "stats", news: "news", company: "company", movers: "movers", portfolio: "portfolio", oil: "oil",
+  stats: "stats", news: "news", company: "company", movers: "movers", portfolio: "portfolio", oil: "oil", supply: "supply",
 };

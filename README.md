@@ -576,6 +576,15 @@ and the screen is a small web page drawn by the system's own web view
   each story's tickers and their moves. As its own tab it adds a search box,
   a filter by source and a reading pane showing how far each ticker has moved
   since the story came out.
+- **Supply chain** (F6 or the dock): the terminal's `supply` map, drawn as
+  suppliers | the company | customers joined by curves coloured by kind of
+  business, heavier for links that matter more, solid when a company or a
+  filing says so and dashed or dotted for press reports, inference and
+  Finnhub's unchecked lists. Each card keeps its mark (filed, announced, 10-K
+  quote, reported, inferred, Finnhub); click one for its source, date and
+  quote, double-click (or Enter) to map that company, Backspace to go back,
+  Space for the tree five steps up and down. The latest 10-K and Finnhub's lists
+  are read at most twice a day.
 - **Order book**: 20 levels a side from Binance (Coinbase as backup), any one
   of ten exchanges, or all ten merged with the exchanges at each level shown.
   **Compare** puts every exchange's price side by side.
@@ -705,8 +714,8 @@ differences between Linux terminals and Windows Terminal.
 - [x] Ten crypto exchanges: one at a time, merged into one book, or compared side by side
 - [x] Company view: sales and profit by quarter, margins, revenue split, outlook and plans
 - [x] Desktop app (Tauri) on the same core, with resizable panels and separate windows
+- [x] Desktop app: supply chain map
 - [ ] First-run setup tour, alerts, saved layouts
-- [ ] Desktop app: supply chain map
 - [ ] Packages: AUR, Fedora COPR, winget
 
 ## License

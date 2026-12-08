@@ -444,7 +444,7 @@ impl SupplyView {
 }
 
 /// How many steps the tree view follows the chain.
-pub const TREE_DEPTH: usize = 5;
+pub const TREE_DEPTH: usize = supply::TREE_DEPTH;
 /// Most neighbours that get live prices, to stay inside free feed limits.
 const SUPPLY_PRICED: usize = 20;
 
