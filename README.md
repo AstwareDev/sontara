@@ -543,8 +543,8 @@ rather than leaving a gap.
 ## Oil stocks and reserves
 
 `oil` opens a map of how much fuel each European country holds, with a row of
-oil tanks underneath; `oil world` (or ← → on the map) switches to the strategic
-reserves governments keep around the world.
+oil tanks underneath, each with its country's flag. ← → on the map (or
+`oil reserves`, `oil stocks`, `oil ground`) switch between four maps:
 
 - **Europe**: every EU country and the UK, tinted by its average days of fuel
   cover (safe, watch, warning, critical, as the sources rate them). Each one
@@ -552,26 +552,43 @@ reserves governments keep around the world.
   minimum stock. The card on the right shows petrol, diesel and jet fuel one
   by one, with tonnes held and used a month, plus the weekly stocks at the
   ARA hub (Amsterdam–Rotterdam–Antwerp).
-- **World**: reserves as bubbles sized by barrels (China, Japan, the US,
-  Germany, France and others), a tank each, the US Strategic Petroleum
-  Reserve's fill against its 714 million barrel capacity and its last ten
-  years, and US commercial crude, gasoline and distillate stocks with the
-  weekly change.
-- ↑ ↓ pick a country (or click it on the map or a tank in the desktop app).
-  In WezTerm the map and tanks are drawn as pictures; elsewhere in Braille.
-- `sontara oil world` opens it in its own window; `sontara --check-oil` asks
+- **Reserves**: strategic reserves as bubbles sized by barrels, a tank each.
+  Countries outside the IEA (China, Saudi Arabia, Iran, the UAE, India) use
+  the EIA's end-2025 estimates where World Oil Monitor has none, marked as
+  estimates. The US card adds the SPR's fill against its 714 million barrel
+  capacity, its last ten years, and weekly commercial stocks.
+- **Stocks**: all oil in storage, crude and fuels, for about 100 countries
+  (Russia, Saudi Arabia, Brazil, Kazakhstan…) from the JODI-Oil World
+  Database, with a year of monthly history on the card.
+- **In the ground**: proved reserves for every country, shaded by size
+  (Venezuela, Saudi Arabia, Iran, Canada, Iraq, Russia…).
+- The card on the right shows everything known about the picked country,
+  whichever map is open. Countries that publish nothing get a plain note
+  instead of a made-up number: Russia keeps no public strategic reserve,
+  Israel doesn't publish its emergency stocks, Armenia imports all its fuel
+  and publishes no figures.
+- ↑ ↓ pick a country (in the desktop app, click any country on the map or a
+  tank). In WezTerm the map and tanks are drawn as pictures; elsewhere in
+  Braille.
+- `sontara oil stocks` opens it in its own window; `sontara --check-oil` asks
   every source once and prints what came back.
 
 <p align="center">
   <img src="docs/readme/oil.svg" alt="Tanks for 21 European countries filled to their days of fuel, against the dashed 90-day line" width="100%">
 </p>
 
-The figures come from three free sources that need no key:
+The figures come from free sources that need no key:
 [EuroOilWatch](https://eurooilwatch.com/api) (Eurostat stocks, Argus ARA
-stocks), [UKOilWatch](https://ukoilwatch.com/api) (DESNZ) and
+stocks), [UKOilWatch](https://ukoilwatch.com/api) (DESNZ),
 [World Oil Monitor](https://worldoilmonitor.com/downloads) (EIA, IEA and
-national agencies). They ask to be credited, and the screen does. They update
-daily to monthly, so Sontara asks once an hour. If one is down the others
+national agencies), the [JODI-Oil World Database](https://www.jodidata.org/oil/)
+(monthly stocks reported by about 100 countries), proved reserves from the US
+EIA via [Our World in Data](https://ourworldindata.org/grapher/oil-proved-reserves)
+(CC BY 4.0), and the EIA's
+[2026 note on strategic stocks](https://www.eia.gov/todayinenergy/detail.php?id=67504).
+They ask to be credited, and the screen does. They update daily to yearly, so
+Sontara asks once an hour, and JODI's large yearly files once every 12 hours.
+Desktop flags are from [flag-icons](https://github.com/lipis/flag-icons) (MIT). If one is down the others
 still show, and the footer says which failed. The map outlines are Natural
 Earth's (public domain), simplified by `tools/worldmap.py`.
 

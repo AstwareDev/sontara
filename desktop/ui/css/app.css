@@ -826,6 +826,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .oil-land:hover { fill: #292e39; }
 .oil-land.has { fill: color-mix(in srgb, var(--c) 50%, #0f1114); cursor: pointer; }
 .oil-land.has:hover { fill: color-mix(in srgb, var(--c) 70%, #0f1114); }
+.oil-land.has.shade { fill: var(--c); }
+.oil-land.has.shade:hover { fill: color-mix(in srgb, var(--c) 80%, #fff); }
 .oil-land.on { fill: var(--c, #7088ff); stroke: #fff; stroke-width: 1.3; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--c, #7088ff) 60%, transparent)); }
 .oil-mark { cursor: pointer; }
 .oil-mark .dot { fill: var(--c); stroke: #0f1114; stroke-width: 1.4; }
@@ -833,8 +835,10 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .oil-mark.on .halo { opacity: .28; animation: oil-pulse 2.4s ease-in-out infinite; }
 .oil-mark.on .dot { stroke: #fff; }
 @keyframes oil-pulse { 50% { opacity: .1; } }
-.oil-mark.bubble circle:first-child { fill: rgba(112, 136, 255, .24); stroke: rgba(112, 136, 255, .9); stroke-width: 1; transition: fill .2s; }
-.oil-mark.bubble:hover circle:first-child, .oil-mark.bubble.on circle:first-child { fill: rgba(112, 136, 255, .5); stroke: #fff; stroke-width: 1.6; }
+.oil-mark.bubble circle:first-child { fill: color-mix(in srgb, var(--c) 24%, transparent); stroke: color-mix(in srgb, var(--c) 90%, transparent); stroke-width: 1;
+  transition: fill .2s; transform-box: fill-box; transform-origin: center; animation: oil-grow .7s cubic-bezier(.2, .8, .2, 1) var(--d, 0s) both; }
+.oil-mark.bubble:hover circle:first-child, .oil-mark.bubble.on circle:first-child { fill: color-mix(in srgb, var(--c) 50%, transparent); stroke: #fff; stroke-width: 1.6; }
+@keyframes oil-grow { from { transform: scale(0); opacity: 0; } }
 .oil-mark.bubble .dot { fill: #fff; stroke: none; }
 .oil-label { fill: var(--subtitle); font: 500 10.5px var(--mono); pointer-events: none; paint-order: stroke; stroke: #090a0c; stroke-width: 3px; }
 .oil-label.hidden { display: none; }
@@ -843,6 +847,19 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
   background: rgba(22, 25, 32, .94); border: 1px solid var(--border-strong); border-radius: 8px; font-size: 12px; line-height: 1.5;
   backdrop-filter: blur(8px); box-shadow: 0 8px 30px rgba(0, 0, 0, .5); }
 
+.oil-badge { position: absolute; left: 10px; bottom: 10px; display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border-radius: 10px;
+  background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); box-shadow: var(--glass-shadow); pointer-events: none; }
+.oil-badge:empty { display: none; }
+.oil-badge b { display: block; font-size: 13px; font-weight: 500; }
+.oil-badge .num { color: var(--subtitle); font-size: 12px; }
+.oil-ramp { display: inline-flex; align-items: center; gap: 6px; color: var(--faint); font-size: 10.5px; }
+.oil-ramp i { width: 90px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, color-mix(in srgb, var(--c) 30%, #262a33), var(--c)); }
+.flag { width: 18px; height: 13.5px; border-radius: 2px; object-fit: cover; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .12); vertical-align: -2px; margin-right: 6px; }
+.flag.sm { width: 14px; height: 10.5px; margin-right: 4px; }
+.flag.big { width: 32px; height: 24px; border-radius: 4px; margin-right: 0; }
+.oil-tip-name { display: flex; align-items: center; }
+.oil-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--c); margin-right: 7px; vertical-align: 1px; }
+.oil-callout { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--raised); border-left: 2px solid var(--warn); color: var(--subtitle); font-size: 12px; line-height: 1.5; }
 .oil-tanks { grid-area: tanks; display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; padding: 10px 4px 4px 10px; align-items: flex-end; }
 .tank-cell { flex: none; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 1px; background: none; border: 0;
   border-radius: 8px; padding: 4px 0; cursor: pointer; color: var(--subtitle); }
@@ -852,20 +869,24 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .t-shell { fill: #111418; stroke: #2d3340; stroke-width: 1; }
 .t-glass { pointer-events: none; }
 .t-lid { fill: #262a33; stroke: #343b49; stroke-width: 1; }
-.t-surface { fill: color-mix(in srgb, var(--c) 65%, #fff); }
+.t-wave { animation: t-wave 3.2s linear infinite; }
+.t-wave.back { animation-duration: 5.1s; animation-direction: reverse; opacity: .8; }
+@keyframes t-wave { to { transform: translateX(var(--p)); } }
+.t-shine { stroke: rgba(255, 255, 255, .14); stroke-width: 3; stroke-linecap: round; }
 .t-ref { stroke: rgba(238, 236, 231, .55); stroke-width: 1; stroke-dasharray: 3 3; }
-.t-oil { animation: tank-fill .9s cubic-bezier(.2, .8, .2, 1) both; transform-origin: 50% 100%; transform-box: fill-box; }
+.t-oil { animation: tank-fill .9s cubic-bezier(.2, .8, .2, 1) calc(var(--i, 0) * 25ms) both; transform-origin: 50% 100%; transform-box: fill-box; }
+@media (prefers-reduced-motion: reduce) { .t-wave, .t-oil, .oil-mark.bubble circle:first-child { animation: none; } }
 @keyframes tank-fill { from { transform: scaleY(0); } }
 .tank.on .t-shell, .tank.on .t-lid { stroke: #fff; stroke-width: 1.4; }
 .tank-cell.on .tank { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--c) 45%, transparent)); }
-.t-code { font: 500 11px var(--mono); color: var(--text); }
+.t-code { font: 500 11px var(--mono); color: var(--text); display: inline-flex; align-items: center; }
 .t-val { font-size: 11px; }
 
 .oil-side { grid-area: side; overflow-y: auto; padding: 6px 14px 10px; border-left: 1px solid var(--border); margin-top: 4px; }
 .oil-side h4 { margin: 16px 0 6px; font-size: 11.5px; font-weight: 500; color: var(--subtitle); letter-spacing: .02em; }
 .oil-side h4 .dim { font-weight: 400; margin-left: 4px; }
 .oil-side .dim { font-size: 11.5px; line-height: 1.5; }
-.oil-title { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 500; margin: 4px 0 6px; }
+.oil-title { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 500; margin: 4px 0 6px; }
 .oil-level { font-size: 11px; padding: 2px 7px; border-radius: 5px; color: #0f1114; background: var(--c); font-weight: 600; }
 .oil-big { color: var(--subtitle); font-size: 12px; margin: 2px 0 4px; }
 .oil-big b { font-size: 20px; color: var(--text); font-weight: 500; margin-right: 2px; }
