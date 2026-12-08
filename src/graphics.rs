@@ -114,6 +114,9 @@ pub enum Slot {
     /// The company view's third and fourth charts (pages with four).
     CompanyThird = 7,
     CompanyFourth = 8,
+    /// The oil view: the map and the row of tanks.
+    OilMap = 9,
+    OilTanks = 10,
 }
 
 pub struct Picture {

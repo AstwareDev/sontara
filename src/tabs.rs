@@ -13,7 +13,7 @@
 
 use std::time::Instant;
 
-use crate::app::{App, CompanyView, Panel, SupplyView};
+use crate::app::{App, CompanyView, OilView, Panel, SupplyView};
 use crate::command::Range;
 
 /// Most tabs kept after closing, for `reopen`.
@@ -32,6 +32,7 @@ pub struct Tab {
     pub focus: Panel,
     pub supply: Option<SupplyView>,
     pub company: Option<CompanyView>,
+    pub oil: Option<OilView>,
     pub selected: usize,
     pub news_selected: usize,
     pub pf_selected: usize,
@@ -56,6 +57,7 @@ impl App {
             focus: self.focus,
             supply: self.supply.clone(),
             company: self.company.clone(),
+            oil: self.oil.clone(),
             selected: self.selected,
             news_selected: self.news_selected,
             pf_selected: self.pf_selected,
@@ -69,6 +71,7 @@ impl App {
         self.focus = tab.focus;
         self.supply = tab.supply;
         self.company = tab.company;
+        self.oil = tab.oil;
         self.selected = tab.selected;
         self.news_selected = tab.news_selected;
         self.pf_selected = tab.pf_selected;
@@ -83,6 +86,9 @@ impl App {
     /// The name on a tab: `AAPL`, `News · TSLA`, `Supply · NVIDIA`.
     pub fn tab_title(&self, i: usize) -> String {
         let tab = self.tab(i);
+        if let Some(v) = &tab.oil {
+            return if v.world { "Oil · World" } else { "Oil · Europe" }.to_string();
+        }
         if let Some(v) = &tab.supply {
             return format!("Supply · {}", self.supply_company(&v.root).name);
         }
@@ -100,7 +106,7 @@ impl App {
     pub fn tab_ticker(&self, i: usize) -> Option<String> {
         let tab = self.tab(i);
         match tab.solo {
-            _ if tab.supply.is_some() => None,
+            _ if tab.supply.is_some() || tab.oil.is_some() => None,
             Some(Panel::Watchlist | Panel::Portfolio | Panel::Movers) => None,
             _ => Some(tab.ticker),
         }
@@ -117,6 +123,7 @@ impl App {
         tab.solo = solo;
         tab.supply = None;
         tab.company = (solo == Some(Panel::Company)).then(CompanyView::default);
+        tab.oil = (solo == Some(Panel::Oil)).then(OilView::default);
         tab.focus = solo.unwrap_or(Panel::Chart);
         if let Some(t) = ticker {
             if let Some(i) = self.config.watchlist.iter().position(|w| *w == t) {
@@ -296,6 +303,10 @@ impl App {
             .map(|i| {
                 let t = self.tab(i);
                 match (&t.supply, t.solo) {
+                    _ if t.oil.is_some() => {
+                        let scope = if t.oil.as_ref().is_some_and(|v| v.world) { "world" } else { "europe" };
+                        format!("{} {scope}", if t.solo.is_some() { "oil" } else { "oil-dashboard" })
+                    }
                     (Some(v), _) => format!("supply {}", v.root),
                     (None, Some(p)) => format!("{} {}", p.key(), t.ticker),
                     (None, None) if t.company.is_some() => format!("company {}", t.ticker),
@@ -314,7 +325,7 @@ impl App {
             let mut words = line.split_whitespace();
             let (Some(kind), Some(ticker)) = (words.next(), words.next()) else { continue };
             let solo = match kind {
-                "dashboard" => None,
+                "dashboard" | "oil-dashboard" => None,
                 k => match Panel::parse(k) {
                     Some(p) => Some(p),
                     None => continue,
@@ -323,9 +334,16 @@ impl App {
             let mut tab = base.clone();
             tab.solo = solo;
             tab.focus = solo.unwrap_or(Panel::Chart);
-            tab.ticker = ticker.to_ascii_uppercase();
+            let oil = matches!(kind, "oil" | "oil-dashboard");
+            if !oil {
+                tab.ticker = ticker.to_ascii_uppercase();
+            }
             tab.supply = None;
             tab.company = (solo == Some(Panel::Company)).then(CompanyView::default);
+            tab.oil = oil.then(|| OilView { world: ticker == "world", sel: 0 });
+            if oil {
+                tab.focus = Panel::Oil;
+            }
             self.load(tab);
             if solo == Some(Panel::Supply) {
                 self.open_supply(Some(self.ticker.clone()), None);
@@ -357,6 +375,7 @@ pub fn short_name(p: Panel) -> &'static str {
         Panel::Movers => "Movers",
         Panel::Supply => "Supply",
         Panel::Company => "Company",
+        Panel::Oil => "Oil",
     }
 }
 
