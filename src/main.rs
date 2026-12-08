@@ -166,7 +166,7 @@ Usage: sontara [PANEL] [TICKER]
   sontara dashboard TSLA every panel, on TSLA
   sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
                         supply (sontara supply ANTHROPIC), company (sontara company NVDA)
-                        or oil (sontara oil world)
+                        or oil (sontara oil stocks: europe, reserves, stocks, ground)
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
                         (--kiosk on the device: restart if it quits, start at login)
   sontara --check-feeds test the data sources and API keys, then exit
@@ -185,7 +185,8 @@ fn check_oil() -> Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let client = data::keycheck::client();
-    println!("Asking EuroOilWatch, UKOilWatch and World Oil Monitor…");
+    println!("Asking EuroOilWatch, UKOilWatch, World Oil Monitor, JODI-Oil and Our World in Data…");
+    println!("(JODI's yearly files are large; this can take a minute.)");
     match rt.block_on(oil::fetch(&client)) {
         Ok(r) => {
             println!("  fuel stocks: {} countries", r.countries.len());
@@ -210,6 +211,20 @@ fn check_oil() -> Result<()> {
             }
             if let Some(h) = &r.hub {
                 println!("  {} week ending {}: {} products", h.name, h.week_ending, h.stocks.len());
+            }
+            println!("  oil in storage (JODI): {} countries", r.stocks.len());
+            for x in r.stocks.iter().take(5) {
+                println!("    {} {:>8} million barrels  ({})", x.code, oil::amount(x.total_mbbl()), x.month);
+            }
+            for code in ["RU", "CN", "IL", "AM"] {
+                match r.stock(code) {
+                    Some(x) => println!("    {code} {:>8} million barrels  ({})", oil::amount(x.total_mbbl()), x.month),
+                    None => println!("    {code} not reported to JODI"),
+                }
+            }
+            println!("  oil in the ground: {} countries", r.proved.len());
+            for x in r.proved.iter().take(5) {
+                println!("    {} {:>8} million barrels  ({})", x.code, oil::amount(x.mbbl), x.year);
             }
             for p in &r.problems {
                 println!("  problem: {p}");
@@ -943,24 +958,54 @@ mod tests {
         }
         assert!(screen.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "the map is drawn in Braille");
 
-        // Down picks the next country; right turns to the world map.
+        // Down picks the next country; right turns to the world maps.
         app.on_key(KeyEvent::from(KeyCode::Down));
         let screen = render(200, 50, &mut app);
         assert!(screen.contains("Croatia"), "{screen}");
         app.on_key(KeyEvent::from(KeyCode::Right));
-        assert!(app.oil.as_ref().unwrap().world);
+        assert_eq!(app.oil.as_ref().unwrap().scope, oil::Scope::Reserves);
         let screen = render_named("oil-world-text", 200, 50, &mut app);
-        for want in ["strategic reserves", "China", "Strategic reserve", "SPR", "% full", "Commercial stocks"] {
+        // China first: the EIA's estimate, its note and oil in the ground.
+        for want in
+            ["strategic reserves", "Strategic reserve", "China", "estimate", "publishes no reserve", "In the ground"]
+        {
             assert!(screen.contains(want), "missing {want:?}\n{screen}");
         }
-        assert_eq!(app.tab_title(app.active), "Oil · World");
-        assert_eq!(app.session(), ["oil-dashboard world"]);
+        assert_eq!(app.tab_title(app.active), "Oil · Reserves");
+        assert_eq!(app.session(), ["oil-dashboard reserves"]);
+        // The US card has the SPR's history and the weekly stocks.
+        app.oil.as_mut().unwrap().sel = app.oil_items().iter().position(|c| c == "US").unwrap();
+        let screen = render(200, 50, &mut app);
+        for want in ["United States", "SPR", "% full", "Commercial stocks"] {
+            assert!(screen.contains(want), "missing {want:?}\n{screen}");
+        }
+        app.run("oil stocks");
+        let screen = render_named("oil-stocks-text", 200, 50, &mut app);
+        for want in ["oil in storage", "Oil in storage", "Crude", "Fuels", "JODI"] {
+            assert!(screen.contains(want), "missing {want:?}\n{screen}");
+        }
+        app.run("oil ground");
+        let screen = render_named("oil-ground-text", 200, 50, &mut app);
+        assert!(screen.contains("In the ground (proved)") && screen.contains("Venezuela"), "{screen}");
+        // Armenia and Israel publish nothing for this map but can be picked.
+        let items = app.oil_items();
+        assert!(items.contains(&"AM".to_string()) && items.contains(&"IL".to_string()));
+        let at = items.iter().position(|c| c == "AM").unwrap();
+        app.oil.as_mut().unwrap().sel = at;
+        let screen = render(200, 50, &mut app);
+        assert!(screen.contains("Armenia") && screen.contains("Armenia produces no oil"), "{screen}");
+        assert_eq!(app.session(), ["oil-dashboard ground"]);
 
         // Pictures on WezTerm.
         app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
         app.gfx.cell = (9, 18);
+        app.oil.as_mut().unwrap().sel = 0;
+        let _ = render_named("oil-ground-pixels", 200, 50, &mut app);
+        app.run("oil stocks");
+        let _ = render_named("oil-stocks-pixels", 200, 50, &mut app);
+        app.run("oil reserves");
         let _ = render_named("oil-world-pixels", 200, 50, &mut app);
-        app.on_key(KeyEvent::from(KeyCode::Left));
+        app.run("oil europe");
         let _ = render_named("oil-europe-pixels", 200, 50, &mut app);
         let mut term = Terminal::new(TestBackend::new(200, 50)).unwrap();
         term.draw(|f| ui::draw(f, &mut app)).unwrap();

@@ -210,7 +210,9 @@ function energy() {
   const g = "Energy";
   return [
     { group: g, cat: "energy", icon: "oil", label: "Oil stocks in Europe", cap: "days of fuel, by country", words: "fuel map eu", run: () => openOil("europe") },
-    { group: g, cat: "energy", icon: "oil", label: "Strategic oil reserves of the world", cap: "barrels held, with tanks", words: "spr map reserves", run: () => openOil("world") },
+    { group: g, cat: "energy", icon: "oil", label: "Strategic oil reserves of the world", cap: "barrels held, with tanks", words: "spr map reserves world china", run: () => openOil("reserves") },
+    { group: g, cat: "energy", icon: "oil", label: "Oil in storage, every country", cap: "crude and fuels, JODI monthly", words: "stocks storage jodi russia world", run: () => openOil("stocks") },
+    { group: g, cat: "energy", icon: "oil", label: "Oil in the ground", cap: "proved reserves by country", words: "proved reserves ground fields venezuela", run: () => openOil("ground") },
     { group: g, cat: "energy", icon: "popout", label: "Oil map in its own window", words: "energy pop", run: () => popWindow("oil") },
   ];
 }
@@ -323,7 +325,11 @@ function topMatch(text, hits) {
     }
     case "news": return run(`News${arg ? " for " + arg : ""}`, () => openView("news", arg || state.symbol), "news");
     case "company": return run(`Company: ${arg || state.symbol}`, () => openView("company", arg || state.symbol), "company");
-    case "oil": return run(/world|spr|reserve/i.test(t) ? "Strategic oil reserves of the world" : "Oil stocks in Europe", () => openOil(/world|spr|reserve/i.test(t) ? "world" : "europe"), "oil");
+    case "oil": {
+      const scope = /ground|proved|proven/i.test(t) ? "ground" : /stock|storage|jodi/i.test(t) ? "stocks" : /world|spr|reserve/i.test(t) ? "reserves" : "europe";
+      const label = { europe: "Oil stocks in Europe", reserves: "Strategic oil reserves of the world", stocks: "Oil in storage, every country", ground: "Oil in the ground" }[scope];
+      return run(label, () => openOil(scope), "oil");
+    }
     case "book":
     case "exchanges": return run(`${head === "book" ? "Order book" : "Exchange prices"}${arg ? " for " + arg : ""}`, () => { if (arg) open(arg); openView("book", arg || state.symbol); if (head === "exchanges") { state.bookMode = "compare"; pushWants(); pub("book"); } }, "book");
     case "tab": return run(`New tab${arg ? ": " + arg : ""}`, () => newTab("dashboard", arg || state.symbol), "plus");

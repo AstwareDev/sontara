@@ -1,15 +1,15 @@
 //! The oil view: fuel stocks and strategic reserves on a map, with tanks.
 //!
 //! ```text
-//!  Europe · World          ● safe ● watch ● warning ● critical     2026-09
+//!  Europe · Reserves · Stocks · In the ground   ● safe ● watch …   2026-09
 //!  ┌──────────────── map ─────────────────┐ ┌── picked country ───────┐
 //!  │  countries tinted by days of cover,   │ │ Croatia · critical      │
 //!  │  a marker on each one                 │ │ Petrol ▕██████┆   ▏ 42d │
 //!  │                                       │ │ US SPR ⣀⡠⠤⠒ 270 M bbl  │
 //!  └───────────────────────────────────────┘ └─────────────────────────┘
 //!   ╭──╮ ╭──╮ ╭──╮ ╭──╮   a tank per country, filled to its days of cover
-//!   │▆▆│ │██│ │  │ │▂▂│   (Europe) or its reserve in barrels (world)
-//!   GB 25 HR 34 …
+//!   │▆▆│ │██│ │  │ │▂▂│   (Europe) or its barrels (the world maps)
+//!   🇬🇧 25 🇭🇷 34 …   under each a flag
 //! ```
 //!
 //! Where the terminal shows pictures (WezTerm), the map and tanks are drawn
@@ -31,7 +31,7 @@ use super::{Theme, clip, mix};
 use crate::app::{App, Load, Panel};
 use crate::graphics::{Canvas, Slot, rgba};
 use crate::oil::map::{self, View};
-use crate::oil::{self, Country, Level, Report};
+use crate::oil::{self, Country, Level, Report, Scope};
 
 /// Width of the card on the right.
 const SIDE: u16 = 40;
@@ -44,12 +44,32 @@ const TANK_W: u16 = 7;
 const FULL_DAYS: f64 = 120.0;
 
 pub fn title(app: &App) -> Line<'static> {
-    let world = app.oil.as_ref().is_some_and(|v| v.world);
-    Line::from(if world {
-        " Oil · strategic reserves around the world ".to_string()
-    } else {
-        " Oil · days of fuel in stock, Europe ".to_string()
+    let scope = app.oil.as_ref().map_or(Scope::Europe, |v| v.scope);
+    Line::from(match scope {
+        Scope::Europe => " Oil · days of fuel in stock, Europe ",
+        Scope::Reserves => " Oil · strategic reserves around the world ",
+        Scope::Stocks => " Oil · oil in storage around the world ",
+        Scope::Ground => " Oil · proved reserves, oil still in the ground ",
     })
+}
+
+/// Each world map has its own colour: signal blue for reserves, amber for
+/// oil in storage, copper for oil in the ground.
+pub fn scope_color(t: &Theme, scope: Scope) -> Color {
+    match scope {
+        Scope::Europe | Scope::Reserves => t.accent,
+        Scope::Stocks => STOCKS,
+        Scope::Ground => t.ma_slow,
+    }
+}
+
+/// Amber, as in the desktop app's --warn.
+const STOCKS: Color = Color::Rgb(232, 176, 74);
+
+/// A country's flag and name: "🇷🇺 Russia".
+pub fn flagged(code: &str, name: &str) -> String {
+    let f = oil::flag(code);
+    if f.is_empty() { name.to_string() } else { format!("{f} {name}") }
 }
 
 pub fn level_color(t: &Theme, l: Level) -> Color {
@@ -83,7 +103,8 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
             );
         }
     };
-    let items = crate::app::oil_items(r, view.world);
+    let scope = view.scope;
+    let items = r.items(scope);
     let sel = view.sel.min(items.len().saturating_sub(1));
     let picked = items.get(sel).cloned().unwrap_or_default();
 
@@ -94,22 +115,22 @@ pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         Constraint::Length(1),
     ])
     .areas(area);
-    draw_head(f, r, view.world, t, head);
+    draw_head(f, r, scope, t, head);
     let side_w = if body.width >= 100 { SIDE } else { 0 };
     let [map_area, _, side] =
         Layout::horizontal([Constraint::Min(20), Constraint::Length(side_w.min(1)), Constraint::Length(side_w)])
             .areas(body);
-    draw_map(f, app, r, view.world, &picked, t, map_area);
+    draw_map(f, app, r, scope, &picked, t, map_area);
     if side_w > 0 {
-        draw_side(f, app, r, view.world, &picked, t, side);
+        draw_side(f, app, r, scope, &picked, t, side);
     }
     if tanks.height > 0 {
-        draw_tanks(f, app, r, view.world, &items, sel, t, tanks);
+        draw_tanks(f, app, r, scope, &items, sel, t, tanks);
     }
     draw_foot(f, app, r, t, foot);
 }
 
-fn draw_head(f: &mut Frame, r: &Report, world: bool, t: &Theme, area: Rect) {
+fn draw_head(f: &mut Frame, r: &Report, scope: Scope, t: &Theme, area: Rect) {
     let chip = |on: bool, s: &str| {
         if on {
             Span::styled(format!(" {s} "), Style::new().fg(t.chip_fg).bg(t.chip_bg).bold())
@@ -117,12 +138,17 @@ fn draw_head(f: &mut Frame, r: &Report, world: bool, t: &Theme, area: Rect) {
             Span::styled(format!(" {s} "), Style::new().fg(t.dim))
         }
     };
-    let mut spans = vec![chip(!world, "Europe"), chip(world, "World"), Span::styled("  ←→  ", t.dim)];
-    if world {
-        spans.push(Span::styled("bubbles: reserve size · ", t.dim));
-        spans.push(Span::styled("● ", Style::new().fg(t.accent)));
-        spans.push(Span::styled("government stocks", t.dim));
-    } else {
+    let mut spans: Vec<Span> = Scope::ALL.iter().map(|s| chip(*s == scope, s.name())).collect();
+    spans.push(Span::styled("  ←→  ", t.dim));
+    let col = scope_color(t, scope);
+    let legend = |text: &str| vec![Span::styled("● ", Style::new().fg(col)), Span::styled(text.to_string(), t.dim)];
+    match scope {
+        Scope::Reserves => spans.extend(legend("bubble: reserve size · government and agency stocks")),
+        Scope::Stocks => spans.extend(legend("bubble: crude and fuels in storage · JODI, monthly")),
+        Scope::Ground => spans.extend(legend("shade: proved reserves, oil still in the ground · EIA")),
+        Scope::Europe => {}
+    }
+    if scope == Scope::Europe {
         for l in [Level::Safe, Level::Watch, Level::Warning, Level::Critical] {
             spans.push(Span::styled("● ", Style::new().fg(level_color(t, l))));
             spans.push(Span::styled(format!("{}  ", l.name()), t.dim));
@@ -144,7 +170,8 @@ fn days(d: Option<f64>) -> String {
 // -------------------------------------------------------------------- map
 
 /// The view for this scope, grown to fill `w` × `h` square units.
-fn map_view(world: bool, w: f32, h: f32) -> View {
+fn map_view(scope: Scope, w: f32, h: f32) -> View {
+    let world = scope.world();
     if world { View::WORLD } else { View::EUROPE }.fit(w, h)
 }
 
@@ -152,7 +179,8 @@ type Rasters = HashMap<(u16, u16, bool), std::rc::Rc<Vec<i16>>>;
 
 /// What each Braille dot of a map this size covers: a country index, or
 /// -1 for sea. Worked out once per size, since it takes a moment.
-fn raster(w: u16, h: u16, world: bool) -> std::rc::Rc<Vec<i16>> {
+fn raster(w: u16, h: u16, scope: Scope) -> std::rc::Rc<Vec<i16>> {
+    let world = scope.world();
     thread_local! {
         static CACHE: RefCell<Rasters> = RefCell::new(HashMap::new());
     }
@@ -161,7 +189,7 @@ fn raster(w: u16, h: u16, world: bool) -> std::rc::Rc<Vec<i16>> {
             return v.clone();
         }
         let (dw, dh) = (w as usize * 2, h as usize * 4);
-        let v = map_view(world, dw as f32, dh as f32);
+        let v = map_view(scope, dw as f32, dh as f32);
         let wmap = map::world();
         let mut out = vec![-1i16; dw * dh];
         for y in 0..dh {
@@ -183,32 +211,37 @@ fn raster(w: u16, h: u16, world: bool) -> std::rc::Rc<Vec<i16>> {
 }
 
 /// The colour a country is tinted on the map, or None when it has nothing.
-fn tint(r: &Report, world: bool, code: &str, t: &Theme) -> Option<Color> {
-    if world {
-        r.reserve(code).map(|_| t.accent).or_else(|| r.country(code).map(|c| level_color(t, c.level)))
-    } else {
-        r.country(code).map(|c| level_color(t, c.level))
+/// On the world maps the shade grows with the figure, so the big holders
+/// stand out; a country with only a note gets a faint wash.
+fn tint(r: &Report, scope: Scope, code: &str, t: &Theme) -> Option<Color> {
+    if scope == Scope::Europe {
+        return r.country(code).map(|c| level_color(t, c.level));
+    }
+    let col = scope_color(t, scope);
+    match r.figure(scope, code) {
+        Some(v) => Some(mix(mix(t.bg, t.dim, 0.3), col, (0.3 + 0.7 * (v / r.top(scope)).sqrt()) as f32)),
+        None if r.note(code).is_some() => Some(mix(t.bg, t.dim, 0.55)),
+        None => None,
     }
 }
 
-/// A reserve's bubble radius, as a share of the map's height.
-fn bubble(r: &Report, mbbl: f64) -> f32 {
-    let max = r.reserves.iter().map(|x| x.mbbl).fold(1.0, f64::max);
-    (0.012 + 0.07 * (mbbl / max).sqrt()) as f32
+/// A bubble's radius, as a share of the map's height.
+fn bubble(r: &Report, scope: Scope, mbbl: f64) -> f32 {
+    (0.012 + 0.07 * (mbbl / r.top(scope)).sqrt()) as f32
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_map(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t: &Theme, area: Rect) {
+fn draw_map(f: &mut Frame, app: &App, r: &Report, scope: Scope, picked: &str, t: &Theme, area: Rect) {
     if area.width < 10 || area.height < 4 {
         return;
     }
     if let Some(mut cv) = app.gfx.canvas(area) {
-        paint_map(&mut cv, r, world, picked, t);
+        paint_map(&mut cv, r, scope, picked, t);
         app.gfx.show(Slot::OilMap, area, cv, f.buffer_mut());
         return;
     }
     let wmap = map::world();
-    let dots = raster(area.width, area.height, world);
+    let dots = raster(area.width, area.height, scope);
     let dw = area.width as usize * 2;
     let buf = f.buffer_mut();
     // Braille dot bits, by (column, row) inside the cell.
@@ -233,7 +266,7 @@ fn draw_map(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t: 
             if bits == 0 {
                 continue;
             }
-            let has_data = votes.iter().any(|(i, _)| tint(r, world, &wmap.shapes[*i as usize].code, t).is_some());
+            let has_data = votes.iter().any(|(i, _)| tint(r, scope, &wmap.shapes[*i as usize].code, t).is_some());
             if !has_data {
                 // Land without figures gets a lighter dot texture, so the
                 // countries that have them stand out.
@@ -247,8 +280,14 @@ fn draw_map(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t: 
                 .iter()
                 .filter_map(|(i, n)| {
                     let code = &wmap.shapes[*i as usize].code;
-                    let c = tint(r, world, code, t)?;
-                    let c = if code == picked { mix(c, Color::White, 0.25) } else { mix(t.bg, c, 0.55) };
+                    let c = tint(r, scope, code, t)?;
+                    let c = if code == picked {
+                        mix(c, Color::White, 0.25)
+                    } else if scope.world() {
+                        c
+                    } else {
+                        mix(t.bg, c, 0.55)
+                    };
                     Some((*n, c))
                 })
                 .max_by_key(|(n, _)| *n)
@@ -258,13 +297,13 @@ fn draw_map(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t: 
             cell.set_char(ch).set_fg(colour);
         }
     }
-    markers_text(buf, r, world, picked, t, area);
+    markers_text(buf, r, scope, picked, t, area);
 }
 
 /// Markers and short labels ("HR 34d") over the Braille map, skipping
 /// labels that would run into one already drawn.
-fn markers_text(buf: &mut Buffer, r: &Report, world: bool, picked: &str, t: &Theme, area: Rect) {
-    let v = map_view(world, area.width as f32 * 2.0, area.height as f32 * 4.0);
+fn markers_text(buf: &mut Buffer, r: &Report, scope: Scope, picked: &str, t: &Theme, area: Rect) {
+    let v = map_view(scope, area.width as f32 * 2.0, area.height as f32 * 4.0);
     let wmap = map::world();
     let mut taken: Vec<Rect> = Vec::new();
     let mut put = |code: &str, label: String, colour: Color, first: bool| {
@@ -290,8 +329,9 @@ fn markers_text(buf: &mut Buffer, r: &Report, world: bool, picked: &str, t: &The
     };
     // The picked one first, so its label always shows.
     let label = |code: &str| -> Option<(String, Color)> {
-        if world && let Some(x) = r.reserve(code) {
-            return Some((format!("{code} {}", oil::amount(x.mbbl)), t.accent));
+        if scope.world() {
+            let v = r.figure(scope, code)?;
+            return Some((format!("{code} {}", short(v)), scope_color(t, scope)));
         }
         let c = r.country(code)?;
         Some((format!("{code} {}", c.average_days.map_or("–".into(), |d| format!("{d:.0}d"))), level_color(t, c.level)))
@@ -299,12 +339,9 @@ fn markers_text(buf: &mut Buffer, r: &Report, world: bool, picked: &str, t: &The
     if let Some((l, c)) = label(picked) {
         put(picked, l, mix(c, Color::White, 0.3), true);
     }
-    let codes: Vec<String> = if world {
-        r.reserves.iter().map(|x| x.code.clone()).collect()
-    } else {
-        r.countries.iter().map(|c| c.code.clone()).collect()
-    };
-    for code in codes.iter().filter(|c| c.as_str() != picked) {
+    // Labels for the biggest holders only, so the world maps stay readable.
+    let codes = r.items(scope);
+    for code in codes.iter().take(if scope.world() { 30 } else { 60 }).filter(|c| c.as_str() != picked) {
         if let Some((l, c)) = label(code) {
             put(code, l, c, false);
         }
@@ -337,9 +374,10 @@ fn circle(
 }
 
 /// The map as a picture: countries filled by level, thin borders, markers.
-fn paint_map(cv: &mut Canvas, r: &Report, world: bool, picked: &str, t: &Theme) {
+fn paint_map(cv: &mut Canvas, r: &Report, scope: Scope, picked: &str, t: &Theme) {
+    let world = scope.world();
     let (w, h) = (cv.width(), cv.height());
-    let v = map_view(world, w, h);
+    let v = map_view(scope, w, h);
     let wmap = map::world();
     let land = rgba(mix(t.bg, t.dim, 0.3), 1.0);
     let border = rgba(t.bg, 0.9);
@@ -375,8 +413,9 @@ fn paint_map(cv: &mut Canvas, r: &Report, world: bool, picked: &str, t: &Theme) 
             pb.close();
         }
         let Some(path) = pb.finish() else { continue };
-        let fill = match tint(r, world, &s.code, t) {
-            Some(c) if s.code == picked => rgba(c, 0.85),
+        let fill = match tint(r, scope, &s.code, t) {
+            Some(c) if s.code == picked => rgba(mix(c, Color::White, 0.2), 0.95),
+            Some(c) if world => rgba(c, 1.0),
             Some(c) => rgba(mix(t.bg, c, 0.55), 1.0),
             None => land,
         };
@@ -385,22 +424,31 @@ fn paint_map(cv: &mut Canvas, r: &Report, world: bool, picked: &str, t: &Theme) 
         let st = if s.code == picked { Stroke { width: 1.4 * cv.scale, ..outline.clone() } } else { outline.clone() };
         cv.pixmap.stroke_path(&path, &paint(edge), &st, Transform::identity(), None);
     }
-    // Markers: reserve bubbles on the world map, level dots in Europe.
-    if world {
-        for x in &r.reserves {
-            let Some(s) = wmap.find(&x.code) else { continue };
+    // Markers: bubbles for reserves and stocks, a ring on the picked
+    // country in the ground, level dots in Europe.
+    if matches!(scope, Scope::Reserves | Scope::Stocks) {
+        let col = scope_color(t, scope);
+        for code in r.items(scope) {
+            let Some(mbbl) = r.figure(scope, &code) else { continue };
+            let Some(s) = wmap.find(&code) else { continue };
             let (px, py) = v.project(s.marker.0, s.marker.1, w, h);
-            let rad = bubble(r, x.mbbl) * h;
-            let on = x.code == picked;
+            let rad = bubble(r, scope, mbbl) * h;
+            let on = code == picked;
             circle(
                 cv,
                 px,
                 py,
                 rad,
-                Some(rgba(t.accent, if on { 0.55 } else { 0.28 })),
-                Some((rgba(t.accent, 0.95), if on { 2.0 } else { 1.0 })),
+                Some(rgba(col, if on { 0.55 } else { 0.28 })),
+                Some((rgba(col, 0.95), if on { 2.0 } else { 1.0 })),
             );
             circle(cv, px, py, 2.2 * cv.scale, Some(rgba(Color::White, 0.9)), None);
+        }
+    } else if scope == Scope::Ground {
+        if let Some(s) = wmap.find(picked) {
+            let (px, py) = v.project(s.marker.0, s.marker.1, w, h);
+            circle(cv, px, py, 9.0 * cv.scale, None, Some((rgba(Color::White, 0.9), 1.5)));
+            circle(cv, px, py, 2.6 * cv.scale, Some(rgba(Color::White, 0.95)), None);
         }
     } else {
         for c in &r.countries {
@@ -468,7 +516,7 @@ fn spark(values: &[f64], w: usize, h: usize) -> Vec<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_side(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t: &Theme, area: Rect) {
+fn draw_side(f: &mut Frame, app: &App, r: &Report, scope: Scope, picked: &str, t: &Theme, area: Rect) {
     let _ = app;
     let w = area.width.saturating_sub(1) as usize;
     let mut lines: Vec<Line> = Vec::new();
@@ -476,9 +524,9 @@ fn draw_side(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t:
         .country(picked)
         .map(|c| c.name.clone())
         .or_else(|| r.reserve(picked).map(|x| x.country.clone()))
-        .or_else(|| map::world().find(picked).map(|s| s.name.clone()))
-        .unwrap_or_else(|| picked.to_string());
-    let mut head = vec![Span::styled(clip(&name, w.saturating_sub(14)), Style::new().fg(t.title).bold())];
+        .unwrap_or_else(|| map::world().name(picked).to_string());
+    let mut head =
+        vec![Span::styled(clip(&flagged(picked, &name), w.saturating_sub(14)), Style::new().fg(t.title).bold())];
     if let Some(c) = r.country(picked) {
         head.push(Span::raw("  "));
         head.push(Span::styled(
@@ -487,30 +535,51 @@ fn draw_side(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t:
         ));
     }
     lines.push(Line::from(head));
-    if let Some(c) = r.country(picked) {
-        lines.extend(country_lines(c, w, t));
-    }
-    if let Some(x) = r.reserve(picked) {
-        lines.push(Line::default());
-        lines.push(Line::styled("Strategic reserve", Style::new().fg(t.subtitle).bold()));
-        let mut l = vec![
-            Span::styled(oil::amount(x.mbbl), Style::new().fg(t.text).bold()),
-            Span::styled(" million barrels", t.dim),
-        ];
-        if let Some(d) = x.days_imports {
-            l.push(Span::styled(format!(" · {d:.0} days of imports"), t.dim));
+    // Everything known about the country, this map's figure first.
+    let order: [Scope; 4] = match scope {
+        Scope::Europe => [Scope::Europe, Scope::Reserves, Scope::Stocks, Scope::Ground],
+        Scope::Reserves => [Scope::Reserves, Scope::Stocks, Scope::Ground, Scope::Europe],
+        Scope::Stocks => [Scope::Stocks, Scope::Reserves, Scope::Ground, Scope::Europe],
+        Scope::Ground => [Scope::Ground, Scope::Reserves, Scope::Stocks, Scope::Europe],
+    };
+    for part in order {
+        let more = match part {
+            Scope::Europe => r.country(picked).map(|c| country_lines(c, w, t)),
+            Scope::Reserves => r.reserve(picked).map(|x| reserve_lines(r, x, w, t)),
+            Scope::Stocks => r.stock(picked).map(|x| stock_lines(r, x, w, t)),
+            Scope::Ground => r.proved(picked).map(|x| ground_lines(r, x, w, t)),
+        };
+        if let Some(more) = more {
+            if part != Scope::Europe {
+                lines.push(Line::default());
+            }
+            lines.extend(more);
         }
-        lines.push(Line::from(l));
-        let max = r.reserves.iter().map(|x| x.mbbl).fold(1.0, f64::max);
-        let mut b = bar(x.mbbl / max, None, w.saturating_sub(10), t.accent, t);
-        b.push(Span::styled(" of top", t.dim));
-        lines.push(Line::from(b));
-        lines.push(Line::styled(clip(&x.holder, w), t.dim));
-        let est = if x.estimated { " · estimate" } else { "" };
-        lines.push(Line::styled(clip(&format!("{} · {}{est}", x.as_of, x.source), w), t.dim));
     }
-    if world || picked == "US" {
-        if let Some(us) = &r.us {
+    if let Some(n) = r.note(picked) {
+        lines.push(Line::default());
+        // Wrapped by hand, so it can sit among the other lines.
+        let mut row = String::new();
+        let mut out = Vec::new();
+        for word in n.text.split_whitespace() {
+            if !row.is_empty() && row.chars().count() + 1 + word.chars().count() >= w {
+                out.push(std::mem::take(&mut row));
+            }
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(word);
+        }
+        out.push(row);
+        lines.extend(out.into_iter().map(|l| Line::styled(l, Style::new().fg(t.subtitle))));
+    }
+    if !r.knows(picked) {
+        lines.push(Line::styled("No figures for this country.", t.dim));
+    }
+    if scope.world() || picked == "US" {
+        if picked == "US"
+            && let Some(us) = &r.us
+        {
             lines.push(Line::default());
             lines.extend(us_lines(us, w, t));
         }
@@ -519,6 +588,81 @@ fn draw_side(f: &mut Frame, app: &App, r: &Report, world: bool, picked: &str, t:
         lines.extend(hub_lines(h, w, t));
     }
     f.render_widget(Paragraph::new(lines), area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+}
+
+/// Million barrels, short: 1.4k, 714, 82, 0.8.
+fn short(mbbl: f64) -> String {
+    if mbbl >= 1000.0 { format!("{:.1}k", mbbl / 1000.0).replace(".0k", "k") } else { oil::amount(mbbl) }
+}
+
+fn rank(items: &[String], code: &str) -> String {
+    items.iter().position(|c| c == code).map_or(String::new(), |i| format!(" · #{}", i + 1))
+}
+
+fn reserve_lines(r: &Report, x: &oil::Reserve, w: usize, t: &Theme) -> Vec<Line<'static>> {
+    let col = scope_color(t, Scope::Reserves);
+    let mut out = vec![Line::styled("Strategic reserve", Style::new().fg(t.subtitle).bold())];
+    let mut l = vec![
+        Span::styled(oil::amount(x.mbbl), Style::new().fg(t.text).bold()),
+        Span::styled(" million barrels", t.dim),
+    ];
+    if let Some(d) = x.days_imports {
+        l.push(Span::styled(format!(" · {d:.0} days of imports"), t.dim));
+    }
+    out.push(Line::from(l));
+    let mut b = bar(x.mbbl / r.top(Scope::Reserves), None, w.saturating_sub(10), col, t);
+    b.push(Span::styled(" of top", t.dim));
+    out.push(Line::from(b));
+    out.push(Line::styled(clip(&x.holder, w), t.dim));
+    let est = if x.estimated { " · estimate" } else { "" };
+    out.push(Line::styled(clip(&format!("{} · {}{est}", x.as_of, x.source), w), t.dim));
+    out
+}
+
+fn stock_lines(r: &Report, x: &oil::Stock, w: usize, t: &Theme) -> Vec<Line<'static>> {
+    let col = scope_color(t, Scope::Stocks);
+    let mut out = vec![Line::styled("Oil in storage", Style::new().fg(t.subtitle).bold())];
+    out.push(Line::from(vec![
+        Span::styled(oil::amount(x.total_mbbl()), Style::new().fg(t.text).bold()),
+        Span::styled(format!(" million barrels{}", rank(&r.items(Scope::Stocks), &x.code)), t.dim),
+    ]));
+    let total = x.total_mbbl().max(1e-9);
+    let bw = w.saturating_sub(18).max(6);
+    for (label, v) in [("Crude", x.crude_kbbl), ("Fuels", x.products_kbbl)] {
+        let mut l = vec![Span::styled(format!("{label:<7}"), Style::new().fg(t.text))];
+        l.extend(bar(v.unwrap_or(0.0) / 1000.0 / total, None, bw, col, t));
+        l.push(Span::styled(v.map_or("  not reported".into(), |v| format!(" {}", oil::amount(v / 1000.0))), t.dim));
+        out.push(Line::from(l));
+    }
+    let vals: Vec<f64> = x.history.iter().map(|p| p.1).collect();
+    if vals.len() >= 3 {
+        let first = vals[0];
+        let last = vals[vals.len() - 1];
+        let ch = if first > 0.0 { (last / first - 1.0) * 100.0 } else { 0.0 };
+        for (i, s) in spark(&vals, w.saturating_sub(9), 2).into_iter().enumerate() {
+            let lab = match i {
+                0 => Span::styled(format!(" {:>+5.1}%", ch), Style::new().fg(if ch >= 0.0 { t.up } else { t.down })),
+                _ => Span::styled(format!(" {}m", vals.len()), t.dim),
+            };
+            out.push(Line::from(vec![Span::styled(s, Style::new().fg(col)), lab]));
+        }
+    }
+    out.push(Line::styled(clip(&format!("{} · {}", x.month, oil::world_data::JODI_CREDIT), w), t.dim));
+    out
+}
+
+fn ground_lines(r: &Report, x: &oil::Proved, w: usize, t: &Theme) -> Vec<Line<'static>> {
+    let col = scope_color(t, Scope::Ground);
+    let mut out = vec![Line::styled("In the ground (proved)", Style::new().fg(t.subtitle).bold())];
+    out.push(Line::from(vec![
+        Span::styled(oil::amount(x.mbbl), Style::new().fg(t.text).bold()),
+        Span::styled(format!(" million barrels{}", rank(&r.items(Scope::Ground), &x.code)), t.dim),
+    ]));
+    let mut b = bar(x.mbbl / r.top(Scope::Ground), None, w.saturating_sub(10), col, t);
+    b.push(Span::styled(" of top", t.dim));
+    out.push(Line::from(b));
+    out.push(Line::styled(clip(&format!("{} · {}", x.year, oil::world_data::PROVED_CREDIT), w), t.dim));
+    out
 }
 
 fn country_lines(c: &Country, w: usize, t: &Theme) -> Vec<Line<'static>> {
@@ -631,25 +775,28 @@ fn hub_lines(h: &oil::Hub, w: usize, t: &Theme) -> Vec<Line<'static>> {
 // ------------------------------------------------------------------ tanks
 
 /// One tank's fill (0–1), the reference line (if any), its colour and label.
-fn tank_of(r: &Report, world: bool, code: &str, t: &Theme) -> (f64, Option<f64>, Color, String) {
-    if world && let Some(x) = r.reserve(code) {
-        let max = r.reserves.iter().map(|x| x.mbbl).fold(1.0, f64::max);
-        let short = if x.mbbl >= 1000.0 { format!("{:.1}k", x.mbbl / 1000.0) } else { oil::amount(x.mbbl) };
-        return (x.mbbl / max, None, t.accent, format!("{code} {short}"));
+fn tank_of(r: &Report, scope: Scope, code: &str, t: &Theme) -> (f64, Option<f64>, Color, String) {
+    let flag = oil::flag(code);
+    let tag = if flag.is_empty() { code.to_string() } else { flag };
+    if scope.world() {
+        return match r.figure(scope, code) {
+            Some(v) => (v / r.top(scope), None, scope_color(t, scope), format!("{tag} {}", short(v))),
+            None => (0.0, None, t.dim, format!("{tag} –")),
+        };
     }
     match r.country(code) {
         Some(c) => (
             c.average_days.map_or(0.0, |d| d / FULL_DAYS),
             Some(oil::REFERENCE_DAYS / FULL_DAYS),
             level_color(t, c.level),
-            format!("{code} {}", c.average_days.map_or("–".into(), |d| format!("{d:.0}"))),
+            format!("{tag} {}", c.average_days.map_or("–".into(), |d| format!("{d:.0}"))),
         ),
-        None => (0.0, None, t.dim, code.to_string()),
+        None => (0.0, None, t.dim, tag),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_tanks(f: &mut Frame, app: &App, r: &Report, world: bool, items: &[String], sel: usize, t: &Theme, area: Rect) {
+fn draw_tanks(f: &mut Frame, app: &App, r: &Report, scope: Scope, items: &[String], sel: usize, t: &Theme, area: Rect) {
     let per_row = (area.width / TANK_W).max(1) as usize;
     // Keep the picked tank in view.
     let first = sel.saturating_sub(per_row / 2).min(items.len().saturating_sub(per_row));
@@ -661,7 +808,7 @@ fn draw_tanks(f: &mut Frame, app: &App, r: &Report, world: bool, items: &[String
         let cw = cv.width() / tanks.width as f32;
         let ch = cv.height();
         for (i, code) in shown.iter().enumerate() {
-            let (fill, line, col, _) = tank_of(r, world, code, t);
+            let (fill, line, col, _) = tank_of(r, scope, code, t);
             let x = i as f32 * TANK_W as f32 * cw;
             paint_tank(
                 &mut cv,
@@ -680,14 +827,14 @@ fn draw_tanks(f: &mut Frame, app: &App, r: &Report, world: bool, items: &[String
     } else {
         let buf = f.buffer_mut();
         for (i, code) in shown.iter().enumerate() {
-            let (fill, line, col, _) = tank_of(r, world, code, t);
+            let (fill, line, col, _) = tank_of(r, scope, code, t);
             let x = tanks.x + i as u16 * TANK_W + 1;
             text_tank(buf, Rect::new(x, tanks.y, TANK_W - 2, tanks.height), fill, line, col, code == &items[sel], t);
         }
     }
     let buf = f.buffer_mut();
     for (i, code) in shown.iter().enumerate() {
-        let (_, _, col, label) = tank_of(r, world, code, t);
+        let (_, _, col, label) = tank_of(r, scope, code, t);
         let on = code == &items[sel];
         let x = labels.x + i as u16 * TANK_W;
         let style = if on { Style::new().fg(t.chip_fg).bg(t.chip_bg).bold() } else { Style::new().fg(col) };
@@ -807,7 +954,7 @@ fn draw_foot(f: &mut Frame, app: &App, r: &Report, t: &Theme, area: Rect) {
     let focused = app.focus == Panel::Oil;
     let mut spans = Vec::new();
     if focused {
-        spans.push(Span::styled("↑↓ country  ←→ Europe/world  Esc close  ", t.dim));
+        spans.push(Span::styled("↑↓ country  ←→ map  Esc close  ", t.dim));
     }
     match r.problems.first() {
         Some(p) => spans.push(Span::styled(p.clone(), Style::new().fg(t.ma_slow))),
