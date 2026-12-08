@@ -409,12 +409,14 @@ pub fn signals(candles: &[Candle]) -> Vec<Signal> {
     if let (Some(m), Some(m0)) = (ma[n - 1], n.checked_sub(21).and_then(|i| ma[i])) {
         let slope = (m / m0 - 1.0) * 100.0;
         let flat = slope.abs() < 1.5;
-        let was_up = n >= 120 && candles[n - 120].c < m;
+        // Where the price came from: below today's average 120 bars ago
+        // means it has risen into this flat spell.
+        let rose = n >= 120 && candles[n - 120].c < m;
         let (text, tone) = match (price >= m, flat) {
             (true, false) if slope > 0.0 => ("stage 2, advancing: above a rising 30-week average", Tone::Good),
             (false, false) if slope < 0.0 => ("stage 4, declining: below a falling 30-week average", Tone::Bad),
-            (_, true) if was_up => ("stage 1, basing: the 30-week average has flattened after a fall", Tone::Neutral),
-            (_, true) => ("stage 3, topping: the 30-week average has flattened after a rise", Tone::Neutral),
+            (_, true) if rose => ("stage 3, topping: the 30-week average has flattened after a rise", Tone::Neutral),
+            (_, true) => ("stage 1, basing: the 30-week average has flattened after a fall", Tone::Neutral),
             (true, false) => ("above a falling 30-week average: a possible turn up", Tone::Neutral),
             (false, false) => ("below a rising 30-week average: a possible turn down", Tone::Neutral),
         };

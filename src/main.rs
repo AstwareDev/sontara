@@ -1577,6 +1577,95 @@ mod tests {
     }
 
     #[test]
+    fn chart_shows_projections_theories_and_graham() {
+        use crate::app::{Chart, ChartState};
+        use crate::command::Range;
+        use crate::data::{
+            Source, Update,
+            fundamentals::Fundamentals,
+            history::{Candle, History},
+        };
+        let mut seed = 7u64;
+        let mut rand = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5
+        };
+        // Runs up broken by quiet spells, so there are boxes to find.
+        let mut price = 150.0;
+        let candles: Vec<Candle> = (0..450)
+            .map(|i| {
+                let (drift, vol) = [(0.0025, 0.022), (0.0, 0.012), (0.0008, 0.03)][(i / 45) % 3];
+                let o = price;
+                price *= 1.0 + rand() * vol + drift;
+                let c = price;
+                let h = o.max(c) * (1.0 + rand().abs() * 0.01);
+                let l = o.min(c) * (1.0 - rand().abs() * 0.01);
+                Candle { t: 1_764_000_000 + i as i64 * 86_400, o, h, l, c, v: 40e6 * (1.0 + rand().abs() * 2.0) }
+            })
+            .collect();
+        let last = candles.last().unwrap().c;
+        let setup = |gfx: graphics::Gfx| {
+            let studies = ["box", "ma", "sr", "cloud", "cone"].map(String::from).to_vec();
+            let mut app = App::new(Config { studies, ..Config::default() });
+            app.gfx = gfx;
+            app.range = Range::Year1;
+            app.on_update(Update::Quote {
+                symbol: "AAPL".into(),
+                price: last,
+                change_pct: 0.8,
+                source: Source::Alpaca,
+            });
+            for range in [Range::Year1, Range::Day1] {
+                let state = ChartState::Ready(History { candles: candles.clone(), source: Source::Yahoo });
+                app.charts.insert(("AAPL".into(), range), Chart { state, at: std::time::Instant::now() });
+            }
+            // Earnings that put Graham's value a little under the price
+            // (at the default 4.4% yield, value = EPS × 28.5).
+            let f = Fundamentals {
+                eps_ttm: Some(last * 0.93 / 28.5),
+                eps_growth_5y: Some(10.0),
+                ..Fundamentals::default()
+            };
+            app.on_update(Update::Fundamentals { symbol: "AAPL".into(), result: Ok(f) });
+            app
+        };
+
+        let mut app = setup(graphics::Gfx::text());
+        let value = app.graham_value().unwrap();
+        assert!((value / last - 0.93).abs() < 1e-9, "Graham's value from EPS and growth: {value}");
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("Next box"), "Key stats reads the next box");
+        // On its own, Key stats has room for every theory's reading.
+        app.set_solo(app::Panel::Stats);
+        let screen = render_named("chart-theories-stats", 170, 45, &mut app);
+        for want in
+            ["price 8% above the value", "Ichimoku", "Weinstein", "Fibonacci", "Levels", "Channel", "Range", "Dow"]
+        {
+            assert!(screen.contains(want), "Key stats reads {want}");
+        }
+        app.set_solo(app::Panel::Chart);
+        let screen = render_named("chart-theories-text", 170, 45, &mut app);
+        println!("{screen}");
+        assert!(screen.contains("projected"), "room after today for what's projected");
+        assert!(screen.contains("Graham value") && screen.contains("┄ Graham"), "the Graham line and its legend");
+        assert!(screen.contains("support") || screen.contains("resistance"));
+
+        // `study graham` hides the line and stays hidden.
+        app.run("study graham");
+        assert!(!app.study_on_graham() && app.config.studies.iter().any(|k| k == app::GRAHAM_OFF));
+        let screen = render(170, 45, &mut app);
+        assert!(!screen.contains("┄ Graham"));
+        app.run("study graham");
+        assert!(app.study_on_graham());
+
+        let mut kitty = graphics::Gfx::new(graphics::Protocol::Kitty);
+        kitty.cell = (9, 17);
+        let mut app = setup(kitty);
+        app.set_solo(app::Panel::Chart);
+        let _ = render_named("chart-theories-pixels", 170, 45, &mut app);
+    }
+
+    #[test]
     fn news_and_movers_draw() {
         use crate::data::movers::{Mover, Movers};
         use crate::data::news::{Headline, News};

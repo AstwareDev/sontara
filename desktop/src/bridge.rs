@@ -17,7 +17,8 @@ use sontara_core::data::book::{Book, Print};
 use sontara_core::data::history::{self, Candle};
 use sontara_core::data::{BookFrom, Feed, FeedState, Hub, Source, Update, crypto, venues};
 use sontara_core::portfolio::Portfolio;
-use sontara_core::studies::{self, Band, DarvasBox, Signal};
+use sontara_core::studies::{self, Band, DarvasBox, Signal, Study};
+use sontara_core::theories::Mark;
 use sontara_core::{Range, sample};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -237,6 +238,13 @@ pub struct ChartOut {
     pub sma_slow: Vec<Option<f64>>,
     pub bands: Vec<Option<Band>>,
     pub boxes: Vec<DarvasBox>,
+    /// Boxes projected past the last candle, and what they're based on.
+    pub outlook: Option<studies::Outlook>,
+    /// Each theory's overlay, by its study key ("sr", "fib", "cloud",
+    /// "trend", "cone"), in candle indexes; some reach into the future.
+    pub theories: std::collections::BTreeMap<&'static str, Vec<Mark>>,
+    /// Bars after the last candle the theories were drawn into.
+    pub ahead: usize,
     pub rsi: Option<f64>,
     /// Plain-language readings. Only on daily bars (the 1y chart), as the
     /// frameworks are meant to be read.
@@ -246,21 +254,31 @@ pub struct ChartOut {
 pub fn chart_out(symbol: String, range: Range, h: history::History) -> ChartOut {
     let c = h.candles;
     let signals = if range == Range::Year1 {
-        studies::signals(&c, |i| {
+        let mut s = studies::signals(&c, |i| {
             chrono::DateTime::from_timestamp(c[i].t, 0).map(|d| d.format("%b %-d").to_string()).unwrap_or_default()
-        })
+        });
+        s.extend(sontara_core::theories::signals(&c));
+        s
     } else {
         Vec::new()
     };
+    let start = history::display_start(&c, range);
+    let ahead = ((c.len() - start) / 6).clamp(5, 40);
+    let theories =
+        Study::ALL.into_iter().filter_map(|s| Some((s.key(), s.theory()?.marks(&c, start, ahead)))).collect();
+    let boxes = studies::darvas(&c);
     ChartOut {
         symbol,
         range: range.label(),
         source: h.source.name(),
-        start: history::display_start(&c, range),
+        start,
         sma_fast: studies::sma(&c, studies::FAST),
         sma_slow: studies::sma(&c, studies::SLOW),
         bands: studies::bollinger(&c),
-        boxes: studies::darvas(&c),
+        outlook: studies::outlook(&c, &boxes),
+        boxes,
+        theories,
+        ahead,
         rsi: studies::rsi(&c),
         signals,
         candles: c,

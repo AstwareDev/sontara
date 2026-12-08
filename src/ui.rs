@@ -826,17 +826,16 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let legend = |on: bool, text: &'static str, color: Color| on.then(|| Span::styled(text, Style::new().fg(color)));
     spans.extend(
         [
+            legend(graham.is_some(), "  ┄ Graham", t.graham),
             legend(ma, "  ━ 50", t.ma_fast),
             legend(ma, " ━ 200", t.ma_slow),
             legend(app.study_on(Study::Bands), "  ━ bands", t.band),
             legend(boxes_on, "  ▢ box ⬚ next", t.boxes),
-            legend(app.study_on(Study::Levels), "  ━ support", t.up),
-            legend(app.study_on(Study::Levels), " ━ resistance", t.down),
+            legend(app.study_on(Study::Levels), "  ━ levels", t.up),
             legend(app.study_on(Study::Fib), "  ┅ fib", t.fib),
             legend(app.study_on(Study::Cloud), "  ▒ cloud", t.up),
             legend(app.study_on(Study::Channel), "  ╱ trend", t.channel),
             legend(app.study_on(Study::Cone), "  ◁ range", t.cone),
-            legend(graham.is_some(), "  ┄ Graham", t.graham),
             legend(
                 !daily && (app.study_on(Study::Averages) || app.study_on(Study::Boxes)),
                 "  boxes and averages: 6m, 1y, 5y",
@@ -862,7 +861,8 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     };
     let n = candles.len();
     // Room after today for what's projected: about a sixth of the chart.
-    let ahead = (n / 6).clamp(5, 40);
+    // When bars share columns, at least a dozen or so columns, so it reads.
+    let ahead = (n / 6).clamp(5, 40).max(per * 16);
     let mut future = 0;
     let projected: Vec<studies::Projected> = if boxes_on {
         let full = studies::darvas(&all);
@@ -1016,11 +1016,14 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     match shown_candles(app, Range::Year1) {
         Some(c) => {
             let when = |i: usize| time_label(c[i].t, Range::Year1);
+            // Darvas and its next box first, then Graham's value, then the
+            // rest, so the most used readings show in a small panel.
             let mut all = studies::signals(&c, when);
-            all.extend(crate::theories::signals(&c));
             if let Some(g) = app.graham_value() {
-                all.extend(crate::valuation::signal(&c, g, when));
+                let at = all.iter().position(|s| s.name == "Trend").unwrap_or(all.len());
+                all.splice(at..at, crate::valuation::signal(&c, g, when));
             }
+            all.extend(crate::theories::signals(&c));
             for s in all {
                 let color = match s.tone {
                     Tone::Good => t.up,

@@ -125,6 +125,14 @@ export function watchlist(opts) {
 
 const RANGES = ["1d", "5d", "1m", "6m", "1y", "5y"];
 const STUDIES = [["box", "Darvas"], ["ma", "50/200"], ["bb", "Bollinger"]];
+/** The trading theories, with a line on what each shows. */
+export const THEORY_INFO = [
+  ["sr", "Support and resistance", "Prices the chart turned at more than once"],
+  ["fib", "Fibonacci retracement", "Where pullbacks of the big move often pause: 38.2%, 50%, 61.8%"],
+  ["cloud", "Ichimoku cloud", "Above it is an uptrend, below a downtrend; drawn 26 bars ahead"],
+  ["trend", "Trend channel", "The best-fit line of the last 100 closes, ±2σ, carried forward"],
+  ["cone", "Expected range", "Where the price usually ends up, from its own swings: 68% and 95%"],
+];
 
 export function chart(opts) {
   const f = frame("chart", "", opts);
@@ -148,6 +156,28 @@ export function chart(opts) {
     };
     studies.appendChild(b);
   });
+  // Trading theories, in a menu: each one in a line, with what it means.
+  const thBtn = el(`<button class="chip" title="Trading theories drawn on the chart">${icon("stats")} Theories</button>`);
+  const thMenu = el(`<div class="theory-menu" hidden></div>`);
+  thBtn.onclick = (e) => {
+    e.stopPropagation();
+    thMenu.hidden = !thMenu.hidden;
+  };
+  document.addEventListener("click", (e) => {
+    if (!thMenu.contains(e.target)) thMenu.hidden = true;
+  });
+  THEORY_INFO.forEach(([k, name, about]) => {
+    const r = el(`<button class="theory-row" data-k="${k}"><span class="tick"></span><span><b>${name}</b><em>${about}</em></span></button>`);
+    r.onclick = () => {
+      state.studies.has(k) ? state.studies.delete(k) : state.studies.add(k);
+      call("set_studies", { studies: [...state.studies] }).catch(toast);
+      pub("chart");
+    };
+    thMenu.appendChild(r);
+  });
+  const thWrap = el(`<div class="theory-wrap"></div>`);
+  thWrap.append(thBtn, thMenu);
+  studies.appendChild(thWrap);
   // Graham's value as a line on the chart: on unless turned off.
   const gChip = el(`<button class="chip" title="Benjamin Graham's value per share, as a dashed line">${icon("value")} Graham</button>`);
   gChip.onclick = () => {
@@ -190,7 +220,11 @@ export function chart(opts) {
     paintHead();
     const s = state.symbol;
     ranges.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.textContent === state.range));
-    studies.querySelectorAll(".chip").forEach((b) => b.classList.toggle("off", !state.studies.has(b.dataset.k)));
+    studies.querySelectorAll(".chip[data-k]").forEach((b) => b.classList.toggle("off", !state.studies.has(b.dataset.k)));
+    const thOn = THEORY_INFO.filter(([k]) => state.studies.has(k)).length;
+    thBtn.classList.toggle("off", !thOn);
+    thBtn.innerHTML = `${icon("stats")} Theories${thOn ? ` · ${thOn}` : ""}`;
+    thMenu.querySelectorAll(".theory-row").forEach((r) => r.classList.toggle("on", state.studies.has(r.dataset.k)));
     style.innerHTML = icon(state.chartStyle === "candles" ? "candles" : "line");
     co.style.display = s && !isCrypto(s) ? "" : "none";
     gChip.style.display = s && !isCrypto(s) ? "" : "none";
