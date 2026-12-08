@@ -254,6 +254,12 @@ export const demo = {
       case "oil": return import("./demo-oil.js").then((m) => m.OIL);
       // Served from the repository root, the demo reads the real map file.
       case "world_map": return fetch("../../crates/core/src/oil/world.txt").then((r) => (r.ok ? r.text() : ""));
+      case "supply": return import("./demo-supply.js").then(({ SUPPLY }) => {
+        const q = a.symbol.trim().toUpperCase();
+        const hit = SUPPLY[q] || Object.values(SUPPLY).find((c) => c.root.quote === q || c.root.name.toUpperCase() === q);
+        if (!hit) throw new Error(`The browser preview has demo maps for ${Object.keys(SUPPLY).join(", ")} only.`);
+        return JSON.parse(JSON.stringify(hit));
+      });
       // Logos for a look at the UI: put PNGs in demo-logos/ (AAPL.png …).
       case "logo": return fetch(`demo-logos/${a.symbol}.png`).then((r) => (r.ok ? r.blob() : null)).then((b) => b && new Promise((res) => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(b); })).catch(() => null);
       default: return null;

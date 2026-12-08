@@ -4,7 +4,9 @@
 //   ?                      help          q (twice)   quit
 //   Tab  Shift+Tab         next or previous panel
 //   ↑ ↓  PgUp PgDn  Enter  move in a list and open the row
-//   ← →                    chart range (chart), page (company), Europe or world (oil)
+//   ← →                    chart range (chart), page (company), Europe or world (oil),
+//                          suppliers or customers (supply)
+//   Enter  Backspace  Space  supply map: map the picked company, go back, map or tree
 //   [  ]                   order book source (book, crypto)
 //   Ctrl+O                 SEC filings (company)
 //   Ctrl+T  Ctrl+W  Ctrl+Shift+T          new, close, reopen a tab
@@ -83,6 +85,9 @@ function onKey(e, solo) {
   if (ctrl || alt) return;
 
   const f = focusOn();
+  if (f === "supply" && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Enter", "Backspace", " "].includes(k)) {
+    return done(), pub("supply-key", k);
+  }
   switch (k) {
     case "/":
     case ":":
@@ -223,7 +228,8 @@ const HELP = [
     ["NVDA AMD", "In search: several tickers go on the watchlist at once (+ adds, - removes)"],
     ["Tab", "Next panel (Shift Tab goes back)"],
     ["↑ ↓  Enter", "Pick a row or a story, and open it (Ctrl Enter: in a new tab)"],
-    ["← →", "Chart range on the chart · page in Company · ticker or watchlist in News"],
+    ["← →", "Chart range on the chart · page in Company · ticker or watchlist in News · suppliers or customers in Supply"],
+    ["Supply", "Enter maps the picked company · Backspace goes back · Space switches map and tree · double-click a card"],
     ["[  ]", "Order book source: auto, all exchanges, compare, one exchange"],
     ["Ctrl O", "SEC filings, in Company"],
     ["Ctrl Click", "A watchlist ticker opens in a new tab"],

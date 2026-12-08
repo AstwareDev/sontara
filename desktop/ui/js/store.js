@@ -44,6 +44,7 @@ export const state = {
   portfolio: { holdings: [], realized: 0 },
   secContact: "",
   hasKeys: true,
+  supplyQuotes: [], // companies on the supply map, for live prices
 };
 
 export const tab = () => state.tabs[state.active];
@@ -233,7 +234,7 @@ export function pushWants() {
   const bookOn = ["dashboard", "book", "trades"].includes(view());
   const compare = bookOn && state.bookMode === "compare" && isCrypto(s);
   const wants = {
-    quotes: [...new Set(state.tabs.map((t) => t.symbol).concat(s ? [s] : []))],
+    quotes: [...new Set(state.tabs.map((t) => t.symbol).concat(s ? [s] : [], view() === "supply" ? state.supplyQuotes : []))],
     book: bookOn && !compare && s ? s : null,
     bookFrom: state.bookFrom,
     compare: compare ? s : null,
