@@ -6,29 +6,29 @@
 // and hovering a candle shows its numbers in a card beside it.
 //
 // For stocks, Benjamin Graham's value per share is drawn as a dashed
-// violet line, so the price can be read against it at a glance.
+// blue line, so the price can be read against it at a glance.
 
 import * as fmt from "./format.js";
 
 const C = {
-  grid: "#14131e",
-  axis: "#74708a",
-  text: "#aca8c2",
-  up: "#26d07c",
-  down: "#ff5c66",
-  volUp: "rgba(38, 208, 124, 0.28)",
-  volDown: "rgba(255, 92, 102, 0.28)",
-  violet: "#9a86ff",
-  boxFill: "rgba(154, 134, 255, 0.07)",
-  boxLine: "rgba(154, 134, 255, 0.55)",
-  maFast: "#5ca6ff",
-  maSlow: "#f0b050",
-  band: "rgba(150, 146, 190, 0.45)",
-  bandFill: "rgba(120, 112, 170, 0.06)",
-  cross: "rgba(224, 222, 238, 0.35)",
-  label: "#161521",
-  graham: "#9a86ff",
-  grahamFill: "rgba(154, 134, 255, 0.06)",
+  grid: "#14171d",
+  axis: "#80858f",
+  text: "#a6aab2",
+  up: "#3acf85",
+  down: "#ff6b6b",
+  volUp: "rgba(58, 207, 133, 0.28)",
+  volDown: "rgba(255, 107, 107, 0.28)",
+  signal: "#7088ff",
+  boxFill: "rgba(112, 136, 255, 0.07)",
+  boxLine: "rgba(112, 136, 255, 0.55)",
+  maFast: "#6f86ff",
+  maSlow: "#e57a35",
+  band: "rgba(140, 146, 160, 0.45)",
+  bandFill: "rgba(110, 120, 150, 0.06)",
+  cross: "rgba(238, 236, 231, 0.35)",
+  label: "#161920",
+  graham: "#7088ff",
+  grahamFill: "rgba(112, 136, 255, 0.06)",
 };
 const TIME_H = 22;
 const MONO = '11px "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace';
@@ -290,7 +290,7 @@ export class Chart {
       }
     }
 
-    // Darvas boxes: hairline violet, never filled solid.
+    // Darvas boxes: hairline blue, never filled solid.
     if (this.opts.studies.has("box")) {
       for (const b of d.boxes) {
         if (b.end < i0 || b.start >= i1) continue;
@@ -333,8 +333,8 @@ export class Chart {
     // Price.
     if (this.opts.style === "line") {
       const grad = g.createLinearGradient(0, top, 0, priceBottom);
-      grad.addColorStop(0, "rgba(154, 134, 255, 0.22)");
-      grad.addColorStop(1, "rgba(154, 134, 255, 0)");
+      grad.addColorStop(0, "rgba(112, 136, 255, 0.22)");
+      grad.addColorStop(1, "rgba(112, 136, 255, 0)");
       g.beginPath();
       for (let i = i0; i < i1; i++) (i === i0 ? g.moveTo : g.lineTo).call(g, xOf(i), yOf(cs[i].c));
       g.lineTo(xOf(i1 - 1), priceBottom);
@@ -344,7 +344,7 @@ export class Chart {
       g.fill();
       g.beginPath();
       for (let i = i0; i < i1; i++) (i === i0 ? g.moveTo : g.lineTo).call(g, xOf(i), yOf(cs[i].c));
-      g.strokeStyle = C.violet;
+      g.strokeStyle = C.signal;
       g.lineWidth = 1.6;
       g.lineJoin = "round";
       g.stroke();
@@ -387,8 +387,8 @@ export class Chart {
         g.stroke();
       }
     }
-    // Graham's value: a dashed violet line, with the zone under it (where
-    // the price would be at or below the value) washed faintly violet.
+    // Graham's value: a dashed blue line, with the zone under it (where
+    // the price would be at or below the value) washed faintly blue.
     let grahamY = null;
     if (gv > 0) {
       const y = Math.round(yOf(gv)) + 0.5;
@@ -404,7 +404,7 @@ export class Chart {
         g.lineTo(pw, y);
         g.stroke();
         g.setLineDash([]);
-        g.font = '11px "Jost", system-ui, sans-serif';
+        g.font = '11px "Instrument Sans", system-ui, sans-serif';
         g.fillStyle = C.graham;
         g.textBaseline = "bottom";
         g.fillText("Graham value", 8, y - 3);
@@ -416,7 +416,7 @@ export class Chart {
       const label = fmt.price(gv);
       if (grahamY < top - 2) edgeTag(g, pw, top - 18, "▲ Graham " + label);
       else if (grahamY > priceBottom + 2) edgeTag(g, pw, priceBottom - 4, "▼ Graham " + label);
-      else tag(g, pw, grahamY, label, C.graham, "#0c0a1c");
+      else tag(g, pw, grahamY, label, C.graham, "#10142c");
     }
 
     // Last price.
@@ -433,7 +433,7 @@ export class Chart {
       g.stroke();
       g.setLineDash([]);
       g.globalAlpha = 1;
-      tag(g, pw, ly, fmt.price(last.c), lastUp ? C.up : C.down, "#06060a");
+      tag(g, pw, ly, fmt.price(last.c), lastUp ? C.up : C.down, "#060709");
     }
 
     // Crosshair and the legend for the bar under it.
@@ -452,14 +452,14 @@ export class Chart {
       g.lineTo(pw, y);
       g.stroke();
       g.setLineDash([]);
-      if (hv.y <= priceBottom) tag(g, pw, y, fmt.price(pOf(hv.y)), "#2a283c", "#e0deee");
+      if (hv.y <= priceBottom) tag(g, pw, y, fmt.price(pOf(hv.y)), "#2a2f3b", "#eeece7");
       const tl = stamp(cs[hi_].t, d.range, true);
       g.font = MONO;
       const tw = g.measureText(tl).width + 12;
       const tx = Math.min(pw - tw, Math.max(0, x - tw / 2));
-      g.fillStyle = "#2a283c";
+      g.fillStyle = "#2a2f3b";
       g.fillRect(tx, H - TIME_H + 2, tw, TIME_H - 4);
-      g.fillStyle = "#e0deee";
+      g.fillStyle = "#eeece7";
       g.textBaseline = "middle";
       g.fillText(tl, tx + 6, H - TIME_H / 2);
     }
@@ -486,7 +486,7 @@ export class Chart {
     h += `<div class="tsep"></div>`;
     h += row(prev != null ? "Change" : "Open to close", `${ch >= 0 ? "+" : ""}${fmt.price(ch)}`, fmt.tone(ch));
     h += row("Range", `${fmt.price(range)} <span class="dim">${((range / c.o) * 100).toFixed(2)}%</span>`);
-    if (c.v) h += row("Volume", `${fmt.size(c.v)}${avgV ? ` <span class="${c.v > avgV * 1.5 ? "violet" : "dim"}">${(c.v / avgV).toFixed(1)}× avg</span>` : ""}`);
+    if (c.v) h += row("Volume", `${fmt.size(c.v)}${avgV ? ` <span class="${c.v > avgV * 1.5 ? "accent" : "dim"}">${(c.v / avgV).toFixed(1)}× avg</span>` : ""}`);
     if (this.opts.studies.has("ma")) {
       if (d.sma_fast[i] != null) h += row(`<i style="background:${C.maFast}"></i>MA 50`, fmt.price(d.sma_fast[i]));
       if (d.sma_slow[i] != null) h += row(`<i style="background:${C.maSlow}"></i>MA 200`, fmt.price(d.sma_slow[i]));
@@ -545,8 +545,8 @@ function edgeTag(g, pw, y, text) {
   g.font = MONO;
   const w = g.measureText(text).width + 14;
   const x = pw - w - 6;
-  g.fillStyle = "rgba(154, 134, 255, 0.16)";
-  g.strokeStyle = "rgba(154, 134, 255, 0.6)";
+  g.fillStyle = "rgba(112, 136, 255, 0.16)";
+  g.strokeStyle = "rgba(112, 136, 255, 0.6)";
   g.lineWidth = 1;
   g.beginPath();
   g.roundRect(x + 0.5, y + 0.5, w, 18, 4);

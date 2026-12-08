@@ -1080,7 +1080,12 @@ impl App {
             View::Chart => one_panel(self, Panel::Chart),
             View::Company => {
                 self.solo = None;
-                self.run("company");
+                // Company pages are for stocks: from a coin, the first stock watched.
+                let stock = self.config.watchlist.iter().find(|s| !crypto::is_crypto(s)).cloned();
+                match stock.filter(|_| crypto::is_crypto(&self.ticker)) {
+                    Some(s) => self.run(&format!("company {s}")),
+                    None => self.run("company"),
+                }
             }
             View::Energy => {
                 self.solo = None;

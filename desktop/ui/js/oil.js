@@ -15,14 +15,14 @@ import { state, sub, toast } from "./store.js";
 import { el, empty, frame } from "./ui.js";
 
 const LEVEL = {
-  safe: "#26d07c",
-  watch: "#f0b050",
-  warning: "#f8875b",
-  critical: "#ff5c66",
-  unknown: "#74708a",
+  safe: "#3acf85",
+  watch: "#e8b04a",
+  warning: "#f08a4b",
+  critical: "#ff6b6b",
+  unknown: "#80858f",
 };
 const LEVEL_NAME = { safe: "safe", watch: "watch", warning: "warning", critical: "critical", unknown: "not reported" };
-const VIOLET = "#9a86ff";
+const SIGNAL = "#7088ff";
 const REFERENCE = 90;
 const FULL_DAYS = 120;
 const SPR_CAPACITY = 714;
@@ -201,7 +201,7 @@ export function oil(opts) {
 function paintHead(head, r, scope) {
   if (scope === "world") {
     const total = r.reserves.reduce((a, x) => a + x.mbbl, 0);
-    head.innerHTML = `<span class="oil-legend"><i style="background:${VIOLET}"></i>bubble: size of the reserve</span>
+    head.innerHTML = `<span class="oil-legend"><i style="background:${SIGNAL}"></i>bubble: size of the reserve</span>
       <span class="oil-kpi"><b class="num">${amount(total)}</b> million barrels held by ${r.reserves.length} governments</span>`;
     return;
   }
@@ -218,7 +218,7 @@ function paintHead(head, r, scope) {
 
 function tint(r, scope, code) {
   if (scope === "world") {
-    if (reserve(r, code)) return VIOLET;
+    if (reserve(r, code)) return SIGNAL;
   }
   const c = country(r, code);
   return c ? LEVEL[c.level] : null;
@@ -294,7 +294,7 @@ function buildMap(svg, box, r, scope, pick, tip) {
     const x = reserve(r, code);
     let body = `<b>${esc(c?.name || x?.country || name(code))}</b>`;
     if (c) body += `<div><span style="color:${LEVEL[c.level]}">●</span> ${c.average_days == null ? "not reported" : `${c.average_days.toFixed(1)} days of fuel`}</div>`;
-    if (x) body += `<div><span style="color:${VIOLET}">●</span> ${amount(x.mbbl)} million barrels in reserve</div>`;
+    if (x) body += `<div><span style="color:${SIGNAL}">●</span> ${amount(x.mbbl)} million barrels in reserve</div>`;
     if (!c && !x) body += `<div class="dim">No figures from these sources</div>`;
     tip.innerHTML = body;
     const b = svg.getBoundingClientRect();
@@ -350,7 +350,7 @@ function tankOf(r, scope, code) {
   const x = reserve(r, code);
   if (scope === "world" && x) {
     const max = Math.max(1, ...r.reserves.map((y) => y.mbbl));
-    return { fill: x.mbbl / max, line: null, col: VIOLET, label: code, value: x.mbbl >= 1000 ? `${(x.mbbl / 1000).toFixed(2)}bn` : `${amount(x.mbbl)}M` };
+    return { fill: x.mbbl / max, line: null, col: SIGNAL, label: code, value: x.mbbl >= 1000 ? `${(x.mbbl / 1000).toFixed(2)}bn` : `${amount(x.mbbl)}M` };
   }
   const c = country(r, code);
   return {
@@ -399,8 +399,8 @@ function spark(points, w = 300, h = 70) {
   const xy = vals.map((v, i) => [(i / (vals.length - 1)) * w, h - 4 - ((v - lo) / span) * (h - 8)]);
   const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
   return `<svg class="oil-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <defs><linearGradient id="sprfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${VIOLET}" stop-opacity=".35"/><stop offset="1" stop-color="${VIOLET}" stop-opacity="0"/></linearGradient></defs>
-    <path d="${line}L${w},${h}L0,${h}Z" fill="url(#sprfill)"/><path d="${line}" fill="none" stroke="${VIOLET}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
+    <defs><linearGradient id="sprfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${SIGNAL}" stop-opacity=".35"/><stop offset="1" stop-color="${SIGNAL}" stop-opacity="0"/></linearGradient></defs>
+    <path d="${line}L${w},${h}L0,${h}Z" fill="url(#sprfill)"/><path d="${line}" fill="none" stroke="${SIGNAL}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
     <div class="oil-axis num"><span>${esc(points[0][0].slice(0, 4))}</span><span>${amount(lo)}–${amount(hi)} M bbl</span><span>${esc(points[points.length - 1][0])}</span></div>`;
 }
 
@@ -422,7 +422,7 @@ function paintSide(side, r, scope, picked) {
     const max = Math.max(1, ...r.reserves.map((y) => y.mbbl));
     h += `<h4>Strategic reserve</h4>
       <div class="oil-big"><b class="num">${amount(x.mbbl)}</b> million barrels${x.days_imports != null ? ` · <b class="num">${x.days_imports.toFixed(0)}</b> days of imports` : ""}</div>
-      ${gauge(x.mbbl / max, null, VIOLET)}
+      ${gauge(x.mbbl / max, null, SIGNAL)}
       <div class="dim">${esc(x.holder)}</div>
       <div class="dim">${esc(x.as_of)} · ${esc(x.source)}${x.estimated ? " · estimate" : ""}</div>
       ${x.note ? `<div class="oil-sub">${esc(x.note)}</div>` : ""}`;
@@ -433,7 +433,7 @@ function paintSide(side, r, scope, picked) {
     h += `<h4>United States · Strategic Petroleum Reserve</h4>`;
     if (last) {
       h += `<div class="oil-big"><b class="num">${last[1].toFixed(1)}</b> million barrels · <b class="num">${((last[1] / SPR_CAPACITY) * 100).toFixed(0)}%</b> of ${SPR_CAPACITY} capacity</div>
-        ${gauge(last[1] / SPR_CAPACITY, null, VIOLET)}${spark(us.spr)}`;
+        ${gauge(last[1] / SPR_CAPACITY, null, SIGNAL)}${spark(us.spr)}`;
     }
     if (us.commercial.length) {
       h += `<h4>Commercial stocks <span class="dim">EIA, weekly, million barrels</span></h4><table class="oil-table">`;

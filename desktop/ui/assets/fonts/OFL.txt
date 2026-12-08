@@ -1,4 +1,7 @@
-Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type/Jost) Jost-Italic[wght].ttf: Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type/Jost)
+instrument-sans.woff2: Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
+jetbrains-mono.woff2: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+Both are Latin subsets of the variable fonts, as served by Google Fonts.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

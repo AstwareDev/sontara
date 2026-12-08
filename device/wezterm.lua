@@ -81,7 +81,7 @@ config.line_height = 1.0
 config.freetype_load_target = 'Light'
 
 -- Sontara night: graphite background, chalk text, the signal blue for
--- the cursor. The palette's cyan slots are violet and sky, so nothing on
+-- the cursor. The palette's cyan slots are a pale signal blue, so nothing on
 -- screen is ever cyan.
 local signal = '#7088ff'
 config.colors = {
@@ -94,8 +94,8 @@ config.colors = {
   selection_fg = '#eeece7',
   split = '#262a33',
   visual_bell = '#161920',
-  ansi = { '#0f1114', '#ff6b6b', '#3acf85', '#e8b04a', '#6f86ff', '#a57cf2', '#4f9fd8', '#a6aab2' },
-  brights = { '#363c47', '#ff6b6b', '#3acf85', '#e8b04a', '#7088ff', '#a57cf2', '#4f9fd8', '#eeece7' },
+  ansi = { '#0f1114', '#ff6b6b', '#3acf85', '#e8b04a', '#6f86ff', '#a57cf2', '#c4ceff', '#a6aab2' },
+  brights = { '#363c47', '#ff6b6b', '#3acf85', '#e8b04a', '#7088ff', '#a57cf2', '#dfe4ff', '#eeece7' },
 }
 -- Panes that aren't focused dim slightly, so it's clear where keys go.
 config.inactive_pane_hsb = { saturation = 0.9, brightness = 0.7 }
