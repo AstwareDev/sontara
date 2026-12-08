@@ -83,11 +83,7 @@ pub fn boot(shared: State<'_, Shared>) -> Boot {
 }
 
 fn crypto_names() -> Vec<(String, &'static str)> {
-    const COINS: [&str; 23] = [
-        "BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "DOT", "LTC", "TRX", "TON", "SHIB", "XLM",
-        "BCH", "UNI", "NEAR", "SUI", "PEPE", "ATOM", "ETC", "AAVE",
-    ];
-    COINS.into_iter().filter_map(|c| crypto::name(c).map(|n| (c.to_string(), n))).collect()
+    sontara_core::names::COINS.into_iter().filter_map(|c| crypto::name(c).map(|n| (c.to_string(), n))).collect()
 }
 
 /// What this window shows. The hub follows the union of all windows.
@@ -177,6 +173,33 @@ pub fn watch_add(shared: State<'_, Shared>, symbol: String) -> Res<Vec<String>> 
 #[tauri::command]
 pub fn watch_remove(shared: State<'_, Shared>, symbol: String) -> Res<Vec<String>> {
     lock(&shared.config).watchlist.retain(|s| !s.eq_ignore_ascii_case(&symbol));
+    save_config(&shared)?;
+    shared.apply_wants();
+    Ok(lock(&shared.config).watchlist.clone())
+}
+
+/// Several tickers onto the watchlist at once (from the command palette:
+/// `+ NVDA AMD TSM`). Those already on it are left where they are.
+#[tauri::command]
+pub fn watch_add_many(shared: State<'_, Shared>, symbols: Vec<String>) -> Res<Vec<String>> {
+    let list = symbols.iter().map(|s| ticker(s)).collect::<Res<Vec<String>>>()?;
+    {
+        let mut c = lock(&shared.config);
+        for s in list {
+            if !c.watchlist.contains(&s) {
+                c.watchlist.push(s);
+            }
+        }
+    }
+    save_config(&shared)?;
+    shared.apply_wants();
+    Ok(lock(&shared.config).watchlist.clone())
+}
+
+/// Several tickers off the watchlist at once.
+#[tauri::command]
+pub fn watch_remove_many(shared: State<'_, Shared>, symbols: Vec<String>) -> Res<Vec<String>> {
+    lock(&shared.config).watchlist.retain(|s| !symbols.iter().any(|x| s.eq_ignore_ascii_case(x)));
     save_config(&shared)?;
     shared.apply_wants();
     Ok(lock(&shared.config).watchlist.clone())
@@ -439,8 +462,9 @@ pub struct Hit {
     kind: &'static str,
 }
 
-/// Tickers matching what was typed: the watchlist, the portfolio and known
-/// coins by symbol or name, then the typed text itself as a ticker.
+/// Tickers matching what was typed: the watchlist and the portfolio, then
+/// well-known companies and coins by ticker or name ("apple" finds AAPL),
+/// then the typed text itself as a ticker.
 #[tauri::command]
 pub fn search(shared: State<'_, Shared>, query: String) -> Vec<Hit> {
     let q = query.trim().to_ascii_uppercase();
@@ -450,23 +474,24 @@ pub fn search(shared: State<'_, Shared>, query: String) -> Vec<Hit> {
             hits.push(Hit { symbol, name, kind });
         }
     };
+    let name = |s: &str| sontara_core::names::name(s).unwrap_or("").to_string();
     let config: Config = lock(&shared.config).clone();
+    let lower = q.to_ascii_lowercase();
     for s in config.watchlist.iter().chain(lock(&shared.portfolio).symbols().iter()) {
-        if s.contains(&q) {
-            let name = crypto::name(s).unwrap_or("").to_string();
-            push(s.clone(), name, "watchlist");
+        let n = name(s);
+        if s.contains(&q) || (lower.len() >= 2 && n.to_ascii_lowercase().contains(&lower)) {
+            push(s.clone(), n, "watchlist");
         }
     }
-    for (c, n) in crypto_names() {
-        if !q.is_empty() && (c.starts_with(&q) || n.to_ascii_uppercase().contains(&q)) {
-            push(c, n.into(), "crypto");
-        }
+    for (t, n) in sontara_core::names::search(&q, 8) {
+        push(t.to_string(), n.to_string(), if crypto::is_crypto(t) { "crypto" } else { "stock" });
     }
     if let Ok(t) = ticker(&q) {
         let kind = if crypto::is_crypto(&t) { "crypto" } else { "ticker" };
-        push(t, String::new(), kind);
+        let n = name(&t);
+        push(t, n, kind);
     }
-    hits.truncate(12);
+    hits.truncate(14);
     hits
 }
 

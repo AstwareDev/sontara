@@ -1,6 +1,6 @@
 // Keyboard: the same keys as the terminal app.
 //
-//   Ctrl+K  Ctrl+P  /  :   search tickers, tabs and commands (or just type)
+//   Ctrl+K  Ctrl+P  /  :   search tickers, tabs and commands (or just type; + > @ too)
 //   ?                      help          q (twice)   quit
 //   Tab  Shift+Tab         next or previous panel
 //   ↑ ↓  PgUp PgDn  Enter  move in a list and open the row
@@ -143,9 +143,10 @@ function onKey(e, solo) {
   // 1 to 8 pick a tab, 9 the last one, as in a web browser.
   if (!solo && /^[1-9]$/.test(k)) return done(), goTab(k);
   // Just start typing: letters go straight to search.
-  if (k.length === 1 && /[a-z0-9.\-^=]/i.test(k)) {
+  // `+` starts adding to the watchlist, `>` commands, `@` tabs.
+  if (k.length === 1 && /[a-z0-9.\-^=+>@]/i.test(k)) {
     done();
-    openPalette(k.toUpperCase());
+    openPalette(/[+>@]/.test(k) ? k + " " : k.toUpperCase());
   }
 }
 
@@ -222,7 +223,9 @@ const HELP = [
   ]],
   ["Keys", [
     ["F1-F7", "The dock: Dashboard, Chart, Company, Energy, Crypto, Supply, News"],
-    ["Ctrl K  /", "Search everything: tickers, tabs, actions (or just start typing)"],
+    ["Ctrl K  /", "Search everything: tickers, companies, views, tabs (or just start typing)"],
+    ["Ctrl S  →", "In search: the ticker on or off the watchlist, or all its actions"],
+    ["NVDA AMD", "In search: several tickers go on the watchlist at once (+ adds, - removes)"],
     ["Tab", "Next panel (Shift Tab goes back)"],
     ["↑ ↓  Enter", "Pick a row or a story, and open it (Ctrl Enter: in a new tab)"],
     ["← →", "Chart range on the chart · page in Company · ticker or watchlist in News · suppliers or customers in Supply"],

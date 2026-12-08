@@ -32,8 +32,9 @@ pub enum Command {
     Open(String),
     Chart(String, Range),
     News(Option<String>),
-    WatchAdd(String),
-    WatchRemove(String),
+    /// One or more tickers onto the watchlist, or off it.
+    WatchAdd(Vec<String>),
+    WatchRemove(Vec<String>),
     Compare(Vec<String>),
     Crypto(String),
     Movers,
@@ -96,7 +97,12 @@ pub struct Spec {
 pub const SPECS: &[Spec] = &[
     Spec { name: "chart", alias: "gp", usage: "chart AAPL 1y", about: "Price chart (1d 5d 1m 6m 1y 5y)" },
     Spec { name: "news", alias: "n", usage: "news TSLA", about: "Headlines for a ticker, or the market" },
-    Spec { name: "watch", alias: "w", usage: "watch add NVDA", about: "Add or remove (watch rm) a ticker" },
+    Spec {
+        name: "watch",
+        alias: "w",
+        usage: "watch add NVDA AMD TSM",
+        about: "Add tickers to the watchlist, or remove them (watch rm); + NVDA works too",
+    },
     Spec {
         name: "hold",
         alias: "pf",
@@ -200,6 +206,14 @@ fn parse_book(args: &[&str], mut view: Option<crate::app::BookView>) -> Result<C
 }
 
 pub fn parse(line: &str) -> Result<Command, ParseError> {
+    // `+ NVDA AMD` adds to the watchlist, `- NVDA` takes off it.
+    let t = line.trim_start();
+    if let Some(rest) = t.strip_prefix('+') {
+        return parse(&format!("watch add {rest}"));
+    }
+    if let Some(rest) = t.strip_prefix('-') {
+        return parse(&format!("watch rm {rest}"));
+    }
     let words: Vec<&str> = line.split_whitespace().collect();
     let Some((&first, args)) = words.split_first() else {
         return Err(ParseError("Type a ticker like AAPL, or a command. Press ? for help.".into()));
@@ -229,15 +243,21 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         }
         Some("hold") => parse_hold(args).map(Command::Hold),
         Some("news") => Ok(Command::News(args.first().map(|t| t.to_ascii_uppercase()))),
-        Some("watch") => match args {
-            [verb, t, ..] if matches!(verb.to_ascii_lowercase().as_str(), "add" | "+") => {
-                Ok(Command::WatchAdd(t.to_ascii_uppercase()))
+        Some("watch") => {
+            let help = || ParseError("Try: watch add NVDA AMD, or watch rm NVDA".into());
+            let (verb, rest) = args.split_first().ok_or_else(help)?;
+            let (remove, rest) = match verb.to_ascii_lowercase().as_str() {
+                "add" | "+" => (false, rest),
+                "rm" | "remove" | "del" | "-" => (true, rest),
+                // `watch NVDA AMD`: add them.
+                _ => (false, args),
+            };
+            let list = ticker_list(rest)?;
+            if list.is_empty() {
+                return Err(help());
             }
-            [verb, t, ..] if matches!(verb.to_ascii_lowercase().as_str(), "rm" | "remove" | "-") => {
-                Ok(Command::WatchRemove(t.to_ascii_uppercase()))
-            }
-            _ => Err(ParseError("Try: watch add NVDA, or watch rm NVDA".into())),
-        },
+            Ok(if remove { Command::WatchRemove(list) } else { Command::WatchAdd(list) })
+        }
         Some("compare") if args.len() >= 2 => {
             Ok(Command::Compare(args.iter().map(|t| t.to_ascii_uppercase()).collect()))
         }
@@ -374,7 +394,31 @@ fn parse_hold(args: &[&str]) -> Result<Hold, ParseError> {
     }
 }
 
-fn looks_like_ticker(s: &str) -> bool {
+/// Tickers written with spaces or commas between them (`NVDA, amd tsm`),
+/// upper-cased, each once.
+pub fn ticker_list(words: &[&str]) -> Result<Vec<String>, ParseError> {
+    let mut out: Vec<String> = Vec::new();
+    for w in words.iter().flat_map(|w| w.split(',')).map(str::trim).filter(|w| !w.is_empty()) {
+        if !looks_like_ticker(w) {
+            return Err(ParseError(format!("\"{w}\" doesn't look like a ticker.")));
+        }
+        let t = w.to_ascii_uppercase();
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+/// Is every word a ticker, with at least two of them (`NVDA AMD TSM`)?
+pub fn several_tickers(line: &str) -> Option<Vec<String>> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let list = ticker_list(&words).ok()?;
+    (list.len() >= 2 && words.iter().all(|w| SPECS.iter().all(|s| !s.name.eq_ignore_ascii_case(w.trim_matches(',')))))
+        .then_some(list)
+}
+
+pub fn looks_like_ticker(s: &str) -> bool {
     (1..=10).contains(&s.len())
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '/')
         && s.chars().any(|c| c.is_ascii_alphabetic())
@@ -451,9 +495,18 @@ mod tests {
 
     #[test]
     fn watch_add_and_remove() {
-        assert_eq!(parse("watch add nvda"), Ok(Command::WatchAdd("NVDA".into())));
-        assert_eq!(parse("w rm nvda"), Ok(Command::WatchRemove("NVDA".into())));
+        assert_eq!(parse("watch add nvda"), Ok(Command::WatchAdd(vec!["NVDA".into()])));
+        assert_eq!(parse("w rm nvda"), Ok(Command::WatchRemove(vec!["NVDA".into()])));
         assert!(parse("watch").is_err());
+        let three = vec!["NVDA".to_string(), "AMD".into(), "TSM".into()];
+        assert_eq!(parse("watch add nvda, amd tsm amd"), Ok(Command::WatchAdd(three.clone())));
+        assert_eq!(parse("watch nvda amd tsm"), Ok(Command::WatchAdd(three.clone())));
+        assert_eq!(parse("+ nvda amd tsm"), Ok(Command::WatchAdd(three.clone())));
+        assert_eq!(parse("-nvda"), Ok(Command::WatchRemove(vec!["NVDA".into()])));
+        assert!(parse("watch add n@pe").is_err());
+        assert_eq!(several_tickers("nvda amd tsm"), Some(three));
+        assert_eq!(several_tickers("nvda"), None);
+        assert_eq!(several_tickers("news tsla"), None);
     }
 
     #[test]

@@ -282,8 +282,8 @@ pub fn fade_in(buf: &mut Buffer, t: &Theme, area: Rect, p: f32) {
 
 /// Where the palette goes: near the top, centred, like a web app's.
 pub fn palette_rect(screen: Rect) -> Rect {
-    let w = screen.width.saturating_sub(4).min(92);
-    let h = screen.height.saturating_sub(4).min(26);
+    let w = screen.width.saturating_sub(4).min(100);
+    let h = screen.height.saturating_sub(4).min(30);
     Rect {
         x: screen.x + (screen.width - w) / 2,
         y: screen.y + 2.min(screen.height.saturating_sub(h)),
@@ -301,13 +301,14 @@ enum Row {
 pub fn draw_palette(f: &mut Frame, app: &mut App, t: &Theme) {
     let screen = f.area();
     let full = palette_rect(screen);
-    if full.width < 20 || full.height < 6 {
+    if full.width < 24 || full.height < 8 {
         return;
     }
     let now = Instant::now();
     let p = app.anim.since(app.palette_at, PALETTE_IN, now);
     let items = palette::items(app, &app.input);
     let sel = app.palette_sel.min(items.len().saturating_sub(1));
+    let nerd = app.nerd_icons;
 
     let mut rows = Vec::new();
     let mut group = "";
@@ -318,9 +319,9 @@ pub fn draw_palette(f: &mut Frame, app: &mut App, t: &Theme) {
         }
         rows.push(Row::Item(i));
     }
-    // Box: border, search line, rule, list, rule, key hints, border.
-    let list_h = (full.height - 6).min(rows.len().max(1) as u16);
-    let height = list_h + 6;
+    // Box: border, search line, categories, rule, list, rule, key hints, border.
+    let list_h = (full.height - 7).min(rows.len().max(1) as u16);
+    let height = list_h + 7;
     let slide = ((1.0 - p) * 2.0).round() as u16;
     let area = Rect { y: full.y.saturating_sub(slide).max(screen.y), height, ..full };
     app.palette_rect = Some(area);
@@ -334,28 +335,66 @@ pub fn draw_palette(f: &mut Frame, app: &mut App, t: &Theme) {
         .style(base);
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let buf = f.buffer_mut();
     let right = inner.right();
 
-    // The search line.
+    // The search line: in a ticker's actions, the ticker comes first.
     let y = inner.y;
-    let mut x = put(buf, inner.x + 1, y, "⌕  ", base.fg(t.accent), right);
+    let buf = f.buffer_mut();
+    let mut x = put(buf, inner.x + 1, y, palette::Icon::Search.glyph(nerd), base.fg(t.accent), right) + 2;
+    if let Some(sym) = &app.palette_sub {
+        let chip = Style::new().bg(t.chip_bg).fg(t.chip_fg).add_modifier(Modifier::BOLD);
+        x = put(buf, x, y, &format!(" {sym} "), chip, right);
+        x = put(buf, x, y, " › ", base.fg(t.dim), right);
+    }
     if app.input.is_empty() {
-        let hint = if app.tabs.len() > 1 || !app.closed.is_empty() {
-            "Type a ticker, a tab, an action or a command"
-        } else {
-            "Type a ticker or a command, or pick from the list"
+        let hint = match (&app.palette_sub, app.palette_cat) {
+            (Some(_), _) => "What do you want to do with it?".to_string(),
+            (None, palette::Cat::All) => "Search tickers, companies, views and commands".to_string(),
+            (None, c) => format!("Search {}", c.label().to_lowercase()),
         };
-        put(buf, x, y, hint, base.fg(t.dim), right.saturating_sub(6));
+        put(buf, x, y, &hint, base.fg(t.dim), right.saturating_sub(6));
         f.set_cursor_position((x, y));
     } else {
         let shown = fit(&app.input, (right.saturating_sub(x + 8)) as usize);
-        x = put(f.buffer_mut(), x, y, &shown, base.fg(t.text), right);
+        x = put(buf, x, y, &shown, base.fg(t.text), right);
         f.set_cursor_position((x, y));
     }
     let buf = f.buffer_mut();
     put(buf, right.saturating_sub(5), y, " Esc ", Style::new().bg(t.chip_bg).fg(t.chip_fg), right);
-    for (yy, ch) in [(inner.y + 1, '─'), (inner.bottom().saturating_sub(2), '─')] {
+
+    // The categories, or (in a ticker's actions) the ticker itself.
+    let cy = inner.y + 1;
+    let mut hits = Vec::new();
+    if let Some(sym) = app.palette_sub.clone() {
+        let pr = app.price(&sym);
+        let mut cx = put(buf, inner.x + 2, cy, crate::names::name(&sym).unwrap_or(&sym), base.fg(t.subtitle), right);
+        if pr.badge != crate::app::Badge::Sample {
+            cx = put(buf, cx + 2, cy, &format!("{:.2}", pr.price), base.fg(t.text), right);
+            let c = if pr.change_pct >= 0.0 { t.up } else { t.down };
+            cx = put(buf, cx + 1, cy, &format!("{:+.2}%", pr.change_pct), base.fg(c), right);
+        }
+        let on = app.config.watchlist.contains(&sym);
+        let star = if on { palette::Icon::Star } else { palette::Icon::Unstar };
+        let label = if on { "on the watchlist" } else { "not on the watchlist" };
+        cx = put(buf, cx + 3, cy, star.glyph(nerd), base.fg(if on { t.accent } else { t.dim }), right);
+        put(buf, cx + 1, cy, label, base.fg(t.dim), right);
+    } else {
+        let mut cx = inner.x + 1;
+        for c in palette::Cat::ALL {
+            let label = format!(" {} ", c.label());
+            let w = label.chars().count() as u16;
+            if cx + w > right {
+                break;
+            }
+            let on = c == app.palette_cat;
+            let style =
+                if on { Style::new().bg(t.chip_bg).fg(t.accent).add_modifier(Modifier::BOLD) } else { base.fg(t.dim) };
+            put(buf, cx, cy, &label, style, right);
+            hits.push((Rect::new(cx, cy, w, 1), Hit::Cat(c)));
+            cx += w + 1;
+        }
+    }
+    for (yy, ch) in [(inner.y + 2, '─'), (inner.bottom().saturating_sub(2), '─')] {
         for xx in inner.left()..inner.right() {
             buf[(xx, yy)].set_char(ch).set_style(base.fg(t.border));
         }
@@ -370,11 +409,13 @@ pub fn draw_palette(f: &mut Frame, app: &mut App, t: &Theme) {
     } else {
         top
     };
-    let list_y = inner.y + 2;
+    let list_y = inner.y + 3;
     if items.is_empty() {
         let msg = if app.input.trim().is_empty() { "" } else { "Nothing matches. Enter runs it as a command." };
         put(buf, inner.x + 2, list_y, msg, base.fg(t.dim), right);
     }
+    // Ticker rows whose logo goes on as a picture, after the text.
+    let mut logos: Vec<(Rect, String, Color)> = Vec::new();
     for (row_i, row) in rows.iter().enumerate().skip(top).take(list_h as usize) {
         let ry = list_y + (row_i - top) as u16;
         match row {
@@ -383,29 +424,84 @@ pub fn draw_palette(f: &mut Frame, app: &mut App, t: &Theme) {
             }
             Row::Item(i) => {
                 let r = Rect::new(inner.x, ry, inner.width, 1);
-                draw_item(buf, t, &items[*i], r, *i == sel, surface);
-                app.hits.push((r, Hit::Row(*i)));
+                let it = &items[*i];
+                hits.push((r, Hit::Row(*i)));
+                if let Some(star) = draw_item(buf, t, it, r, *i == sel, surface, nerd) {
+                    hits.push((star, Hit::Star(*i)));
+                }
+                if let Some(sym) = &it.symbol {
+                    let bg = if *i == sel { t.chip_bg } else { surface };
+                    logos.push((Rect::new(r.x + 2, ry, 2, 1), sym.clone(), bg));
+                }
             }
         }
     }
 
-    // Key hints.
+    // Key hints, for what the highlighted row can do.
     let hy = inner.bottom().saturating_sub(1);
     let mut hx = inner.x + 1;
-    let shift_enter = items.get(sel).is_some_and(|it| it.new_tab.is_some());
-    let mut hints = vec![("↑↓", "Move"), ("↵", "Open")];
-    if shift_enter {
+    let cur = items.get(sel);
+    let mut hints = vec![("↑↓", "Move"), ("↵", "Run")];
+    if app.palette_sub.is_some() {
+        hints.push(("←", "Back"));
+    } else if cur.is_some_and(|it| it.symbol.is_some()) {
+        hints = vec![("↑↓", "Move"), ("↵", "Open"), ("⇧↵", "New tab"), ("→", "Actions"), ("^S", "Watchlist")];
+    } else if cur.is_some_and(|it| it.new_tab.is_some()) {
         hints.push(("⇧↵", "New tab"));
     }
-    hints.extend([("Tab", "Fill in"), ("Esc", "Close")]);
+    if app.palette_sub.is_none() {
+        hints.push(("⇧Tab", "Category"));
+    }
     for (k, v) in hints {
         hx = put(buf, hx, hy, &format!(" {k} "), Style::new().bg(t.chip_bg).fg(t.chip_fg), right);
         hx = put(buf, hx, hy, &format!(" {v}  "), base.fg(t.dim), right);
     }
+    // The search shortcuts, while there's room and nothing is typed.
+    let tip = "+ watch   > commands   @ tabs";
+    let tip_w = tip.chars().count() as u16;
+    if app.input.is_empty() && app.palette_sub.is_none() && hx + tip_w + 2 < right {
+        put(buf, right - tip_w - 1, hy, tip, base.fg(t.dim), right);
+    }
+    app.hits.extend(hits);
+
+    // Logos: pictures where the terminal can show them, else letter badges.
+    for (n, (r, sym, bg)) in logos.into_iter().enumerate() {
+        app.want_logo(&sym);
+        let buf = f.buffer_mut();
+        let drawn = match (app.logo(&sym), app.gfx.canvas_on_top(r, crate::graphics::rgb(bg))) {
+            (Some(pic), Some(mut canvas)) => {
+                crate::graphics::logo_badge(&mut canvas, pic);
+                app.gfx.show(crate::graphics::Slot::Logo(n as u8), r, canvas, buf);
+                true
+            }
+            _ => false,
+        };
+        if !drawn {
+            letter_badge(buf, t, r, &sym, bg);
+        }
+    }
 }
 
-/// One row of the palette or a menu: icon, label, and a hint on the right.
-fn draw_item(buf: &mut Buffer, t: &Theme, it: &Item, r: Rect, selected: bool, surface: Color) {
+/// Two letters on a tinted cell pair, for a ticker with no logo (yet).
+fn letter_badge(buf: &mut Buffer, t: &Theme, r: Rect, sym: &str, bg: Color) {
+    let letters: String = sym.chars().filter(|c| c.is_ascii_alphanumeric()).take(2).collect();
+    let tint = mix(bg, t.accent, 0.32);
+    let style = Style::new().bg(tint).fg(t.text).add_modifier(Modifier::BOLD);
+    put(buf, r.x, r.y, &format!("{letters:<2}"), style, r.right());
+}
+
+/// One row of the palette or a menu: icon (or room for a logo), label,
+/// caption, and on the right a star, a hint and a key. Returns where the
+/// star is, if the row has one.
+fn draw_item(
+    buf: &mut Buffer,
+    t: &Theme,
+    it: &Item,
+    r: Rect,
+    selected: bool,
+    surface: Color,
+    nerd: bool,
+) -> Option<Rect> {
     let bg = if selected { t.chip_bg } else { surface };
     let base = Style::new().bg(bg);
     for x in r.left()..r.right() {
@@ -413,21 +509,56 @@ fn draw_item(buf: &mut Buffer, t: &Theme, it: &Item, r: Rect, selected: bool, su
     }
     let right = r.right();
     put(buf, r.x, r.y, if selected { "▌" } else { " " }, base.fg(t.accent), right);
-    let mut x = put(buf, r.x + 2, r.y, it.icon, base.fg(if selected { t.accent } else { t.dim }), right);
-    let hint_w = it.hint.chars().count() as u16;
-    let label_room = r.width.saturating_sub(7 + hint_w.min(r.width / 2)) as usize;
-    x = put(buf, x + 2, r.y, &fit(&it.label, label_room), base.fg(if selected { t.text } else { t.subtitle }), right);
-    let _ = x;
+    if it.symbol.is_none() {
+        put(buf, r.x + 2, r.y, it.icon.glyph(nerd), base.fg(if selected { t.accent } else { t.dim }), right);
+    }
+
+    // The right side, from the edge in: key cap, hint, star.
+    let mut rx = right.saturating_sub(1);
+    if !it.key.is_empty() && r.width > 30 {
+        let cap = format!(" {} ", it.key);
+        rx = rx.saturating_sub(cap.chars().count() as u16);
+        let style =
+            if selected { Style::new().bg(surface).fg(t.chip_fg) } else { Style::new().bg(t.chip_bg).fg(t.chip_fg) };
+        put(buf, rx, r.y, &cap, style, right);
+        rx = rx.saturating_sub(2);
+    }
     if !it.hint.is_empty() && r.width > 30 {
-        let hint = fit(&it.hint, (r.width / 2) as usize);
-        let hx = right.saturating_sub(hint.chars().count() as u16 + 2);
+        let hint = fit(&it.hint, (r.width / 3) as usize);
+        rx = rx.saturating_sub(hint.chars().count() as u16);
         let color = match it.change {
             Some(c) if c >= 0.0 => t.up,
             Some(_) => t.down,
             None => t.dim,
         };
-        put(buf, hx, r.y, &hint, base.fg(color), right);
+        put(buf, rx, r.y, &hint, base.fg(color), right);
+        rx = rx.saturating_sub(2);
     }
+    let mut star_at = None;
+    if let Some(on) = it.starred {
+        rx = rx.saturating_sub(1);
+        let (icon, color) = if on { (palette::Icon::Star, t.accent) } else { (palette::Icon::Unstar, t.dim) };
+        // Unstarred rows show their star only when highlighted.
+        if on || selected {
+            put(buf, rx, r.y, icon.glyph(nerd), base.fg(color), right);
+        }
+        star_at = Some(Rect::new(rx, r.y, 1, 1));
+        rx = rx.saturating_sub(2);
+    }
+
+    let x = r.x + 5;
+    let room = rx.saturating_sub(x) as usize;
+    let label_style = if it.symbol.is_some() {
+        base.fg(t.text).add_modifier(Modifier::BOLD)
+    } else {
+        base.fg(if selected { t.text } else { t.subtitle })
+    };
+    let label = fit(&it.label, room);
+    let x = put(buf, x, r.y, &label, label_style, rx);
+    if !it.caption.is_empty() && (x + 4) < rx {
+        put(buf, x + 2, r.y, &fit(&it.caption, (rx - x - 2) as usize), base.fg(t.dim), rx);
+    }
+    star_at
 }
 
 /// A right-click menu, opened where the mouse was.
@@ -437,7 +568,7 @@ pub fn draw_menu(f: &mut Frame, app: &mut App, t: &Theme) {
     let w = menu
         .items
         .iter()
-        .map(|it| it.label.chars().count() + it.hint.chars().count() + 10)
+        .map(|it| it.label.chars().count() + it.hint.chars().count() + it.key.chars().count() + 12)
         .max()
         .unwrap_or(20)
         .clamp(20, 48) as u16;
@@ -455,11 +586,12 @@ pub fn draw_menu(f: &mut Frame, app: &mut App, t: &Theme) {
     f.render_widget(block, area);
     let items = menu.items.clone();
     let sel = menu.sel;
+    let nerd = app.nerd_icons;
     let buf = f.buffer_mut();
     let mut hits = Vec::new();
     for (i, it) in items.iter().enumerate().take(inner.height as usize) {
         let r = Rect::new(inner.x, inner.y + i as u16, inner.width, 1);
-        draw_item(buf, t, it, r, i == sel, surface);
+        draw_item(buf, t, it, r, i == sel, surface, nerd);
         hits.push((r, Hit::Row(i)));
     }
     app.hits.extend(hits);

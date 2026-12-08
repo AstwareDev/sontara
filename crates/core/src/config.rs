@@ -39,6 +39,8 @@ pub struct Config {
     /// opened again at start-up, and which one was showing.
     pub tabs: Vec<String>,
     pub active_tab: usize,
+    /// Tickers opened lately, newest first (the palette's Recent list).
+    pub recent: Vec<String>,
 }
 
 impl Default for Config {
@@ -54,6 +56,7 @@ impl Default for Config {
             animations: true,
             tabs: Vec::new(),
             active_tab: 0,
+            recent: Vec::new(),
         }
     }
 }

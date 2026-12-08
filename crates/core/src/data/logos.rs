@@ -18,7 +18,7 @@ use super::crypto;
 /// Largest logo accepted, so a wrong answer can't fill memory.
 const MAX_BYTES: usize = 512 * 1024;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Logo {
     /// "image/png", "image/svg+xml", …
     pub mime: &'static str,
@@ -171,6 +171,58 @@ pub async fn fetch(client: &reqwest::Client, symbol: &str, finnhub_key: Option<S
     Err(format!("no logo found for {sym}"))
 }
 
+/// How long "no logo anywhere" is remembered before asking again.
+const RETRY_MISSING: std::time::Duration = std::time::Duration::from_secs(3 * 86_400);
+
+/// Where logos are kept, so each one is downloaded once.
+///
+/// Linux:   ~/.cache/sontara/logos/
+/// Windows: %LOCALAPPDATA%\sontara\cache\logos\
+pub fn cache_dir() -> Option<std::path::PathBuf> {
+    directories::ProjectDirs::from("", "", "sontara").map(|d| d.cache_dir().join("logos"))
+}
+
+/// A file name that is safe on every system.
+pub fn file_stem(symbol: &str) -> String {
+    clean(symbol).chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+}
+
+/// A ticker's logo from the disk cache, or downloaded (and saved) when it
+/// isn't there. A ticker with no logo anywhere is remembered too (an empty
+/// `.none` file) and asked about again after a few days. None: no logo.
+pub async fn cached(client: &reqwest::Client, symbol: &str) -> Option<Logo> {
+    let stem = file_stem(symbol);
+    let dir = cache_dir();
+    if let Some(d) = &dir {
+        if let Ok(bytes) = std::fs::read(d.join(format!("{stem}.img")))
+            && let Some(mime) = sniff(&bytes)
+        {
+            return Some(Logo { mime, bytes, from: "cache" });
+        }
+        let missing = std::fs::metadata(d.join(format!("{stem}.none"))).and_then(|m| m.modified()).ok();
+        if missing.and_then(|t| std::time::SystemTime::now().duration_since(t).ok()).is_some_and(|a| a < RETRY_MISSING)
+        {
+            return None;
+        }
+    }
+    // The keyring can block, so it is read off the async threads.
+    let key = tokio::task::spawn_blocking(super::stocks::load_keys).await.ok().and_then(|k| k.finnhub);
+    let found = fetch(client, symbol, key).await.ok();
+    if let Some(d) = &dir {
+        let _ = std::fs::create_dir_all(d);
+        match &found {
+            Some(l) => {
+                let _ = std::fs::write(d.join(format!("{stem}.img")), &l.bytes);
+                let _ = std::fs::remove_file(d.join(format!("{stem}.none")));
+            }
+            None => {
+                let _ = std::fs::write(d.join(format!("{stem}.none")), b"");
+            }
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +237,13 @@ mod tests {
         let html = format!("<!doctype html><html>Not found{}</html>", " ".repeat(80));
         assert_eq!(sniff(html.as_bytes()), None);
         assert_eq!(sniff(b"\x89PNG"), None);
+    }
+
+    #[test]
+    fn file_names_are_plain() {
+        assert_eq!(file_stem("BRK.B"), "BRK_B");
+        assert_eq!(file_stem("^GSPC"), "_GSPC");
+        assert_eq!(file_stem("BTC-USD"), "BTC");
     }
 
     #[test]

@@ -10,6 +10,7 @@
 
 pub mod config;
 pub mod data;
+pub mod names;
 pub mod oil;
 pub mod portfolio;
 pub mod range;
