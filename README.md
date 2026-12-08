@@ -263,7 +263,7 @@ it can't place orders or touch an account.
 - `exchanges BTC` (or `ex`) swaps the order book for a table: last price,
   how far it is from the middle of the pack, best bid and ask, spread,
   24-hour change and volume on each exchange. The cheapest ask and the
-  highest bid are marked in violet.
+  highest bid are marked in the signal blue.
 - With the order book focused, `[` and `]` step through auto, all, the
   comparison and each exchange.
 - `sontara --check-exchanges ETH` connects to every exchange for up to 30
@@ -297,7 +297,7 @@ switches to text until the popup closes.
 ### Motion
 
 Small animations make changes easy to follow: prices glow green or red for
-a moment when they tick, the focused panel's border fades in to violet,
+a moment when they tick, the focused panel's border fades in to the signal blue,
 tabs fade in when you switch, the search box slides down, messages slide
 in on the status bar and then settle, and order book sizes flash when they
 change and new trades glow as they land. Charts appear at once, and the
@@ -310,7 +310,7 @@ config.toml, or `SONTARA_ANIMATIONS=0` turns it all off.
 
 [`device/wezterm.lua`](device/wezterm.lua) sets WezTerm up as a kiosk: one
 fullscreen window running Sontara (restarted if it quits), no tab bar or
-title bar (Sontara draws its own tabs), violet on near-black ink, Kitty graphics
+title bar (Sontara draws its own tabs), chalk on graphite with the signal blue, Kitty graphics
 on. `sontara setup --kiosk` installs it with the Sontara icon and starts it
 at login. `window news` opens a pane
 beside Sontara; Ctrl+Shift+arrows move between panes, Ctrl+Shift+W closes
@@ -554,7 +554,7 @@ and the screen is a small web page drawn by the system's own web view
   cryptocurrency-icons or CoinGecko for coins. Each is downloaded once and
   kept in the cache folder; a letter badge stands in until then.
 - **Graham value**: Benjamin Graham's formula, value = EPS × (8.5 + 2g) × 4.4 ÷ Y,
-  drawn on the chart as a dashed violet line (on by default; the Graham chip
+  drawn on the chart as a dashed blue line (on by default; the Graham chip
   turns it off), in Key stats, and in full on the Company tab. EPS is the last 12 months
   (Finnhub, or the last four quarters from SEC filings), g is past five-year
   earnings growth kept between 0 and 15%, and Y is Moody's AAA corporate bond
@@ -715,9 +715,12 @@ MIT
 
 ## Brand
 
-The Sontara logo is a four-point star drawn with one hairline, with the
-terminal cursor at its centre, next to the lowercase wordmark. The accent
-colour is violet `#9A86FF`. App icons are made by
-[`device/icons/make_icon.py`](device/icons/make_icon.py) (dark: `sontara.png`,
-`sontara.ico`; violet: `sontara-violet.png`). The wordmark's typeface is
-[Jost](https://indestructibletype.com/Jost.html), weight 200.
+The Sontara mark is a level: a ring (a tank wall) with a fill that steps
+up from left to right, next to the lowercase wordmark in Instrument Sans
+SemiBold. In the terminal the mark is the glyph `◒`. Colours: ultramarine
+`#2B3FF0` for the app icon, the signal blue `#7088FF` (day `#3352E8`) in
+the interface, chalk `#EEECE7` on graphite `#08090B`. Figures and the
+terminal use JetBrains Mono. App icons are made by
+[`device/icons/make_icon.py`](device/icons/make_icon.py) (`sontara.png`,
+`sontara.ico`, the graphite `sontara-night.png`, and the desktop app's
+icon set).

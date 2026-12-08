@@ -692,7 +692,7 @@ mod tests {
             let mut app = App::new(Config::default());
             let screen = render(w, h, &mut app);
             println!("--- {w}x{h} ---\n{screen}");
-            assert!(screen.contains("✧"), "top bar missing at {w}x{h}");
+            assert!(screen.contains("◒"), "top bar missing at {w}x{h}");
             assert!(w < 50 || screen.contains("sontara"), "logo missing at {w}x{h}");
         }
     }
@@ -1252,6 +1252,27 @@ mod tests {
             frame(&mut app);
         }
         frame(&mut app);
+    }
+
+    #[test]
+    fn f_keys_switch_views_like_the_dock() {
+        use crate::app::View;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = App::new(Config::default());
+        let screen = render(170, 45, &mut app);
+        assert!(screen.contains("F1 Dash") && screen.contains("F7 News"), "{screen}");
+        for (n, want) in [
+            (2, View::Chart),
+            (4, View::Energy),
+            (5, View::Crypto),
+            (7, View::News),
+            (6, View::Supply),
+            (1, View::Dash),
+        ] {
+            app.on_key(KeyEvent::new(KeyCode::F(n), KeyModifiers::NONE));
+            assert_eq!(app.current_view(), want, "F{n}");
+            let _ = render(170, 45, &mut app);
+        }
     }
 
     #[test]

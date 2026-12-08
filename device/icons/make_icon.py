@@ -1,51 +1,67 @@
-# Draws the Sontara app icons from the logo: a four-point star drawn with
-# one hairline, with the terminal cursor at its centre. Small sizes drop
-# the cursor and use a thicker line. The star is never filled and never
-# glows.
+# Draws the Sontara app icons from the level mark: a ring (the tank wall)
+# with a fill that steps up from left to right. The tile is ultramarine
+# #2b3ff0 with chalk #eeece7 on it; sontara-night.png is the graphite
+# variant. Small sizes use the small mark (thicker ring, smaller fill).
 #
-#   python3 device/icons/make_icon.py device/icons      (needs Pillow)
+#   python3 device/icons/make_icon.py device/icons desktop/icons   (needs Pillow)
 #
-# Writes sontara.png (512, dark), sontara-violet.png (512) and
-# sontara.ico (16 to 256, dark).
+# Writes to the first folder: sontara.png (512), sontara-night.png (512),
+# sontara.ico (16 to 256). To the second (optional), the Tauri icon set:
+# 32x32.png, 128x128.png, 128x128@2x.png, icon.png, icon.ico.
 import math, sys
 from PIL import Image, ImageDraw
 
-out = sys.argv[1]
-VIOLET = (154, 134, 255, 255)
-INK = (18, 17, 28, 255)
-RIM = (44, 41, 62, 255)
-BRAND = (74, 53, 200, 255)
-WHITE = (246, 244, 255, 255)
-K = 3.4  # matches star_points in src/brand.rs
+ULTRA = (43, 63, 240, 255)
+NIGHT = (15, 17, 20, 255)
+CHALK = (238, 236, 231, 255)
 
 
-def star(cx, cy, r, n=720):
-    pts = []
+def fill_shape(cx, cy, r, step_lo, step_hi, n=400):
+    """The fill: the bottom of a circle of radius r, cut by a step. Left of
+    centre it rises to step_lo, right of centre to step_hi (both are offsets
+    below the centre; step_hi may be above it)."""
+    yl = cy + step_lo
+    yh = cy + step_hi
+    xl = cx - math.sqrt(r * r - step_lo * step_lo)
+    xr = cx + math.sqrt(r * r - step_hi * step_hi)
+    pts = [(xl, yl), (cx, yl), (cx, yh), (xr, yh)]
+    a0 = math.atan2(step_hi, xr - cx)
+    a1 = math.atan2(step_lo, xl - cx)
     for i in range(n + 1):
-        a = math.pi / 2 - i / n * 2 * math.pi
-        s, c = math.sin(a), math.cos(a)
-        pts.append((cx + math.copysign(abs(c) ** K, c) * r, cy - math.copysign(abs(s) ** K, s) * r))
+        a = a0 + (a1 - a0) * i / n
+        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
     return pts
 
 
-def icon(size, tile, rim, line, cursor_color):
+def icon(size, tile):
     S = 1024  # drawn large, then scaled down smoothly
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((16, 16, S - 16, S - 16), radius=220, fill=tile, outline=rim, width=10 if rim else 0)
+    d.rounded_rectangle((0, 0, S - 1, S - 1), radius=int(S * 0.225), fill=tile)
     small = size <= 32
-    # The line is about 1.5 px at the final size, and thicker when small.
-    width = max(10, int(S / size * (2.4 if small else 1.5)))
-    r = S * (0.33 if small else 0.31)
-    d.line(star(S / 2, S / 2, r), fill=line, width=width, joint="curve")
-    if not small:
-        h = r * 0.32
-        d.line((S / 2, S / 2 - h / 2, S / 2, S / 2 + h / 2), fill=cursor_color, width=width)
+    # The mark is 48 units across, drawn 58% of the tile wide.
+    u = S * 0.58 / 48
+    c = S / 2
+    ring_w = (4.5 if small else 3.0) * u
+    ring_r = 20.5 * u
+    d.ellipse((c - ring_r - ring_w / 2, c - ring_r - ring_w / 2, c + ring_r + ring_w / 2, c + ring_r + ring_w / 2), fill=CHALK)
+    d.ellipse((c - ring_r + ring_w / 2, c - ring_r + ring_w / 2, c + ring_r - ring_w / 2, c + ring_r - ring_w / 2), fill=tile)
+    fr = (13.5 if small else 15.5) * u
+    d.polygon(fill_shape(c, c, fr, 5 * u, -5 * u), fill=CHALK)
     return img.resize((size, size), Image.LANCZOS)
 
 
-icon(512, INK, RIM, VIOLET, WHITE).save(f"{out}/sontara.png")
-icon(512, BRAND, None, WHITE, WHITE).save(f"{out}/sontara-violet.png")
+out = sys.argv[1]
+icon(512, ULTRA).save(f"{out}/sontara.png")
+icon(512, NIGHT).save(f"{out}/sontara-night.png")
 sizes = [16, 24, 32, 48, 64, 128, 256]
-imgs = [icon(s, INK, RIM, VIOLET, WHITE) for s in sizes]
+imgs = [icon(s, ULTRA) for s in sizes]
 imgs[-1].save(f"{out}/sontara.ico", format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
+
+if len(sys.argv) > 2:
+    tauri = sys.argv[2]
+    icon(32, ULTRA).save(f"{tauri}/32x32.png")
+    icon(128, ULTRA).save(f"{tauri}/128x128.png")
+    icon(256, ULTRA).save(f"{tauri}/128x128@2x.png")
+    icon(512, ULTRA).save(f"{tauri}/icon.png")
+    imgs[-1].save(f"{tauri}/icon.ico", format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
