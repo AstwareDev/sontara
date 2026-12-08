@@ -22,7 +22,7 @@ use crate::data::venues::{self, Merged, Ticker};
 use crate::data::{BookFrom, Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
 use crate::oil;
-use crate::palette::{self, Action, Item};
+use crate::palette::{self, Action, Cat, Item};
 use crate::portfolio::{self, Portfolio};
 use crate::sample;
 use crate::studies::Study;
@@ -149,6 +149,10 @@ pub enum Hit {
     Range(Range),
     /// A row of the palette or of a menu.
     Row(usize),
+    /// A category along the top of the palette.
+    Cat(Cat),
+    /// A ticker row's star in the palette: on or off the watchlist.
+    Star(usize),
 }
 
 /// A small right-click menu.
@@ -260,6 +264,20 @@ pub struct App {
     /// Rounded tab ends (Powerline glyphs). On for WezTerm, which always
     /// has the font for them.
     pub round_tabs: bool,
+    /// Palette icons from the Nerd Font symbols (WezTerm bundles them).
+    pub nerd_icons: bool,
+    /// The palette's category, and the ticker whose actions it lists (→).
+    pub palette_cat: Cat,
+    pub palette_sub: Option<String>,
+    /// Ticker logos for the palette, as they arrive.
+    pub logos: HashMap<String, LogoState>,
+}
+
+/// A ticker's logo: asked for, not found (or not a PNG), or ready to draw.
+pub enum LogoState {
+    Asked,
+    Missing,
+    Ready(tiny_skia::Pixmap),
 }
 
 /// Remembers which levels of `new` differ in size from `old` (or are new),
@@ -598,6 +616,10 @@ impl App {
             drag: None,
             fresh_tab: false,
             round_tabs: false,
+            nerd_icons: false,
+            palette_cat: Cat::All,
+            palette_sub: None,
+            logos: HashMap::new(),
         }
         .with_first_tab()
     }
@@ -607,9 +629,33 @@ impl App {
         self
     }
 
+    /// Asks for a ticker's logo once (only when pictures can be shown).
+    pub fn want_logo(&mut self, symbol: &str) {
+        let s = logo_key(symbol);
+        if self.gfx.enabled() && !self.logos.contains_key(&s) {
+            self.logos.insert(s.clone(), LogoState::Asked);
+            self.outbox.push(Request::Logo { symbol: s });
+        }
+    }
+
+    pub fn logo(&self, symbol: &str) -> Option<&tiny_skia::Pixmap> {
+        match self.logos.get(&logo_key(symbol)) {
+            Some(LogoState::Ready(p)) => Some(p),
+            _ => None,
+        }
+    }
+
     /// Applies one message from the data feeds.
     pub fn on_update(&mut self, u: Update) {
         match u {
+            Update::Logo { symbol, logo } => {
+                let state =
+                    match logo.filter(|l| l.mime == "image/png").and_then(|l| crate::graphics::decode_logo(&l.bytes)) {
+                        Some(p) => LogoState::Ready(p),
+                        None => LogoState::Missing,
+                    };
+                self.logos.insert(logo_key(&symbol), state);
+            }
             Update::Quote { symbol, price, change_pct, source } => {
                 let before = self.quotes.get(&symbol).map(|q| q.price);
                 self.anim.on_price(&symbol, before, price);
@@ -1043,6 +1089,8 @@ impl App {
             KeyCode::Esc => self.status.text.clear(),
             // Just start typing: letters go straight to the command bar.
             KeyCode::Char(c) if c.is_ascii_alphanumeric() && !ctrl => self.start_typing(&c.to_string()),
+            // `+` starts adding to the watchlist, `>` commands, `@` tabs.
+            KeyCode::Char(c @ ('+' | '>' | '@')) if !ctrl => self.start_typing(&format!("{c} ")),
             _ => {}
         }
     }
@@ -1154,7 +1202,10 @@ impl App {
     fn on_typing_key(&mut self, key: KeyEvent) {
         let m = key.modifiers;
         let ctrl = m.contains(KeyModifiers::CONTROL);
+        let alt = m.contains(KeyModifiers::ALT);
         match key.code {
+            // Esc steps back out of a ticker's actions first.
+            KeyCode::Esc if self.palette_sub.is_some() => self.palette_back(),
             KeyCode::Esc => self.close_palette(),
             KeyCode::Enter => {
                 let new_tab = m.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL);
@@ -1166,10 +1217,29 @@ impl App {
             KeyCode::Char('n') if ctrl => self.move_palette(1),
             KeyCode::PageUp => self.move_palette(-8),
             KeyCode::PageDown => self.move_palette(8),
+            KeyCode::Home if ctrl => self.palette_sel = 0,
+            KeyCode::End if ctrl => self.move_palette(isize::MAX / 2),
             KeyCode::Char('u') if ctrl => {
                 self.input.clear();
                 self.palette_sel = 0;
             }
+            // Ctrl+S: the highlighted ticker on or off the watchlist; the
+            // palette stays open, so several can be starred in a row.
+            KeyCode::Char('s') if ctrl => self.palette_star(),
+            // Shift+Tab (and Alt+←/→) step through the categories.
+            KeyCode::BackTab => self.palette_cat_step(1),
+            KeyCode::Right if alt => self.palette_cat_step(1),
+            KeyCode::Left if alt => self.palette_cat_step(-1),
+            // → lists what can be done with the highlighted ticker.
+            KeyCode::Right if self.palette_sub.is_none() => {
+                let list = palette::items(self, &self.input);
+                if let Some(sym) = list.get(self.palette_sel).and_then(|it| it.symbol.clone()) {
+                    self.palette_sub = Some(sym);
+                    self.input.clear();
+                    self.palette_sel = 0;
+                }
+            }
+            KeyCode::Left if self.palette_sub.is_some() => self.palette_back(),
             KeyCode::Tab => {
                 let list = palette::items(self, &self.input);
                 let fill = list.get(self.palette_sel).and_then(|it| match (&it.fill, &it.action) {
@@ -1178,7 +1248,18 @@ impl App {
                     _ => None,
                 });
                 if let Some(f) = fill {
+                    self.palette_sub = None;
                     self.input = f;
+                    self.palette_sel = 0;
+                }
+            }
+            // Backspace with nothing typed steps back: out of a ticker's
+            // actions, then out of a category.
+            KeyCode::Backspace if self.input.is_empty() => {
+                if self.palette_sub.is_some() {
+                    self.palette_back();
+                } else if self.palette_cat != Cat::All {
+                    self.palette_cat = Cat::All;
                     self.palette_sel = 0;
                 }
             }
@@ -1194,17 +1275,46 @@ impl App {
         }
     }
 
+    fn palette_cat_step(&mut self, by: isize) {
+        self.palette_sub = None;
+        self.palette_cat = self.palette_cat.step(by);
+        self.palette_sel = 0;
+    }
+
+    /// Out of a ticker's actions, back to the list it came from.
+    fn palette_back(&mut self) {
+        self.palette_sub = None;
+        self.input.clear();
+        self.palette_sel = 0;
+    }
+
+    /// Ctrl+S or a click on a star: the highlighted ticker on or off the
+    /// watchlist.
+    fn palette_star(&mut self) {
+        let list = palette::items(self, &self.input);
+        let sym = list.get(self.palette_sel).and_then(|it| it.symbol.clone()).or_else(|| self.palette_sub.clone());
+        match sym {
+            Some(s) => self.watch_toggle(&s),
+            None => self.info("Ctrl+S works on a ticker: highlight one first."),
+        }
+        // Keep the highlight in range (a row can change).
+        let n = palette::items(self, &self.input).len();
+        self.palette_sel = self.palette_sel.min(n.saturating_sub(1));
+    }
+
     pub fn close_palette(&mut self) {
         self.fresh_tab = false;
         self.typing = false;
         self.input.clear();
         self.palette_sel = 0;
+        self.palette_cat = Cat::All;
+        self.palette_sub = None;
     }
 
     fn move_palette(&mut self, step: isize) {
         let n = palette::items(self, &self.input).len() as isize;
         if n > 0 {
-            self.palette_sel = (self.palette_sel as isize + step).clamp(0, n - 1) as usize;
+            self.palette_sel = (self.palette_sel as isize).saturating_add(step).clamp(0, n - 1) as usize;
         }
     }
 
@@ -1212,8 +1322,19 @@ impl App {
     /// matches). `new_tab`: in a new tab, when the row can.
     fn palette_run(&mut self, new_tab: bool) {
         let list = palette::items(self, &self.input);
-        let line = std::mem::take(&mut self.input);
         let sel = self.palette_sel;
+        // A row that only fills in the box (`Add several tickers`) keeps
+        // the palette open.
+        if let Some(it) = list.get(sel)
+            && it.action == Action::Line(String::new())
+            && let Some(f) = &it.fill
+        {
+            self.palette_sub = None;
+            self.input = f.clone();
+            self.palette_sel = 0;
+            return;
+        }
+        let line = std::mem::take(&mut self.input);
         let fresh = self.fresh_tab;
         self.close_palette();
         self.fresh_tab = fresh;
@@ -1231,8 +1352,18 @@ impl App {
     pub fn act(&mut self, a: Action) {
         match a {
             Action::Line(l) => self.run(&l),
+            Action::Lines(ls) => {
+                for l in ls {
+                    self.run(&l);
+                }
+            }
             Action::Goto(i) => self.switch_tab(i),
             Action::Tab(act, i) => self.tab_act(act, i),
+            Action::View(v) => self.go_view(v),
+            Action::Actions(s) => {
+                self.start_typing("");
+                self.palette_sub = Some(s);
+            }
         }
     }
 
@@ -1310,6 +1441,15 @@ impl App {
                 (Down(MouseButton::Left), Some(Hit::Row(i))) => {
                     self.palette_sel = i;
                     self.palette_run(m.modifiers.contains(KeyModifiers::CONTROL));
+                }
+                (Down(MouseButton::Left), Some(Hit::Star(i))) => {
+                    self.palette_sel = i;
+                    self.palette_star();
+                }
+                (Down(MouseButton::Left), Some(Hit::Cat(c))) => {
+                    self.palette_cat = c;
+                    self.palette_sub = None;
+                    self.palette_sel = 0;
                 }
                 (ScrollDown, _) => self.move_palette(1),
                 (ScrollUp, _) => self.move_palette(-1),
@@ -1413,24 +1553,8 @@ impl App {
                     self.ticker = t;
                 }
             }
-            Command::WatchAdd(t) => {
-                if self.config.watchlist.contains(&t) {
-                    self.info(format!("{t} is already on the watchlist."));
-                } else {
-                    self.config.watchlist.push(t.clone());
-                    self.save_config(format!("Added {t} to the watchlist."));
-                }
-            }
-            Command::WatchRemove(t) => {
-                let before = self.config.watchlist.len();
-                self.config.watchlist.retain(|x| x != &t);
-                if self.config.watchlist.len() == before {
-                    self.error(format!("{t} isn't on the watchlist."));
-                } else {
-                    self.selected = self.selected.min(self.config.watchlist.len().saturating_sub(1));
-                    self.save_config(format!("Removed {t} from the watchlist."));
-                }
-            }
+            Command::WatchAdd(ts) => self.watch_add(&ts),
+            Command::WatchRemove(ts) => self.watch_remove(&ts),
             Command::Compare(ts) => self.info(format!("Compare {} is coming in a later step.", ts.join(", "))),
             Command::Movers => self.focus = Panel::Movers,
             Command::Book(t, view) => {
@@ -1546,6 +1670,9 @@ impl App {
             self.selected = i;
         }
         self.info(format!("Opened {ticker}."));
+        self.config.recent.retain(|t| t != &ticker);
+        self.config.recent.insert(0, ticker.clone());
+        self.config.recent.truncate(8);
         if ticker != self.ticker {
             self.news_selected = 0;
         }
@@ -2121,6 +2248,41 @@ impl App {
         }
     }
 
+    /// Puts tickers on the watchlist (those not there yet), in order.
+    pub fn watch_add(&mut self, ts: &[String]) {
+        let new: Vec<String> = ts.iter().filter(|t| !self.config.watchlist.contains(t)).cloned().collect();
+        if new.is_empty() {
+            let msg = match ts {
+                [one] => format!("{one} is already on the watchlist."),
+                _ => "They're all on the watchlist already.".into(),
+            };
+            return self.info(msg);
+        }
+        self.config.watchlist.extend(new.iter().cloned());
+        self.save_config(format!("Added {} to the watchlist.", join_and(&new)));
+    }
+
+    /// Takes tickers off the watchlist.
+    pub fn watch_remove(&mut self, ts: &[String]) {
+        let gone: Vec<String> = ts.iter().filter(|t| self.config.watchlist.contains(t)).cloned().collect();
+        if gone.is_empty() {
+            let msg = match ts {
+                [one] => format!("{one} isn't on the watchlist."),
+                _ => "None of them are on the watchlist.".into(),
+            };
+            return self.error(msg);
+        }
+        self.config.watchlist.retain(|x| !gone.contains(x));
+        self.selected = self.selected.min(self.config.watchlist.len().saturating_sub(1));
+        self.save_config(format!("Removed {} from the watchlist.", join_and(&gone)));
+    }
+
+    /// On the watchlist: off it; off it: on it.
+    pub fn watch_toggle(&mut self, t: &str) {
+        let t = vec![t.to_string()];
+        if self.config.watchlist.contains(&t[0]) { self.watch_remove(&t) } else { self.watch_add(&t) }
+    }
+
     fn save_config(&mut self, ok: String) {
         match self.config.save() {
             Ok(()) => self.info(ok),
@@ -2251,4 +2413,18 @@ fn loaded<T>(result: Result<T, String>) -> Load<T> {
 fn capitalise(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Coins and their `-USD` pairs share a logo.
+fn logo_key(symbol: &str) -> String {
+    symbol.trim().trim_end_matches("-USD").to_ascii_uppercase()
+}
+
+/// "AAPL", "AAPL and MSFT", "AAPL, MSFT and NVDA".
+pub fn join_and(xs: &[String]) -> String {
+    match xs {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
 }

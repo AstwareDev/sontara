@@ -185,6 +185,11 @@ pub enum Update {
     },
     /// Fuel stocks, strategic reserves and hub stocks.
     Oil(Result<crate::oil::Report, String>),
+    /// A ticker's logo, or None when no source has one.
+    Logo {
+        symbol: String,
+        logo: Option<logos::Logo>,
+    },
 }
 
 /// Work the UI asks the background side to do.
@@ -232,6 +237,10 @@ pub enum Request {
     },
     /// Oil stocks and reserves (EuroOilWatch, UKOilWatch, World Oil Monitor).
     Oil,
+    /// A company or coin logo (from the disk cache when it is there).
+    Logo {
+        symbol: String,
+    },
 }
 
 /// A price as the UI keeps it.
@@ -389,6 +398,10 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                     Update::Breakdown { symbol, result }
                 }
                 Request::Oil => Update::Oil(crate::oil::fetch(&client).await),
+                Request::Logo { symbol } => {
+                    let logo = logos::cached(&client, &symbol).await;
+                    Update::Logo { symbol, logo }
+                }
                 Request::ReloadKeys => return,
             };
             let _ = send(&tx, update);
