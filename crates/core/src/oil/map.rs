@@ -12,6 +12,8 @@ pub const SOURCE: &str = include_str!("world.txt");
 
 pub struct Shape {
     pub code: String,
+    /// ISO 3166 three letters, as Our World in Data uses.
+    pub iso3: String,
     pub name: String,
     /// Where the marker goes (longitude, latitude).
     pub marker: (f32, f32),
@@ -41,11 +43,14 @@ pub fn parse(src: &str) -> World {
             };
             shapes.push(Shape {
                 code: code.to_string(),
+                iso3: String::new(),
                 name: name.to_string(),
                 marker: (lon.parse().unwrap_or(0.0), lat.parse().unwrap_or(0.0)),
                 rings: Vec::new(),
                 bbox: [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
             });
+        } else if let (Some(rest), Some(shape)) = (line.strip_prefix("A "), shapes.last_mut()) {
+            shape.iso3 = rest.trim().to_string();
         } else if let (Some(rest), Some(shape)) = (line.strip_prefix("P "), shapes.last_mut()) {
             let ring: Vec<(f32, f32)> = rest
                 .split(' ')
@@ -67,6 +72,16 @@ pub fn parse(src: &str) -> World {
 impl World {
     pub fn find(&self, code: &str) -> Option<&Shape> {
         self.shapes.iter().find(|s| s.code.eq_ignore_ascii_case(code))
+    }
+
+    /// The two-letter code for a three-letter one (GBR → GB).
+    pub fn iso2(&self, iso3: &str) -> Option<&str> {
+        self.shapes.iter().find(|s| s.iso3.eq_ignore_ascii_case(iso3)).map(|s| s.code.as_str())
+    }
+
+    /// A country's name, or the code when the map doesn't know it.
+    pub fn name<'a>(&'a self, code: &'a str) -> &'a str {
+        self.find(code).map_or(code, |s| s.name.as_str())
     }
 
     /// The country under a point, by index into `shapes`.

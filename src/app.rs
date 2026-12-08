@@ -1618,11 +1618,11 @@ impl App {
                 self.info(format!("Every panel for {}.", self.ticker));
             }
             Command::Company(t, page) => self.open_company(t, page),
-            Command::Oil(world) => {
+            Command::Oil(scope) => {
                 if self.solo.is_some_and(|p| p != Panel::Oil) {
                     self.solo = Some(Panel::Oil);
                 }
-                self.open_oil(world)
+                self.open_oil(scope)
             }
             Command::Window(what, ticker) => self.open_window(what, ticker),
             Command::Hold(h) => self.hold(h),
@@ -2313,25 +2313,21 @@ pub fn signed_money(v: f64) -> String {
 /// Where the oil map is looking, and which country is picked.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OilView {
-    /// The whole world (strategic reserves) rather than Europe (fuel stocks).
-    pub world: bool,
+    /// What the map shows: Europe's fuel, reserves, stocks or oil in the ground.
+    pub scope: oil::Scope,
     pub sel: usize,
 }
 
 impl App {
-    /// Opens the oil map: Europe unless `world` says otherwise.
-    pub(crate) fn open_oil(&mut self, world: Option<bool>) {
+    /// Opens the oil map at a scope, or where it was (Europe at first).
+    pub(crate) fn open_oil(&mut self, scope: Option<oil::Scope>) {
         self.supply = None;
         self.company = None;
-        let world = world.or(self.oil.as_ref().map(|v| v.world)).unwrap_or(false);
-        let sel = self.oil.as_ref().filter(|v| v.world == world).map_or(0, |v| v.sel);
-        self.oil = Some(OilView { world, sel });
+        let scope = scope.or(self.oil.as_ref().map(|v| v.scope)).unwrap_or_default();
+        let sel = self.oil.as_ref().filter(|v| v.scope == scope).map_or(0, |v| v.sel);
+        self.oil = Some(OilView { scope, sel });
         self.focus = Panel::Oil;
-        self.info(if world {
-            "Strategic oil reserves around the world. ↑↓ pick a country, ←→ Europe or world, Esc closes."
-        } else {
-            "Days of fuel each European country holds. ↑↓ pick a country, ←→ Europe or world, Esc closes."
-        });
+        self.info(format!("{} ↑↓ pick a country, ←→ change map, Esc closes.", scope.about()));
     }
 
     /// The countries the oil map lists, in order: Europe's fuel stocks
@@ -2340,7 +2336,7 @@ impl App {
         let (Some(v), Some(Cached { state: Load::Ready(r), .. })) = (&self.oil, &self.oil_data) else {
             return Vec::new();
         };
-        oil_items(r, v.world)
+        r.items(v.scope)
     }
 
     fn on_oil_key(&mut self, key: KeyEvent) -> bool {
@@ -2350,8 +2346,9 @@ impl App {
             KeyCode::PageUp => self.move_oil(-8),
             KeyCode::PageDown => self.move_oil(8),
             KeyCode::Left | KeyCode::Right if key.modifiers.is_empty() => {
-                let world = !self.oil.as_ref().is_some_and(|v| v.world);
-                self.open_oil(Some(world));
+                let by = if key.code == KeyCode::Left { -1 } else { 1 };
+                let scope = self.oil.as_ref().map_or(oil::Scope::Europe, |v| v.scope).step(by);
+                self.open_oil(Some(scope));
             }
             KeyCode::Esc if self.solo.is_none() => {
                 self.oil = None;
@@ -2369,15 +2366,6 @@ impl App {
         if let Some(v) = &mut self.oil {
             v.sel = (v.sel as isize + step).clamp(0, last) as usize;
         }
-    }
-}
-
-/// See [`App::oil_items`].
-pub fn oil_items(r: &oil::Report, world: bool) -> Vec<String> {
-    if world {
-        r.reserves.iter().map(|x| x.code.clone()).collect()
-    } else {
-        r.countries.iter().map(|c| c.code.clone()).collect()
     }
 }
 

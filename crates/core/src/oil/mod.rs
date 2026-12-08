@@ -12,11 +12,19 @@
 //!   petroleum reserves by country, the US SPR's weekly history since 1982,
 //!   and US commercial inventories (from the EIA).
 //!
+//! For the rest of the world (Russia, China, the Gulf, Israel, Armenia…)
+//! see [`world_data`]: JODI-Oil's monthly stocks, the EIA's proved
+//! reserves via Our World in Data, and the EIA's estimates of strategic
+//! stocks outside the IEA.
+//!
 //! Every source is asked at once. One that fails is listed in
 //! [`Report::problems`] and the rest still show. All of them ask to be
 //! credited, so the screens name them ([`CREDITS`]).
 
 pub mod map;
+pub mod world_data;
+
+pub use world_data::{Note, Proved, Stock, flag};
 
 use serde::Serialize;
 
@@ -28,7 +36,75 @@ const UK_STOCKS: &str = "https://ukoilwatch.com/api/v1/stocks";
 const WOM: &str = "https://worldoilmonitor.com/download.php";
 
 /// Who to thank on screen, as each source asks.
-pub const CREDITS: &str = "EuroOilWatch (Eurostat, Argus) · UKOilWatch (DESNZ) · World Oil Monitor (EIA, IEA)";
+pub const CREDITS: &str = "EuroOilWatch (Eurostat, Argus) · UKOilWatch (DESNZ) · World Oil Monitor (EIA, IEA) · JODI-Oil · EIA via Our World in Data";
+
+/// What the map shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
+pub enum Scope {
+    /// Days of fuel each European country holds.
+    #[default]
+    Europe,
+    /// Strategic (emergency) reserves governments keep.
+    Reserves,
+    /// All oil in storage, crude and products, from JODI.
+    Stocks,
+    /// Proved reserves: oil still in the ground.
+    Ground,
+}
+
+impl Scope {
+    pub const ALL: [Scope; 4] = [Scope::Europe, Scope::Reserves, Scope::Stocks, Scope::Ground];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Europe => "Europe",
+            Scope::Reserves => "Reserves",
+            Scope::Stocks => "Stocks",
+            Scope::Ground => "In the ground",
+        }
+    }
+
+    /// The word for commands and saved tabs.
+    pub fn word(self) -> &'static str {
+        match self {
+            Scope::Europe => "europe",
+            Scope::Reserves => "reserves",
+            Scope::Stocks => "stocks",
+            Scope::Ground => "ground",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Scope> {
+        Some(match s.to_ascii_lowercase().as_str() {
+            "europe" | "eu" | "uk" | "fuel" => Scope::Europe,
+            "world" | "global" | "all" | "spr" | "reserves" | "reserve" | "strategic" => Scope::Reserves,
+            "stocks" | "stock" | "storage" | "jodi" | "tanks" => Scope::Stocks,
+            "ground" | "proved" | "proven" | "underground" | "field" | "fields" => Scope::Ground,
+            _ => return None,
+        })
+    }
+
+    /// Whether the map shows the whole world.
+    pub fn world(self) -> bool {
+        self != Scope::Europe
+    }
+
+    /// The next scope along, wrapping round.
+    pub fn step(self, by: isize) -> Scope {
+        let i = Scope::ALL.iter().position(|s| *s == self).unwrap_or(0) as isize;
+        Scope::ALL[(i + by).rem_euclid(Scope::ALL.len() as isize) as usize]
+    }
+
+    /// What one sentence says this scope shows.
+    pub fn about(self) -> &'static str {
+        match self {
+            Scope::Europe => "Days of fuel each European country holds.",
+            Scope::Reserves => "Strategic oil reserves governments keep for emergencies.",
+            Scope::Stocks => "All oil in storage, crude and fuels, as countries report it to JODI each month.",
+            Scope::Ground => "Proved reserves: oil still in the ground that can be produced.",
+        }
+    }
+}
 
 /// The IEA asks members to hold 90 days of net imports; the EU asks for
 /// 90 days of imports or 61 of use. Tanks are drawn against this line.
@@ -182,6 +258,12 @@ pub struct Report {
     pub reserves: Vec<Reserve>,
     pub us: Option<Us>,
     pub hub: Option<Hub>,
+    /// Oil in storage by country (JODI), largest first.
+    pub stocks: Vec<Stock>,
+    /// Oil in the ground by country, largest first.
+    pub proved: Vec<Proved>,
+    /// Plain words for countries that publish little or nothing.
+    pub notes: Vec<Note>,
     /// Sources that failed this time, in plain words.
     pub problems: Vec<String>,
 }
@@ -193,6 +275,67 @@ impl Report {
 
     pub fn reserve(&self, code: &str) -> Option<&Reserve> {
         self.reserves.iter().find(|r| r.code.eq_ignore_ascii_case(code))
+    }
+
+    pub fn stock(&self, code: &str) -> Option<&Stock> {
+        self.stocks.iter().find(|s| s.code.eq_ignore_ascii_case(code))
+    }
+
+    pub fn proved(&self, code: &str) -> Option<&Proved> {
+        self.proved.iter().find(|p| p.code.eq_ignore_ascii_case(code))
+    }
+
+    pub fn note(&self, code: &str) -> Option<&Note> {
+        self.notes.iter().find(|n| n.code.eq_ignore_ascii_case(code))
+    }
+
+    /// The countries a scope lists, in order: Europe's most at risk
+    /// first, the others largest first.
+    /// On the world maps, countries that publish nothing for that scope
+    /// but have a note (Israel, Armenia…) come last, so they can be picked.
+    pub fn items(&self, scope: Scope) -> Vec<String> {
+        let mut out: Vec<String> = match scope {
+            Scope::Europe => return self.countries.iter().map(|c| c.code.clone()).collect(),
+            Scope::Reserves => self.reserves.iter().map(|x| x.code.clone()).collect(),
+            Scope::Stocks => self.stocks.iter().map(|x| x.code.clone()).collect(),
+            Scope::Ground => self.proved.iter().map(|x| x.code.clone()).collect(),
+        };
+        for n in &self.notes {
+            if !out.iter().any(|c| c.eq_ignore_ascii_case(&n.code)) {
+                out.push(n.code.clone());
+            }
+        }
+        out
+    }
+
+    /// A world scope's figure for a country, million barrels.
+    pub fn figure(&self, scope: Scope, code: &str) -> Option<f64> {
+        match scope {
+            Scope::Europe => None,
+            Scope::Reserves => self.reserve(code).map(|x| x.mbbl),
+            Scope::Stocks => self.stock(code).map(|x| x.total_mbbl()),
+            Scope::Ground => self.proved(code).map(|x| x.mbbl),
+        }
+    }
+
+    /// The largest figure in a world scope, million barrels (at least 1).
+    pub fn top(&self, scope: Scope) -> f64 {
+        let max = match scope {
+            Scope::Europe => 0.0,
+            Scope::Reserves => self.reserves.iter().map(|x| x.mbbl).fold(0.0, f64::max),
+            Scope::Stocks => self.stocks.iter().map(|x| x.total_mbbl()).fold(0.0, f64::max),
+            Scope::Ground => self.proved.iter().map(|x| x.mbbl).fold(0.0, f64::max),
+        };
+        max.max(1.0)
+    }
+
+    /// Whether anything at all is known about a country.
+    pub fn knows(&self, code: &str) -> bool {
+        self.country(code).is_some()
+            || self.reserve(code).is_some()
+            || self.stock(code).is_some()
+            || self.proved(code).is_some()
+            || self.note(code).is_some()
     }
 
     /// Every country with something to show, for the map and the list:
@@ -208,7 +351,23 @@ impl Report {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.countries.is_empty() && self.reserves.is_empty() && self.us.is_none() && self.hub.is_none()
+        self.countries.is_empty()
+            && self.reserves.is_empty()
+            && self.us.is_none()
+            && self.hub.is_none()
+            && self.stocks.is_empty()
+            && self.proved.is_empty()
+    }
+
+    /// Adds the EIA's strategic estimates for countries World Oil Monitor
+    /// has no figure for, and the plain-words notes.
+    fn add_world_extras(&mut self) {
+        for x in world_data::eia_reserves() {
+            if self.reserve(&x.code).is_none() {
+                self.reserves.push(x);
+            }
+        }
+        self.notes = world_data::notes();
     }
 }
 
@@ -223,13 +382,14 @@ pub async fn fetch(client: &reqwest::Client) -> Result<Report, String> {
         }
         resp.text().await.map_err(network)
     };
-    let (eu, uk, ara, reserves, spr, inventory) = tokio::join!(
+    let (eu, uk, ara, reserves, spr, inventory, extras) = tokio::join!(
         get(EU_STOCKS, &[]),
         get(UK_STOCKS, &[]),
         get(EU_ARA, &[]),
         get(WOM, &[("dataset", "reserves"), ("format", "json")]),
         get(WOM, &[("dataset", "spr"), ("format", "json")]),
         get(WOM, &[("dataset", "inventory"), ("format", "json")]),
+        world_data::fetch(),
     );
     let mut report = Report::default();
     let mut problem = |who: &str, e: String| report_problem(&mut report.problems, who, e);
@@ -268,6 +428,10 @@ pub async fn fetch(client: &reqwest::Client) -> Result<Report, String> {
     if !us.spr.is_empty() || !us.commercial.is_empty() {
         report.us = Some(us);
     }
+    report.stocks = extras.stocks;
+    report.proved = extras.proved;
+    report.problems.extend(extras.problems);
+    report.add_world_extras();
     sort(&mut report);
     if report.is_empty() {
         return Err(format!("No oil source answered. {}", report.problems.join(" ")));
@@ -293,6 +457,8 @@ fn sort(r: &mut Report) {
         key(a).total_cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
     });
     r.reserves.sort_by(|a, b| b.mbbl.total_cmp(&a.mbbl));
+    r.stocks.sort_by(|a, b| b.total_mbbl().total_cmp(&a.total_mbbl()));
+    r.proved.sort_by(|a, b| b.mbbl.total_cmp(&a.mbbl));
 }
 
 // ------------------------------------------------------------------ parse
@@ -615,7 +781,7 @@ pub fn sample() -> Report {
         prev: Some(prev),
         date: "2026-11-27".into(),
     };
-    Report {
+    let mut r = Report {
         countries,
         eu_average: Some(EuAverage {
             petrol: Some(72.7),
@@ -678,8 +844,14 @@ pub fn sample() -> Report {
                 },
             ],
         }),
+        stocks: world_data::sample_stocks(),
+        proved: world_data::sample_proved(),
+        notes: Vec::new(),
         problems: vec!["Sample figures: Sontara could not reach the oil sources.".into()],
-    }
+    };
+    r.add_world_extras();
+    sort(&mut r);
+    r
 }
 
 /// Dated values, oldest first.
@@ -805,6 +977,19 @@ mod tests {
         assert_eq!(order, ["GB", "HR", "LU", "GR"]);
         assert_eq!(r.reserves[0].code, "CN");
         assert_eq!(r.codes(), ["GB", "HR", "LU", "GR", "CN", "JP"]);
+    }
+
+    #[test]
+    fn scopes_list_their_countries() {
+        let r = sample();
+        assert_eq!(r.items(Scope::Europe)[0], "GB");
+        assert_eq!(r.items(Scope::Ground)[0], "VE");
+        assert_eq!(r.items(Scope::Stocks)[0], "US");
+        assert!(r.reserve("CN").is_some_and(|x| x.estimated), "EIA estimate fills China");
+        assert!(r.note("AM").is_some() && r.knows("IL") && r.knows("RU"));
+        assert_eq!(Scope::Europe.step(-1), Scope::Ground);
+        assert_eq!(Scope::parse("world"), Some(Scope::Reserves));
+        assert!((r.top(Scope::Ground) - 303_000.0).abs() < 1.0);
     }
 
     #[test]
