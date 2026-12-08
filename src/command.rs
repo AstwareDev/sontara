@@ -63,8 +63,9 @@ pub enum Command {
     Supply(Option<String>, Option<bool>),
     /// Sales, profits and plans for a company (or the open one).
     Company(Option<String>, Option<crate::app::CompanyPage>),
-    /// Oil stocks and reserves on a map: Europe, or the world (`Some(true)`).
-    Oil(Option<bool>),
+    /// Oil stocks and reserves on a map, at a scope (Europe, reserves,
+    /// stocks or in the ground).
+    Oil(Option<crate::oil::Scope>),
     Hold(Hold),
     /// The email sent to the SEC when reading filings.
     SecContact(String),
@@ -146,8 +147,8 @@ pub const SPECS: &[Spec] = &[
     Spec {
         name: "oil",
         alias: "spr",
-        usage: "oil world",
-        about: "Oil stocks and strategic reserves on a map, with tanks (add world or europe)",
+        usage: "oil stocks",
+        about: "Oil on a map with tanks and flags: europe, reserves, stocks or ground (oil in the ground)",
     },
     Spec {
         name: "tab",
@@ -308,11 +309,11 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             }
             Ok(Command::Company(ticker, page))
         }
-        Some("oil") => match args.first().map(|w| w.to_ascii_lowercase()).as_deref() {
+        Some("oil") => match args.first() {
             None => Ok(Command::Oil(None)),
-            Some("world" | "global" | "all" | "spr" | "reserves") => Ok(Command::Oil(Some(true))),
-            Some("europe" | "eu" | "uk") => Ok(Command::Oil(Some(false))),
-            Some(w) => Err(ParseError(format!("Unknown map \"{w}\". Try: oil europe, or oil world"))),
+            Some(w) => crate::oil::Scope::parse(w).map(|s| Command::Oil(Some(s))).ok_or_else(|| {
+                ParseError(format!("Unknown map \"{w}\". Try: oil europe, oil reserves, oil stocks or oil ground"))
+            }),
         },
         Some("tab") => parse_tab(args).map(Command::Tab),
         Some("close") => Ok(Command::CloseTab),

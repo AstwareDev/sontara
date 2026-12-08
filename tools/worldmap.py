@@ -11,6 +11,7 @@ by both the terminal app and the desktop app.
 
 Format, one record per line:
     C <ISO2> <lon> <lat> <name>     a country and where its marker goes
+    A <ISO3>                        its three-letter code, when it has one
     P lon,lat lon,lat ...           one outline ring of the country above
 Coordinates are degrees with two decimals. Fill rings with the even-odd rule.
 """
@@ -104,7 +105,7 @@ def main(path):
     topo = json.load(open(path))
     arcs = decode(topo)
     print("# Country outlines: Natural Earth 1:50m (public domain) via the world-atlas package,")
-    print("# simplified by tools/worldmap.py. C <ISO2> <marker lon> <marker lat> <name>; P <ring>.")
+    print("# simplified by tools/worldmap.py. C <ISO2> <marker lon> <marker lat> <name>; A <ISO3>; P <ring>.")
     for g in topo["objects"]["countries"]["geometries"]:
         polys = g.get("arcs")
         if not polys:
@@ -127,6 +128,8 @@ def main(path):
         name = NAMES.get(code) or g["properties"]["name"]
         lon, lat = MARKER.get(code) or centroid(max(rings, key=lambda r: abs(area(r))))
         print(f"C {code} {lon:.2f} {lat:.2f} {name}")
+        if c:
+            print(f"A {c.alpha_3}")
         for r in rings:
             print("P " + " ".join(f"{x:.2f},{y:.2f}" for x, y in r))
 

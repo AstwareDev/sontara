@@ -87,7 +87,7 @@ impl App {
     pub fn tab_title(&self, i: usize) -> String {
         let tab = self.tab(i);
         if let Some(v) = &tab.oil {
-            return if v.world { "Oil · World" } else { "Oil · Europe" }.to_string();
+            return format!("Oil · {}", v.scope.name());
         }
         if let Some(v) = &tab.supply {
             return format!("Supply · {}", self.supply_company(&v.root).name);
@@ -304,7 +304,7 @@ impl App {
                 let t = self.tab(i);
                 match (&t.supply, t.solo) {
                     _ if t.oil.is_some() => {
-                        let scope = if t.oil.as_ref().is_some_and(|v| v.world) { "world" } else { "europe" };
+                        let scope = t.oil.as_ref().map_or("europe", |v| v.scope.word());
                         format!("{} {scope}", if t.solo.is_some() { "oil" } else { "oil-dashboard" })
                     }
                     (Some(v), _) => format!("supply {}", v.root),
@@ -340,7 +340,7 @@ impl App {
             }
             tab.supply = None;
             tab.company = (solo == Some(Panel::Company)).then(CompanyView::default);
-            tab.oil = oil.then(|| OilView { world: ticker == "world", sel: 0 });
+            tab.oil = oil.then(|| OilView { scope: crate::oil::Scope::parse(ticker).unwrap_or_default(), sel: 0 });
             if oil {
                 tab.focus = Panel::Oil;
             }

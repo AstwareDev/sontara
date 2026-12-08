@@ -1,13 +1,15 @@
-// The oil view, as in the terminal app: fuel stocks and strategic reserves
-// on a map, a row of oil tanks, and a card for the picked country.
+// The oil view, as in the terminal app: oil on a map, a row of oil tanks
+// with flags, and a card for the picked country.
 //
-//   Europe   countries tinted by days of fuel in stock (Eurostat, DESNZ),
-//            a tank per country filled to its days against the 90-day line
-//   World    strategic reserves as bubbles sized by barrels, a tank per
-//            reserve, and the US SPR's history and fill
+//   Europe         countries tinted by days of fuel in stock (Eurostat,
+//                  DESNZ), a tank per country against the 90-day line
+//   Reserves       strategic reserves as bubbles sized by barrels (World Oil
+//                  Monitor, and the EIA's estimates for China, the Gulf…)
+//   Stocks         all oil in storage, crude and fuels (JODI, monthly)
+//   In the ground  proved reserves, shaded by size (EIA via OWID)
 //
 // ↑ ↓ (or a click on the map or a tank) pick a country; ← → switch maps.
-// Sources: EuroOilWatch, UKOilWatch and World Oil Monitor (credited below).
+// A click on any country on the map shows what is known about it.
 
 import { call } from "./api.js";
 import * as fmt from "./format.js";
@@ -23,12 +25,26 @@ const LEVEL = {
 };
 const LEVEL_NAME = { safe: "safe", watch: "watch", warning: "warning", critical: "critical", unknown: "not reported" };
 const SIGNAL = "#7088ff";
+// Each world map has its own colour, as in the terminal.
+const SCOPE_COLOR = { europe: SIGNAL, reserves: SIGNAL, stocks: "#e8b04a", ground: "#e57a35" };
+const SCOPES = ["europe", "reserves", "stocks", "ground"];
+const SCOPE_NAME = { europe: "Europe", reserves: "Reserves", stocks: "Stocks", ground: "In the ground" };
+const SCOPE_SUB = {
+  europe: "days of fuel in stock, Europe",
+  reserves: "strategic reserves around the world",
+  stocks: "oil in storage around the world",
+  ground: "proved reserves, oil still in the ground",
+};
 const REFERENCE = 90;
 const FULL_DAYS = 120;
 const SPR_CAPACITY = 714;
-const CREDITS = "EuroOilWatch (Eurostat, Argus) · UKOilWatch (DESNZ) · World Oil Monitor (EIA, IEA)";
+const CREDITS = "EuroOilWatch (Eurostat, Argus) · UKOilWatch (DESNZ) · World Oil Monitor (EIA, IEA) · JODI-Oil · EIA via Our World in Data (CC BY 4.0) · Flags: flag-icons (MIT)";
 
+const WORLD = { west: -170, east: 190, south: -56, north: 78 };
 const VIEWS = {
+  reserves: WORLD,
+  stocks: WORLD,
+  ground: WORLD,
   world: { west: -170, east: 190, south: -56, north: 78 },
   europe: { west: -24, east: 42, south: 34, north: 70.5 },
 };
@@ -37,6 +53,22 @@ const svgNs = "http://www.w3.org/2000/svg";
 const esc = fmt.esc;
 const amount = (x) => (x >= 100 ? Math.round(x).toLocaleString("en-US") : x >= 10 ? x.toFixed(0) : x.toFixed(1));
 const days = (d) => (d == null ? "–" : d.toFixed(0));
+/** Million barrels, short: 303k, 1.4k, 714, 82, 0.8. */
+const short = (m) => (m >= 1000 ? `${(m / 1000).toFixed(m >= 100000 ? 0 : 1).replace(/\.0$/, "")}k` : amount(m));
+const normScope = (s) => (s === "world" ? "reserves" : SCOPES.includes(s) ? s : "europe");
+
+/** A flag picture for a country code, from flag-icons (MIT). */
+const flag = (code, cls = "flag") =>
+  /^[A-Z]{2}$/.test(code || "") && world?.some((s) => s.code === code)
+    ? `<img class="${cls}" src="assets/flags/${code.toLowerCase()}.svg" alt="" draggable="false">`
+    : "";
+
+/** a mixed toward b by t (0–1), as rgb(). */
+function mix(a, b, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(",")})`;
+}
 
 // ------------------------------------------------------------------ data
 
@@ -81,7 +113,30 @@ function need(repaint) {
 
 const country = (r, code) => r.countries.find((c) => c.code === code);
 const reserve = (r, code) => r.reserves.find((x) => x.code === code);
-const items = (r, scope) => (scope === "world" ? r.reserves.map((x) => x.code) : r.countries.map((c) => c.code));
+const stock = (r, code) => (r.stocks || []).find((x) => x.code === code);
+const proved = (r, code) => (r.proved || []).find((x) => x.code === code);
+const note = (r, code) => (r.notes || []).find((x) => x.code === code);
+const stockTotal = (x) => ((x.crude_kbbl || 0) + (x.products_kbbl || 0)) / 1000;
+
+/** A world map's figure for a country, million barrels. */
+function figure(r, scope, code) {
+  if (scope === "reserves") return reserve(r, code)?.mbbl ?? null;
+  if (scope === "stocks") { const x = stock(r, code); return x ? stockTotal(x) : null; }
+  if (scope === "ground") return proved(r, code)?.mbbl ?? null;
+  return null;
+}
+const top = (r, scope) => Math.max(1, ...items(r, scope).map((c) => figure(r, scope, c) ?? 0));
+
+/** The countries a map lists: Europe's most at risk first, the others
+ * largest first, then countries that publish nothing but have a note. */
+function items(r, scope) {
+  if (scope === "europe") return r.countries.map((c) => c.code);
+  const list = { reserves: r.reserves, stocks: r.stocks || [], ground: r.proved || [] }[scope].map((x) => x.code);
+  for (const n of r.notes || []) if (!list.includes(n.code)) list.push(n.code);
+  return list;
+}
+const knows = (r, code) => !!(country(r, code) || reserve(r, code) || stock(r, code) || proved(r, code) || note(r, code));
+const nameOf = (r, code) => country(r, code)?.name || reserve(r, code)?.country || world?.find((s) => s.code === code)?.name || code;
 
 // ------------------------------------------------------------ projection
 
@@ -117,7 +172,7 @@ function projector(v, w, h) {
 export function oil(opts) {
   const f = frame("oil", "Oil stocks", opts);
   f.body.classList.add("oil-body");
-  const scopes = el(`<div class="tabs"><button class="tab" data-s="europe">Europe</button><button class="tab" data-s="world">World</button></div>`);
+  const scopes = el(`<div class="tabs">${SCOPES.map((s) => `<button class="tab" data-s="${s}">${SCOPE_NAME[s]}</button>`).join("")}</div>`);
   scopes.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setScope(b.dataset.s)));
   f.controls.append(scopes);
 
@@ -135,30 +190,36 @@ export function oil(opts) {
   const tanks = f.body.querySelector(".oil-tanks");
   const foot = f.body.querySelector(".oil-foot");
 
-  let scope = localStorage.getItem("sontara.oil.scope") === "world" ? "world" : "europe";
-  const sel = { europe: 0, world: 0 };
+  let scope = normScope(localStorage.getItem("sontara.oil.scope"));
+  // The picked country on each map, by code: any country on the map can
+  // be picked, not only those in the row of tanks.
+  const chosen = {};
 
   const setScope = (s) => {
-    scope = s;
-    localStorage.setItem("sontara.oil.scope", s);
+    scope = normScope(s);
+    localStorage.setItem("sontara.oil.scope", scope);
     paint(true);
   };
   const pick = (code) => {
-    const list = report?.ok ? items(report.ok, scope) : [];
-    const i = list.indexOf(code);
-    if (i >= 0) {
-      sel[scope] = i;
-      paint(false);
-    }
+    if (!report?.ok) return;
+    chosen[scope] = code;
+    paint(false);
   };
   sub("oil-move", (step) => {
     if (!f.root.offsetParent || !report?.ok) return;
-    const n = items(report.ok, scope).length;
-    sel[scope] = Math.max(0, Math.min(n - 1, sel[scope] + step));
+    const list = items(report.ok, scope);
+    const i = Math.max(0, list.indexOf(chosen[scope]));
+    chosen[scope] = list[Math.max(0, Math.min(list.length - 1, i + step))];
     paint(false);
   });
-  // A scope from the command bar ("world", "europe"), or none to switch.
-  sub("oil-scope", (to) => f.root.offsetParent && setScope(to || (scope === "world" ? "europe" : "world")));
+  // A scope from the command bar ("reserves", "europe"…), or a step (±1)
+  // from the arrow keys, or none to go to the next one.
+  sub("oil-scope", (to) => {
+    if (!f.root.offsetParent) return;
+    if (typeof to === "string") return setScope(to);
+    const i = SCOPES.indexOf(scope);
+    setScope(SCOPES[(i + (to || 1) + SCOPES.length) % SCOPES.length]);
+  });
 
   let mapKey = "";
   const paint = (rebuild) => {
@@ -166,7 +227,7 @@ export function oil(opts) {
     need(() => paint(true));
     if (!report || !world) {
       mapBox.style.display = side.style.display = tanks.style.display = "none";
-      head.innerHTML = `<div class="empty"><div>Asking EuroOilWatch, UKOilWatch and World Oil Monitor…</div></div>`;
+      head.innerHTML = `<div class="empty"><div>Asking EuroOilWatch, UKOilWatch, World Oil Monitor, JODI and Our World in Data…</div></div>`;
       return;
     }
     if (report.err) {
@@ -177,16 +238,17 @@ export function oil(opts) {
     mapBox.style.display = side.style.display = tanks.style.display = "";
     const r = report.ok;
     const list = items(r, scope);
-    sel[scope] = Math.min(sel[scope], Math.max(0, list.length - 1));
-    const picked = list[sel[scope]] || "";
-    f.sub.textContent = scope === "world" ? "strategic reserves around the world" : "days of fuel in stock, Europe";
+    if (!chosen[scope] || (!list.includes(chosen[scope]) && !world.some((s) => s.code === chosen[scope]))) chosen[scope] = list[0] || "";
+    const picked = chosen[scope];
+    f.sub.textContent = SCOPE_SUB[scope];
+    f.body.dataset.scope = scope;
     paintHead(head, r, scope);
     const key = `${scope}|${mapBox.clientWidth}x${mapBox.clientHeight}`;
     if (rebuild || key !== mapKey) {
       mapKey = key;
       buildMap(svg, mapBox, r, scope, pick, tip);
     }
-    markMap(svg, r, scope, picked);
+    markMap(svg, r, scope, picked, mapBox);
     paintSide(side, r, scope, picked);
     paintTanks(tanks, r, scope, list, picked, pick);
     foot.innerHTML = r.problems.length
@@ -200,10 +262,24 @@ export function oil(opts) {
 }
 
 function paintHead(head, r, scope) {
-  if (scope === "world") {
-    const total = r.reserves.reduce((a, x) => a + x.mbbl, 0);
-    head.innerHTML = `<span class="oil-legend"><i style="background:${SIGNAL}"></i>bubble: size of the reserve</span>
-      <span class="oil-kpi"><b class="num">${amount(total)}</b> million barrels held by ${r.reserves.length} governments</span>`;
+  if (scope !== "europe") {
+    const col = SCOPE_COLOR[scope];
+    const list = items(r, scope).filter((c) => figure(r, scope, c) != null);
+    const total = list.reduce((a, c) => a + figure(r, scope, c), 0);
+    const legend = {
+      reserves: "bubble: size of the reserve",
+      stocks: "bubble: crude and fuels in storage",
+      ground: "shade: oil in the ground",
+    }[scope];
+    const kpi = {
+      reserves: `million barrels held by ${list.length} governments`,
+      stocks: `million barrels in storage in ${list.length} countries`,
+      ground: `million barrels proved in ${list.length} countries`,
+    }[scope];
+    // A scale from none to the most, so the shades read as amounts.
+    const ramp = `<span class="oil-ramp" style="--c:${col}"><span class="num">0</span><i></i><span class="num">${short(top(r, scope))}</span></span>`;
+    head.innerHTML = `<span class="oil-legend"><i style="background:${col}"></i>${legend}</span>${ramp}
+      <span class="oil-kpi"><b class="num">${amount(total)}</b> ${kpi}</span>`;
     return;
   }
   const a = r.eu_average;
@@ -217,12 +293,16 @@ function paintHead(head, r, scope) {
 
 // ------------------------------------------------------------------- map
 
+/** A country's fill: by level in Europe; elsewhere a shade that grows
+ * with the figure, and a faint one for countries with only a note. */
 function tint(r, scope, code) {
-  if (scope === "world") {
-    if (reserve(r, code)) return SIGNAL;
+  if (scope === "europe") {
+    const c = country(r, code);
+    return c ? LEVEL[c.level] : null;
   }
-  const c = country(r, code);
-  return c ? LEVEL[c.level] : null;
+  const v = figure(r, scope, code);
+  if (v != null) return mix("#262a33", SCOPE_COLOR[scope], 0.3 + 0.7 * Math.sqrt(v / top(r, scope)));
+  return note(r, code) ? "#3a3f4a" : null;
 }
 
 function buildMap(svg, box, r, scope, pick, tip) {
@@ -256,20 +336,24 @@ function buildMap(svg, box, r, scope, pick, tip) {
     if (!seen) continue;
     const col = tint(r, scope, s.code);
     const style = col ? ` style="--c:${col}"` : "";
-    out += `<path class="oil-land${col ? " has" : ""}" data-code="${s.code}" d="${d}"${style}/>`;
+    const cls = col ? (scope === "europe" ? " has" : " has shade") : "";
+    out += `<path class="oil-land${cls}" data-code="${s.code}" d="${d}"${style}/>`;
   }
-  // Markers: reserve bubbles on the world map, level dots in Europe.
-  const max = Math.max(1, ...r.reserves.map((x) => x.mbbl));
-  const marks = scope === "world" ? r.reserves : r.countries;
+  // Markers: bubbles for reserves and stocks, level dots in Europe; oil in
+  // the ground is the shading itself, with labels on the biggest.
+  const max = top(r, scope);
+  const marks = scope === "europe" ? r.countries : items(r, scope).filter((c) => figure(r, scope, c) != null).map((code) => ({ code, mbbl: figure(r, scope, code) }));
   const labels = [];
-  for (const m of marks) {
+  for (const [n, m] of marks.entries()) {
     const s = world.find((x) => x.code === m.code);
     if (!s) continue;
     const [x, y] = P(...s.marker);
-    if (scope === "world") {
+    if (scope === "ground") {
+      if (n < 25) labels.push({ code: m.code, x, y: y + 4, text: `${m.code} ${short(m.mbbl)}` });
+    } else if (scope !== "europe") {
       const rad = (0.012 + 0.07 * Math.sqrt(m.mbbl / max)) * h;
-      out += `<g class="oil-mark bubble" data-code="${m.code}"><circle cx="${x}" cy="${y}" r="${rad.toFixed(1)}"/><circle class="dot" cx="${x}" cy="${y}" r="2.4"/></g>`;
-      labels.push({ code: m.code, x, y: y - rad - 5, text: `${m.code} ${amount(m.mbbl)}` });
+      out += `<g class="oil-mark bubble" data-code="${m.code}" style="--c:${SCOPE_COLOR[scope]};--d:${(n % 12) * 0.03}s"><circle cx="${x}" cy="${y}" r="${rad.toFixed(1)}"/><circle class="dot" cx="${x}" cy="${y}" r="2.4"/></g>`;
+      if (n < 30) labels.push({ code: m.code, x, y: y - rad - 5, text: `${m.code} ${short(m.mbbl)}` });
     } else {
       out += `<g class="oil-mark" data-code="${m.code}" style="--c:${LEVEL[m.level]}"><circle class="halo" cx="${x}" cy="${y}" r="10"/><circle class="dot" cx="${x}" cy="${y}" r="4"/></g>`;
       labels.push({ code: m.code, x: x + 7, y: y + 4, text: `${m.code} ${days(m.average_days)}${m.average_days == null ? "" : "d"}`, left: true });
@@ -287,16 +371,19 @@ function buildMap(svg, box, r, scope, pick, tip) {
   }
   svg.innerHTML = out;
 
-  const name = (code) => world.find((s) => s.code === code)?.name || code;
   svg.onmousemove = (e) => {
     const code = e.target.closest("[data-code]")?.dataset.code;
     if (!code) return (tip.style.display = "none");
     const c = country(r, code);
     const x = reserve(r, code);
-    let body = `<b>${esc(c?.name || x?.country || name(code))}</b>`;
+    const st = stock(r, code);
+    const pr = proved(r, code);
+    let body = `<b class="oil-tip-name">${flag(code)}${esc(nameOf(r, code))}</b>`;
     if (c) body += `<div><span style="color:${LEVEL[c.level]}">●</span> ${c.average_days == null ? "not reported" : `${c.average_days.toFixed(1)} days of fuel`}</div>`;
-    if (x) body += `<div><span style="color:${SIGNAL}">●</span> ${amount(x.mbbl)} million barrels in reserve</div>`;
-    if (!c && !x) body += `<div class="dim">No figures from these sources</div>`;
+    if (x) body += `<div><span style="color:${SCOPE_COLOR.reserves}">●</span> ${amount(x.mbbl)} M bbl strategic reserve${x.estimated ? " (est.)" : ""}</div>`;
+    if (st) body += `<div><span style="color:${SCOPE_COLOR.stocks}">●</span> ${amount(stockTotal(st))} M bbl in storage</div>`;
+    if (pr) body += `<div><span style="color:${SCOPE_COLOR.ground}">●</span> ${short(pr.mbbl)} M bbl in the ground</div>`;
+    if (!c && !x && !st && !pr) body += `<div class="dim">${note(r, code) ? "Publishes no figures. Click for more." : "No figures from these sources"}</div>`;
     tip.innerHTML = body;
     const b = svg.getBoundingClientRect();
     tip.style.display = "block";
@@ -310,18 +397,28 @@ function buildMap(svg, box, r, scope, pick, tip) {
   };
 }
 
-function markMap(svg, r, scope, picked) {
+function markMap(svg, r, scope, picked, box) {
   svg.querySelectorAll("[data-code]").forEach((n) => n.classList.toggle("on", n.dataset.code === picked));
   // The picked country's label always shows, and its shape draws on top.
   const land = svg.querySelector(`.oil-land[data-code="${picked}"]`);
   if (land) land.parentNode.insertBefore(land, svg.querySelector(".oil-mark"));
   svg.querySelectorAll(".oil-mark.on, .oil-label.on").forEach((n) => n.parentNode.appendChild(n));
+  // The picked country's flag, pinned in the map's corner.
+  let badge = box.querySelector(".oil-badge");
+  if (!badge) {
+    badge = document.createElement("div");
+    badge.className = "oil-badge";
+    box.appendChild(badge);
+  }
+  const v = scope === "europe" ? country(r, picked)?.average_days : figure(r, scope, picked);
+  const unit = scope === "europe" ? (v == null ? "" : " days") : v == null ? "" : " M bbl";
+  badge.innerHTML = picked ? `${flag(picked, "flag big")}<div><b>${esc(nameOf(r, picked))}</b><span class="num">${v == null ? "–" : scope === "europe" ? v.toFixed(0) : short(v)}${unit}</span></div>` : "";
 }
 
 // ----------------------------------------------------------------- tanks
 
-/** A tank: a glass cylinder with oil filled to `fill`, a dashed line at
- * `line`, the label under it. */
+/** A tank: a glass cylinder with oil filled to `fill`, a gently moving
+ * surface, a dashed line at `line`. */
 function tankSvg(id, fill, line, col, on) {
   const W = 56;
   const H = 120;
@@ -333,14 +430,33 @@ function tankSvg(id, fill, line, col, on) {
   const body = bot - top;
   const level = bot - body * Math.max(0, Math.min(1, fill));
   const shell = (t, b) => `M${x},${t} L${x},${b} A${w / 2},${ry} 0 0 0 ${x + w},${b} L${x + w},${t} A${w / 2},${ry} 0 0 1 ${x},${t} Z`;
+  // Two waves, one behind the other, slide across: oil, not paint. Each
+  // is a few periods wide and moves by one period, so the loop is seamless.
+  const P = w / 2;
+  const wave = (amp, y) => {
+    let d = `M${x - 2 * P},${y}`;
+    for (let k = -2; k < 3; k++) {
+      const x0 = x + k * P;
+      d += ` Q${x0 + P / 4},${y - amp} ${x0 + P / 2},${y} T${x0 + P},${y}`;
+    }
+    return d + ` L${x + 3 * P},${bot + ry + 1} L${x - 2 * P},${bot + ry + 1} Z`;
+  };
   const lineY = line == null ? null : bot - body * line;
-  return `<svg viewBox="0 0 ${W} ${H}" class="tank${on ? " on" : ""}" style="--c:${col}">
+  const oil = fill > 0
+    ? `<g clip-path="url(#c${id})"><g class="t-oil">
+        <path class="t-wave back" d="${wave(2.2, level - 1)}" fill="${mix(col, "#000000", 0.35)}"/>
+        <path class="t-wave" d="${wave(1.8, level)}" fill="url(#g${id})"/>
+        <path class="t-shine" d="M${x + w * 0.2},${level + 6} L${x + w * 0.2},${bot}" />
+      </g></g>`
+    : "";
+  return `<svg viewBox="0 0 ${W} ${H}" class="tank${on ? " on" : ""}" style="--c:${col};--p:${P}px">
     <defs>
-      <linearGradient id="g${id}" x1="0" x2="1"><stop offset="0" stop-color="${col}" stop-opacity=".55"/><stop offset=".38" stop-color="${col}"/><stop offset="1" stop-color="${col}" stop-opacity=".45"/></linearGradient>
+      <linearGradient id="g${id}" x1="0" x2="1"><stop offset="0" stop-color="${col}" stop-opacity=".6"/><stop offset=".38" stop-color="${col}"/><stop offset="1" stop-color="${col}" stop-opacity=".5"/></linearGradient>
       <linearGradient id="s${id}" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".02"/><stop offset=".3" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity=".01"/></linearGradient>
+      <clipPath id="c${id}"><path d="${shell(top, bot)}"/></clipPath>
     </defs>
     <path class="t-shell" d="${shell(top, bot)}"/>
-    ${fill > 0 ? `<path class="t-oil" d="${shell(level, bot)}" fill="url(#g${id})"/><ellipse class="t-surface" cx="${x + w / 2}" cy="${level}" rx="${w / 2}" ry="${ry}"/>` : ""}
+    ${oil}
     ${lineY != null ? `<line class="t-ref" x1="${x + 3}" x2="${x + w - 3}" y1="${lineY}" y2="${lineY}"/>` : ""}
     <path class="t-glass" d="${shell(top, bot)}" fill="url(#s${id})"/>
     <ellipse class="t-lid" cx="${x + w / 2}" cy="${top}" rx="${w / 2}" ry="${ry}"/>
@@ -348,17 +464,16 @@ function tankSvg(id, fill, line, col, on) {
 }
 
 function tankOf(r, scope, code) {
-  const x = reserve(r, code);
-  if (scope === "world" && x) {
-    const max = Math.max(1, ...r.reserves.map((y) => y.mbbl));
-    return { fill: x.mbbl / max, line: null, col: SIGNAL, label: code, value: x.mbbl >= 1000 ? `${(x.mbbl / 1000).toFixed(2)}bn` : `${amount(x.mbbl)}M` };
+  if (scope !== "europe") {
+    const v = figure(r, scope, code);
+    const col = v == null ? LEVEL.unknown : SCOPE_COLOR[scope];
+    return { fill: v == null ? 0 : v / top(r, scope), line: null, col, value: v == null ? "–" : short(v) };
   }
   const c = country(r, code);
   return {
     fill: c?.average_days != null ? c.average_days / FULL_DAYS : 0,
     line: REFERENCE / FULL_DAYS,
     col: LEVEL[c?.level || "unknown"],
-    label: code,
     value: c?.average_days != null ? `${c.average_days.toFixed(0)}d` : "–",
   };
 }
@@ -370,9 +485,9 @@ function paintTanks(host, r, scope, list, picked, pick) {
     host.innerHTML = list
       .map((code, i) => {
         const t = tankOf(r, scope, code);
-        return `<button class="tank-cell" data-code="${code}" title="${esc(country(r, code)?.name || reserve(r, code)?.country || code)}">
+        return `<button class="tank-cell" data-code="${code}" title="${esc(nameOf(r, code))}" style="--i:${Math.min(i, 30)}">
           ${tankSvg(`${scope}${i}`, t.fill, t.line, t.col, false)}
-          <span class="t-code">${esc(t.label)}</span><span class="t-val num" style="color:${t.col}">${esc(t.value)}</span></button>`;
+          <span class="t-code">${flag(code, "flag sm")}${esc(code)}</span><span class="t-val num" style="color:${t.col}">${esc(t.value)}</span></button>`;
       })
       .join("");
     host.querySelectorAll(".tank-cell").forEach((b) => (b.onclick = () => pick(b.dataset.code)));
@@ -391,44 +506,84 @@ function gauge(share, line, col) {
   return `<div class="oil-gauge"><i style="width:${pct}%;--c:${col}"></i>${line != null ? `<b style="left:${line * 100}%"></b>` : ""}</div>`;
 }
 
-function spark(points, w = 300, h = 70) {
+let sparkId = 0;
+/** A line with a soft fill under it. `scale` turns values into million
+ * barrels (JODI's figures are thousands). */
+function spark(points, col = SIGNAL, scale = 1, w = 300, h = 70) {
   if (points.length < 2) return "";
-  const vals = points.map((p) => p[1]);
+  const vals = points.map((p) => p[1] * scale);
+  const id = `sp${++sparkId}`;
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
   const span = hi - lo || 1;
   const xy = vals.map((v, i) => [(i / (vals.length - 1)) * w, h - 4 - ((v - lo) / span) * (h - 8)]);
   const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
   return `<svg class="oil-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <defs><linearGradient id="sprfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${SIGNAL}" stop-opacity=".35"/><stop offset="1" stop-color="${SIGNAL}" stop-opacity="0"/></linearGradient></defs>
-    <path d="${line}L${w},${h}L0,${h}Z" fill="url(#sprfill)"/><path d="${line}" fill="none" stroke="${SIGNAL}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
+    <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+    <path d="${line}L${w},${h}L0,${h}Z" fill="url(#${id})"/><path class="oil-spark-line" d="${line}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
     <div class="oil-axis num"><span>${esc(points[0][0].slice(0, 4))}</span><span>${amount(lo)}–${amount(hi)} M bbl</span><span>${esc(points[points.length - 1][0])}</span></div>`;
+}
+
+function rank(r, scope, code) {
+  const i = items(r, scope).filter((c) => figure(r, scope, c) != null).indexOf(code);
+  return i < 0 ? "" : ` · <b class="num">#${i + 1}</b> in the world`;
+}
+
+function europeCard(c) {
+  let h = `<div class="oil-big"><b class="num" style="color:${LEVEL[c.level]}">${c.average_days == null ? "–" : c.average_days.toFixed(1)}</b> days of fuel on average</div>
+    <div class="dim">${esc(c.period)} · ${esc(c.source.split(" Table")[0].split(" nrg_")[0])}</div><div class="oil-fuels">`;
+  for (const fu of c.fuels) {
+    h += `<div class="oil-fuel"><span>${esc(fu.label)}</span>${gauge(fu.days == null ? 0 : fu.days / FULL_DAYS, REFERENCE / FULL_DAYS, LEVEL[fu.level])}<span class="num" style="color:${LEVEL[fu.level]}">${fu.days == null ? "–" : fu.days.toFixed(0) + "d"}</span></div>`;
+    if (fu.stock_kt != null && fu.use_kt != null) h += `<div class="oil-sub num">${amount(fu.stock_kt)} kt held · ${amount(fu.use_kt)} kt a month</div>`;
+  }
+  return h + `</div><div class="oil-note">┆ ${c.code === "GB" ? "90 days: the IEA reference line, not the UK's legal test" : "90 days: the EU's minimum stock"}</div>`;
+}
+
+function reserveCard(r, x) {
+  return `<h4><i class="oil-dot" style="--c:${SCOPE_COLOR.reserves}"></i>Strategic reserve</h4>
+    <div class="oil-big"><b class="num">${amount(x.mbbl)}</b> million barrels${x.days_imports != null ? ` · <b class="num">${x.days_imports.toFixed(0)}</b> days of imports` : ""}${rank(r, "reserves", x.code)}</div>
+    ${gauge(x.mbbl / top(r, "reserves"), null, SCOPE_COLOR.reserves)}
+    <div class="dim">${esc(x.holder)}</div>
+    <div class="dim">${esc(x.as_of)} · ${esc(x.source)}${x.estimated ? " · estimate" : ""}</div>
+    ${x.note ? `<div class="oil-sub">${esc(x.note)}</div>` : ""}`;
+}
+
+function stockCard(r, x) {
+  const total = stockTotal(x);
+  const col = SCOPE_COLOR.stocks;
+  const part = (label, v) => `<div class="oil-fuel"><span>${label}</span>${gauge(v == null ? 0 : v / 1000 / Math.max(total, 1e-9), null, col)}<span class="num">${v == null ? "–" : amount(v / 1000)}</span></div>`;
+  const h = x.history || [];
+  const change = h.length > 1 && h[0][1] > 0 ? (h[h.length - 1][1] / h[0][1] - 1) * 100 : null;
+  return `<h4><i class="oil-dot" style="--c:${col}"></i>Oil in storage <span class="dim">crude and fuels, million barrels</span></h4>
+    <div class="oil-big"><b class="num">${amount(total)}</b> million barrels${rank(r, "stocks", x.code)}</div>
+    <div class="oil-fuels">${part("Crude", x.crude_kbbl)}${part("Fuels", x.products_kbbl)}</div>
+    ${h.length > 2 ? `${spark(h, col, 1 / 1000)}${change != null ? `<div class="oil-sub">${change >= 0 ? `<span class="up">▲${change.toFixed(1)}%</span>` : `<span class="down">▼${(-change).toFixed(1)}%</span>`} over ${h.length} months</div>` : ""}` : ""}
+    <div class="dim">${esc(x.month)} · JODI-Oil World Database${x.crude_kbbl == null ? " · crude not reported" : ""}</div>`;
+}
+
+function groundCard(r, x) {
+  const col = SCOPE_COLOR.ground;
+  return `<h4><i class="oil-dot" style="--c:${col}"></i>In the ground <span class="dim">proved reserves</span></h4>
+    <div class="oil-big"><b class="num">${amount(x.mbbl)}</b> million barrels${rank(r, "ground", x.code)}</div>
+    ${gauge(x.mbbl / top(r, "ground"), null, col)}
+    <div class="dim">${x.year} · US EIA via Our World in Data (CC BY 4.0)</div>`;
 }
 
 function paintSide(side, r, scope, picked) {
   const c = country(r, picked);
-  const x = reserve(r, picked);
-  const name = c?.name || x?.country || world.find((s) => s.code === picked)?.name || picked;
-  let h = `<div class="oil-title"><span>${esc(name)}</span>${c ? `<span class="oil-level" style="--c:${LEVEL[c.level]}">${LEVEL_NAME[c.level]}</span>` : ""}</div>`;
-  if (c) {
-    h += `<div class="oil-big"><b class="num" style="color:${LEVEL[c.level]}">${c.average_days == null ? "–" : c.average_days.toFixed(1)}</b> days of fuel on average</div>
-      <div class="dim">${esc(c.period)} · ${esc(c.source.split(" Table")[0].split(" nrg_")[0])}</div><div class="oil-fuels">`;
-    for (const fu of c.fuels) {
-      h += `<div class="oil-fuel"><span>${esc(fu.label)}</span>${gauge(fu.days == null ? 0 : fu.days / FULL_DAYS, REFERENCE / FULL_DAYS, LEVEL[fu.level])}<span class="num" style="color:${LEVEL[fu.level]}">${fu.days == null ? "–" : fu.days.toFixed(0) + "d"}</span></div>`;
-      if (fu.stock_kt != null && fu.use_kt != null) h += `<div class="oil-sub num">${amount(fu.stock_kt)} kt held · ${amount(fu.use_kt)} kt a month</div>`;
-    }
-    h += `</div><div class="oil-note">┆ ${c.code === "GB" ? "90 days: the IEA reference line, not the UK's legal test" : "90 days: the EU's minimum stock"}</div>`;
-  }
-  if (x) {
-    const max = Math.max(1, ...r.reserves.map((y) => y.mbbl));
-    h += `<h4>Strategic reserve</h4>
-      <div class="oil-big"><b class="num">${amount(x.mbbl)}</b> million barrels${x.days_imports != null ? ` · <b class="num">${x.days_imports.toFixed(0)}</b> days of imports` : ""}</div>
-      ${gauge(x.mbbl / max, null, SIGNAL)}
-      <div class="dim">${esc(x.holder)}</div>
-      <div class="dim">${esc(x.as_of)} · ${esc(x.source)}${x.estimated ? " · estimate" : ""}</div>
-      ${x.note ? `<div class="oil-sub">${esc(x.note)}</div>` : ""}`;
-  }
-  if ((scope === "world" || picked === "US") && r.us) {
+  let h = `<div class="oil-title">${flag(picked, "flag big")}<span>${esc(nameOf(r, picked))}</span>${c ? `<span class="oil-level" style="--c:${LEVEL[c.level]}">${LEVEL_NAME[c.level]}</span>` : ""}</div>`;
+  // Everything known about the country, this map's figure first.
+  const parts = {
+    europe: () => (c ? europeCard(c) : ""),
+    reserves: () => (reserve(r, picked) ? reserveCard(r, reserve(r, picked)) : ""),
+    stocks: () => (stock(r, picked) ? stockCard(r, stock(r, picked)) : ""),
+    ground: () => (proved(r, picked) ? groundCard(r, proved(r, picked)) : ""),
+  };
+  for (const p of [scope, ...SCOPES.filter((s) => s !== scope)]) h += parts[p]();
+  const n = note(r, picked);
+  if (n) h += `<div class="oil-callout">${esc(n.text)}</div>`;
+  if (!knows(r, picked)) h += `<div class="dim" style="margin-top:8px">No figures for this country from these sources.</div>`;
+  if (picked === "US" && r.us) {
     const us = r.us;
     const last = us.spr[us.spr.length - 1];
     h += `<h4>United States · Strategic Petroleum Reserve</h4>`;
@@ -444,7 +599,7 @@ function paintSide(side, r, scope, picked) {
       }
       h += `</table>`;
     }
-  } else if (r.hub) {
+  } else if (scope === "europe" && r.hub) {
     h += `<h4>ARA hub stocks <span class="dim">week to ${esc(r.hub.week_ending)}</span></h4>
       <div class="dim">Amsterdam–Rotterdam–Antwerp, Europe's main storage hub</div><table class="oil-table">`;
     for (const s of r.hub.stocks) {
