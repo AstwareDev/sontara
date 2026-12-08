@@ -4,7 +4,7 @@
 // Company the first watched stock when it is a coin).
 
 import { icon } from "./icons.js";
-import { isCrypto, setView, state, sub, toast } from "./store.js";
+import { isCrypto, setView, state, sub } from "./store.js";
 
 export const DOCK = [
   { key: "F1", name: "Dashboard", view: "dashboard", icon: "dashboard" },
@@ -12,7 +12,7 @@ export const DOCK = [
   { key: "F3", name: "Company", view: "company", icon: "company", stock: true },
   { key: "F4", name: "Energy", view: "oil", icon: "oil" },
   { key: "F5", name: "Crypto", view: "book", icon: "coin", crypto: true },
-  { key: "F6", name: "Supply", view: null, icon: "supply" },
+  { key: "F6", name: "Supply", view: "supply", icon: "supply", stock: true },
   { key: "F7", name: "News", view: "news", icon: "news" },
 ];
 
@@ -27,13 +27,10 @@ function current() {
 export function go(key) {
   const d = DOCK.find((x) => x.key === key);
   if (!d) return false;
-  if (!d.view) {
-    toast("The supply chain map is in the terminal app for now (F6 there).", false);
-    return true;
-  }
   let symbol = state.symbol;
   if (d.crypto && !isCrypto(symbol)) symbol = "BTC";
-  // Company pages are for stocks: from a coin, open the first stock watched.
+  // Company pages and supply chains are for stocks: from a coin, open the
+  // first stock watched.
   if (d.stock && isCrypto(symbol)) symbol = state.watchlist.find((s) => !isCrypto(s)) || "AAPL";
   setView(d.view, symbol);
   return true;
@@ -44,7 +41,7 @@ export function dock() {
   bar.className = "dock";
   bar.setAttribute("aria-label", "Views");
   bar.innerHTML = DOCK.map(
-    (d) => `<button class="dock-item${d.view ? "" : " later"}" data-key="${d.key}" title="${d.name} (${d.key})">
+    (d) => `<button class="dock-item" data-key="${d.key}" title="${d.name} (${d.key})">
       ${icon(d.icon)}<span class="dock-name">${d.name}</span></button>`,
   ).join("");
   bar.querySelectorAll(".dock-item").forEach((b) => (b.onclick = () => go(b.dataset.key)));

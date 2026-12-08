@@ -129,7 +129,7 @@ function views() {
   const now = state.tabs[state.active]?.view;
   const about = {
     F1: "every panel", F2: "the price chart, full size", F3: "sales, profit, cash, valuation", F4: "oil stocks and reserves, with tanks",
-    F5: "order book and trades from the exchanges", F6: "suppliers and customers (terminal app)", F7: "headlines",
+    F5: "order book and trades from the exchanges", F6: "suppliers and customers, on a map", F7: "headlines",
   };
   return DOCK.map((d) => ({
     group: "Views", cat: "views", icon: d.icon, label: d.name, cap: about[d.key], key: d.key,
@@ -217,7 +217,7 @@ function energy() {
 
 function panels() {
   const g = "Panels";
-  return [["chart", "Chart"], ["book", "Order book"], ["trades", "Trades"], ["news", "News"], ["stats", "Key stats"], ["company", "Company and Graham value"], ["watchlist", "Watchlist"], ["movers", "Movers"], ["portfolio", "Portfolio"]].flatMap(([p, name]) => [
+  return [["chart", "Chart"], ["book", "Order book"], ["trades", "Trades"], ["news", "News"], ["stats", "Key stats"], ["company", "Company and Graham value"], ["watchlist", "Watchlist"], ["movers", "Movers"], ["portfolio", "Portfolio"], ["supply", "Supply chain map"]].flatMap(([p, name]) => [
     { group: g, cat: "views", icon: p === "trades" ? "trades" : p, label: `${name} tab`, words: `open panel ${p}`, run: () => openView(p) },
     { group: g, cat: "views", icon: "popout", label: `${name} in a new window`, words: `pop ${p}`, run: () => popWindow(p) },
   ]);

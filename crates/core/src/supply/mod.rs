@@ -553,6 +553,149 @@ pub fn merge(curated: Vec<Edge>, peers: &[Peer], root: &str, upstream: bool) -> 
     merge_edges(curated, extra)
 }
 
+/// How many steps the tree view walks up and down the chain.
+pub const TREE_DEPTH: usize = 5;
+
+/// What a source said when asked about a company, for the map's footer.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SourceNote {
+    /// "Curated map", "Annual report", "Finnhub".
+    pub name: &'static str,
+    /// "ok", "error", "waiting" or "off".
+    pub state: &'static str,
+    pub text: String,
+    /// Where to read it at the source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// One confidence level as the legend shows it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Mark {
+    pub key: Confidence,
+    pub glyph: &'static str,
+    pub label: &'static str,
+    pub explain: &'static str,
+}
+
+/// Everything the desktop map needs about one company: both sides, the
+/// tree several steps out, and what each source said.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Chain {
+    pub root: Company,
+    /// The company is in the curated map (not only filings or Finnhub).
+    pub curated: bool,
+    /// When the curated map was last checked (YYYY-MM).
+    pub as_of: String,
+    pub suppliers: Vec<Edge>,
+    pub customers: Vec<Edge>,
+    pub tree_up: Vec<TreeRow>,
+    pub tree_down: Vec<TreeRow>,
+    pub sources: Vec<SourceNote>,
+    pub legend: Vec<Mark>,
+}
+
+impl Chain {
+    /// Puts together a company's chain from the curated map and, when they
+    /// have answered, its own annual report and Finnhub's lists. `name` is
+    /// used for a company the curated map doesn't know.
+    pub fn build(
+        graph: &Graph,
+        root: &str,
+        name: &str,
+        filing: Option<&Result<crate::data::edgar::Filing, String>>,
+        peers: Option<&Result<Vec<Peer>, String>>,
+    ) -> Chain {
+        let curated = graph.company(root).cloned();
+        let side = |upstream: bool| {
+            let mut edges = graph.edges(root, upstream);
+            if let Some(Ok(f)) = filing {
+                edges = merge_edges(edges, filing_edges(graph, root, f, upstream));
+            }
+            if let Some(Ok(p)) = peers {
+                edges = merge(edges, p, root, upstream);
+            }
+            edges
+        };
+        let suppliers = side(true);
+        let customers = side(false);
+        // The tree uses every source for the centre company, and the
+        // curated map further out (other companies' filings aren't read).
+        let edges = |id: &str, up: bool| {
+            if id == root { if up { suppliers.clone() } else { customers.clone() } } else { graph.edges(id, up) }
+        };
+        let tree_up = tree(root, true, TREE_DEPTH, &edges);
+        let tree_down = tree(root, false, TREE_DEPTH, &edges);
+
+        let mut sources = vec![SourceNote {
+            name: "Curated map",
+            state: if curated.is_some() { "ok" } else { "off" },
+            text: match &curated {
+                Some(_) => {
+                    let n = graph.links.iter().filter(|l| l.from == root || l.to == root).count();
+                    format!("{n} checked links, as of {}", graph.as_of)
+                }
+                None => "Not in the curated map yet".into(),
+            },
+            url: None,
+        }];
+        let quoted = curated.as_ref().is_none_or(|c| c.quote.is_some());
+        sources.push(match (filing, quoted) {
+            (_, false) => SourceNote {
+                name: "Annual report",
+                state: "off",
+                text: "No US listing, so no SEC filings".into(),
+                url: None,
+            },
+            (None, _) => SourceNote {
+                name: "Annual report",
+                state: "waiting",
+                text: "Reading the latest 10-K from SEC EDGAR…".into(),
+                url: None,
+            },
+            (Some(Ok(f)), _) => SourceNote {
+                name: "Annual report",
+                state: "ok",
+                text: format!("{} filed {}: {} quoted sentences", f.form, f.date, f.findings.len()),
+                url: Some(f.url.clone()),
+            },
+            (Some(Err(e)), _) => SourceNote { name: "Annual report", state: "error", text: e.clone(), url: None },
+        });
+        sources.push(match (peers, quoted) {
+            (_, false) => SourceNote { name: "Finnhub", state: "off", text: "No US listing".into(), url: None },
+            (None, _) => SourceNote {
+                name: "Finnhub",
+                state: "waiting",
+                text: "Asking Finnhub for supplier lists…".into(),
+                url: None,
+            },
+            (Some(Ok(p)), _) => SourceNote {
+                name: "Finnhub",
+                state: "ok",
+                text: format!("{} companies listed (automatic, not checked)", p.len()),
+                url: None,
+            },
+            (Some(Err(e)), _) => SourceNote { name: "Finnhub", state: "off", text: e.clone(), url: None },
+        });
+
+        let root_company = curated.clone().unwrap_or_else(|| Company::bare(root, name, ""));
+        Chain {
+            root: root_company,
+            curated: curated.is_some(),
+            as_of: graph.as_of.clone(),
+            suppliers,
+            customers,
+            tree_up,
+            tree_down,
+            sources,
+            legend: Confidence::ALL
+                .iter()
+                .map(|&c| Mark { key: c, glyph: c.glyph(), label: c.label(), explain: c.explain() })
+                .collect(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -676,5 +819,22 @@ mod tests {
         assert_eq!(cohr.link.confidence, Confidence::Finnhub);
         assert_eq!(up.last().unwrap().other.id, "ZZOP", "unchecked data ranks last");
         assert_eq!(cohr.other.role, "Optics · US");
+    }
+
+    #[test]
+    fn a_chain_has_both_sides_and_says_where_it_came_from() {
+        let g = Graph::curated();
+        let c = Chain::build(g, "NVDA", "", None, Some(&Err("paid plan".into())));
+        assert!(c.curated && c.root.name.contains("NVIDIA"));
+        assert_eq!(c.suppliers[0].other.id, "TSM");
+        assert!(!c.customers.is_empty() && !c.tree_up.is_empty() && !c.tree_down.is_empty());
+        assert_eq!(c.sources[1].state, "waiting");
+        assert_eq!(c.sources[2].state, "off");
+        assert_eq!(c.legend.len(), 6);
+        // A company we don't know still gets a card, named from the profile.
+        let u = Chain::build(g, "ZZZZ", "Zed Corp", None, None);
+        assert!(!u.curated && u.root.name == "Zed Corp" && u.suppliers.is_empty());
+        let json = serde_json::to_value(&c).unwrap();
+        assert_eq!(json["suppliers"][0]["link"]["confidence"], "filed");
     }
 }
