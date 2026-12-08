@@ -222,8 +222,14 @@ pub fn watch_move(shared: State<'_, Shared>, symbol: String, to: usize) -> Res<V
 
 #[tauri::command]
 pub fn set_studies(shared: State<'_, Shared>, studies: Vec<String>) -> Res<()> {
-    lock(&shared.config).studies =
-        studies.iter().filter_map(|s| Study::parse(s)).map(|s| s.key().to_string()).collect();
+    let mut config = lock(&shared.config);
+    // The terminal's "Graham line off" setting lives in the same list.
+    let graham_off = config.studies.iter().any(|k| k == "graham-off");
+    config.studies = studies.iter().filter_map(|s| Study::parse(s)).map(|s| s.key().to_string()).collect();
+    if graham_off {
+        config.studies.push("graham-off".into());
+    }
+    drop(config);
     save_config(&shared)
 }
 

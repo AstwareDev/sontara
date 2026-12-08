@@ -108,7 +108,30 @@ function sma(c, n) {
   });
 }
 
+/** Prices in a chart from the real code (demo-chart.js), scaled to `k`. */
+function scaled(src, k) {
+  const p = (v) => (v == null ? v : v * k);
+  const marks = Object.fromEntries(Object.entries(src.theories).map(([key, ms]) => [key, ms.map((m) =>
+    m.kind === "Area" ? { ...m, top: m.top.map(p), bottom: m.bottom.map(p) } : { ...m, y0: p(m.y0), y1: p(m.y1) })]));
+  return {
+    ...src,
+    candles: src.candles.map((c) => ({ ...c, o: p(c.o), h: p(c.h), l: p(c.l), c: p(c.c) })),
+    sma_fast: src.sma_fast.map(p),
+    sma_slow: src.sma_slow.map(p),
+    bands: src.bands.map((b) => b && { lower: p(b.lower), mid: p(b.mid), upper: p(b.upper) }),
+    boxes: src.boxes.map((b) => ({ ...b, top: p(b.top), bottom: p(b.bottom) })),
+    outlook: src.outlook && { ...src.outlook, boxes: src.outlook.boxes.map((b) => ({ ...b, top: p(b.top), bottom: p(b.bottom) })) },
+    theories: marks,
+  };
+}
+
 function chart(symbol, range) {
+  // Daily stock charts come from the real studies code.
+  if ((range === "1y" || range === "6m") && !isCrypto(symbol) && DEMO_CHART) {
+    const d = scaled(DEMO_CHART, price(symbol) / 231.4);
+    const start = range === "6m" ? d.candles.length - 126 : d.start;
+    return { ...d, start, symbol, range, source: "Demo (made-up prices)", signals: symbol === "AAPL" && range === "1y" ? d.signals : [] };
+  }
   const c = candles(symbol, range);
   const mid = sma(c, 20);
   const bands = mid.map((m, i) => {
@@ -136,6 +159,8 @@ function chart(symbol, range) {
 }
 
 const later = (ms, fn) => setTimeout(fn, ms);
+let DEMO_CHART = null;
+import("./demo-chart.js").then((m) => (DEMO_CHART = m.CHART)).catch(() => {});
 
 export const demo = {
   on(ev, fn) {

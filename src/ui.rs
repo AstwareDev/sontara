@@ -51,6 +51,12 @@ pub(crate) struct Theme {
     box_fill: Color,
     vol_up: Color,
     vol_down: Color,
+    /// Fibonacci lines, the trend channel, the expected-range cone and
+    /// Graham's value on the chart.
+    fib: Color,
+    channel: Color,
+    cone: Color,
+    graham: Color,
     /// Inside the panels (cards). Flashes and glows fade from this.
     bg: Color,
     /// Around the panels: the window itself, the top bar and the footer.
@@ -92,6 +98,10 @@ fn theme(name: &str) -> Theme {
             box_fill: Color::Rgb(238, 236, 252),
             vol_up: Color::Rgb(178, 216, 196),
             vol_down: Color::Rgb(236, 188, 184),
+            fib: Color::Rgb(168, 116, 18),
+            channel: Color::Rgb(84, 86, 96),
+            cone: Color::Rgb(104, 116, 156),
+            graham: SIGNAL_DAY,
             bg: Color::Rgb(255, 255, 255),
             window: Color::Rgb(244, 243, 239),
             raised: Color::Rgb(236, 234, 229),
@@ -119,6 +129,10 @@ fn theme(name: &str) -> Theme {
             box_fill: Color::Rgb(24, 26, 46),
             vol_up: Color::Rgb(24, 72, 52),
             vol_down: Color::Rgb(92, 38, 42),
+            fib: Color::Rgb(226, 182, 96),
+            channel: Color::Rgb(196, 198, 206),
+            cone: Color::Rgb(134, 146, 190),
+            graham: SIGNAL,
             bg: Color::Rgb(15, 17, 20),
             window: Color::Rgb(8, 9, 11),
             raised: Color::Rgb(31, 35, 43),
@@ -808,13 +822,20 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let daily = matches!(app.range, Range::Month6 | Range::Year1 | Range::Year5);
     let ma = app.study_on(Study::Averages) && daily;
     let boxes_on = app.study_on(Study::Boxes) && daily;
+    let graham = app.study_on_graham().then(|| app.graham_value()).flatten();
     let legend = |on: bool, text: &'static str, color: Color| on.then(|| Span::styled(text, Style::new().fg(color)));
     spans.extend(
         [
+            legend(graham.is_some(), "  ┄ Graham", t.graham),
             legend(ma, "  ━ 50", t.ma_fast),
             legend(ma, " ━ 200", t.ma_slow),
             legend(app.study_on(Study::Bands), "  ━ bands", t.band),
-            legend(boxes_on, "  ▢ box", t.boxes),
+            legend(boxes_on, "  ▢ box ⬚ next", t.boxes),
+            legend(app.study_on(Study::Levels), "  ━ levels", t.up),
+            legend(app.study_on(Study::Fib), "  ┅ fib", t.fib),
+            legend(app.study_on(Study::Cloud), "  ▒ cloud", t.up),
+            legend(app.study_on(Study::Channel), "  ╱ trend", t.channel),
+            legend(app.study_on(Study::Cone), "  ◁ range", t.cone),
             legend(
                 !daily && (app.study_on(Study::Averages) || app.study_on(Study::Boxes)),
                 "  boxes and averages: 6m, 1y, 5y",
@@ -839,6 +860,39 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         Vec::new()
     };
     let n = candles.len();
+    // Room after today for what's projected: about a sixth of the chart.
+    // When bars share columns, at least a dozen or so columns, so it reads.
+    let ahead = (n / 6).clamp(5, 40).max(per * 16);
+    let mut future = 0;
+    let projected: Vec<studies::Projected> = if boxes_on {
+        let full = studies::darvas(&all);
+        studies::outlook(&all, &full)
+            .map(|o| o.boxes)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|b| b.end >= from)
+            .map(|b| studies::Projected { start: b.start.max(from) - from, end: b.end - from, ..b })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for b in &projected {
+        future = future.max((b.end + 1).saturating_sub(n));
+    }
+    let mut marks = Vec::new();
+    for s in Study::ALL {
+        if let Some(th) = s.theory().filter(|_| app.study_on(s)) {
+            let mut m = th.marks(&all, from, ahead);
+            m.iter_mut().for_each(|m| m.shift(from as f64));
+            marks.extend(m);
+            future = future.max(match th {
+                crate::theories::Theory::Cloud => crate::theories::CLOUD_AHEAD,
+                crate::theories::Theory::Levels | crate::theories::Theory::Fib => 0,
+                _ => ahead,
+            });
+        }
+    }
+    let future = future.min(n);
     let x_labels = [0, n / 2, n - 1].into_iter().map(|i| (i, time_label(candles[i].t, app.range))).collect();
     let data = candles::ChartData {
         candles,
@@ -847,6 +901,10 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         ma_slow: slow.as_deref(),
         bands: bands.as_deref(),
         boxes: &boxes,
+        projected: &projected,
+        marks: &marks,
+        graham,
+        future,
         x_labels,
         price_label: format_price,
         reveal: 1.0,
@@ -863,6 +921,11 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         band: t.band,
         vol_up: t.vol_up,
         vol_down: t.vol_down,
+        fib: t.fib,
+        channel: t.channel,
+        cone: t.cone,
+        graham: t.graham,
+        paper: t.bg,
     };
     candles::render(&data, &colors, plot, f.buffer_mut(), Some(&app.gfx));
 }
@@ -953,7 +1016,15 @@ fn draw_stats(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     match shown_candles(app, Range::Year1) {
         Some(c) => {
             let when = |i: usize| time_label(c[i].t, Range::Year1);
-            for s in studies::signals(&c, when) {
+            // Darvas and its next box first, then Graham's value, then the
+            // rest, so the most used readings show in a small panel.
+            let mut all = studies::signals(&c, when);
+            if let Some(g) = app.graham_value() {
+                let at = all.iter().position(|s| s.name == "Trend").unwrap_or(all.len());
+                all.splice(at..at, crate::valuation::signal(&c, g, when));
+            }
+            all.extend(crate::theories::signals(&c));
+            for s in all {
                 let color = match s.tone {
                     Tone::Good => t.up,
                     Tone::Bad => t.down,

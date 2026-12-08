@@ -1,8 +1,9 @@
 //! Sontara's core: everything that is not a screen.
 //!
 //! Live prices, order books, exchange feeds, price history, news, company
-//! numbers, oil stocks and reserves, the supply chain map, chart studies (Darvas boxes, moving
-//! averages, Bollinger bands, RSI), settings, keys and the portfolio.
+//! numbers, oil stocks and reserves, the supply chain map, chart studies (Darvas boxes and
+//! their projections, moving averages, Bollinger bands, RSI), trading theories drawn on the chart,
+//! Graham's value, settings, keys and the portfolio.
 //!
 //! Both front ends build on it: the terminal app (`sontara`) draws it with
 //! ratatui, and the desktop app (`sontara-desktop`) sends it to a web UI
@@ -18,5 +19,7 @@ pub mod sample;
 pub mod secrets;
 pub mod studies;
 pub mod supply;
+pub mod theories;
+pub mod valuation;
 
 pub use range::Range;
