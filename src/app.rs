@@ -21,6 +21,7 @@ use crate::data::news::News;
 use crate::data::venues::{self, Merged, Ticker};
 use crate::data::{BookFrom, Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
 use crate::keys_form::{FormAction, KeysForm};
+use crate::oil;
 use crate::palette::{self, Action, Item};
 use crate::portfolio::{self, Portfolio};
 use crate::sample;
@@ -44,11 +45,14 @@ pub enum Panel {
     /// A company's sales, profits and plans. Like the supply map, it takes
     /// the place of chart, stats, news and movers while it is open.
     Company,
+    /// Oil stocks and reserves on a map, with tanks. Takes the place of
+    /// the ticker panels while it is open.
+    Oil,
 }
 
 impl Panel {
     /// Order used by Tab / Shift+Tab: left to right, top to bottom.
-    pub const ORDER: [Panel; 9] = [
+    pub const ORDER: [Panel; 10] = [
         Panel::Watchlist,
         Panel::Portfolio,
         Panel::Chart,
@@ -58,6 +62,7 @@ impl Panel {
         Panel::Movers,
         Panel::Supply,
         Panel::Company,
+        Panel::Oil,
     ];
 
     /// The word for this panel on the command line (`sontara news`).
@@ -72,6 +77,7 @@ impl Panel {
             Panel::Movers => "movers",
             Panel::Supply => "supply",
             Panel::Company => "company",
+            Panel::Oil => "oil",
         }
     }
 
@@ -86,6 +92,7 @@ impl Panel {
             "movers" | "mov" => Some(Panel::Movers),
             "supply" | "sc" | "chain" | "deps" => Some(Panel::Supply),
             "company" | "co" | "fin" | "financials" | "sales" | "revenue" | "fa" => Some(Panel::Company),
+            "oil" | "spr" | "reserves" | "fuel" => Some(Panel::Oil),
             _ => None,
         }
     }
@@ -172,6 +179,10 @@ pub struct App {
     pub financials: HashMap<String, Cached<Financials>>,
     /// Revenue split, outlook and announcements per ticker.
     pub breakdowns: HashMap<String, Cached<Breakdown>>,
+    /// The oil map, while it is open.
+    pub oil: Option<OilView>,
+    /// Fuel stocks, strategic reserves and hub stocks.
+    pub oil_data: Option<Cached<oil::Report>>,
     /// Order book and recent trades for the open ticker.
     pub flow: OrderFlow,
     /// State of the crypto order book connection.
@@ -469,6 +480,8 @@ fn chart_fresh_for(range: Range) -> Duration {
 }
 
 const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
+/// The oil sources update daily or weekly; once an hour is plenty.
+const OIL_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const MOVERS_FRESH_FOR: Duration = Duration::from_secs(2 * 60);
 const FUNDAMENTALS_FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
 /// Reports come out a few times a year; estimates and filings move a bit
@@ -527,6 +540,8 @@ impl App {
             filings: HashMap::new(),
             peers: HashMap::new(),
             company: None,
+            oil: None,
+            oil_data: None,
             financials: HashMap::new(),
             breakdowns: HashMap::new(),
             gfx: Gfx::text(),
@@ -595,6 +610,17 @@ impl App {
             }
             Update::Breakdown { symbol, result } => {
                 self.breakdowns.insert(symbol, Cached::new(loaded(result)));
+            }
+            Update::Oil(result) => {
+                // A failed refresh keeps the figures already on screen.
+                let keep = result.is_err() && matches!(self.oil_data.as_ref().map(|c| &c.state), Some(Load::Ready(_)));
+                if keep {
+                    if let Some(c) = &mut self.oil_data {
+                        c.at = Instant::now();
+                    }
+                } else {
+                    self.oil_data = Some(Cached::new(loaded(result)));
+                }
             }
             Update::Book { symbol, book, source } => {
                 let all = self.book_view == BookView::All;
@@ -811,6 +837,9 @@ impl App {
         }
         self.request_supply();
         self.request_company();
+        if self.oil.is_some() && due(&mut self.oil_data, OIL_FRESH_FOR) {
+            self.outbox.push(Request::Oil);
+        }
         // Company numbers are for stocks; they change slowly.
         if !crypto::is_crypto(&self.ticker)
             && due_in(&mut self.fundamentals, &self.ticker.clone(), FUNDAMENTALS_FRESH_FOR)
@@ -963,6 +992,7 @@ impl App {
             KeyCode::BackTab => self.cycle_focus(-1),
             _ if self.focus == Panel::Supply && self.supply.is_some() && self.on_supply_key(key) => {}
             _ if self.focus == Panel::Company && self.company.is_some() && self.on_company_key(key) => {}
+            _ if self.focus == Panel::Oil && self.oil.is_some() && self.on_oil_key(key) => {}
             KeyCode::Up if self.focus == Panel::News => self.move_news(-1),
             KeyCode::Down if self.focus == Panel::News => self.move_news(1),
             KeyCode::Enter if self.focus == Panel::News => self.open_story(),
@@ -1258,6 +1288,8 @@ impl App {
             }
             MouseEventKind::ScrollDown if panel == Panel::Company => self.move_company(1),
             MouseEventKind::ScrollUp if panel == Panel::Company => self.move_company(-1),
+            MouseEventKind::ScrollDown if panel == Panel::Oil => self.move_oil(1),
+            MouseEventKind::ScrollUp if panel == Panel::Oil => self.move_oil(-1),
             MouseEventKind::ScrollDown if panel == Panel::Supply => self.move_supply(1),
             MouseEventKind::ScrollUp if panel == Panel::Supply => self.move_supply(-1),
             MouseEventKind::ScrollDown if panel == Panel::News => self.move_news(1),
@@ -1371,10 +1403,17 @@ impl App {
                 self.solo = None;
                 self.supply = None;
                 self.company = None;
+                self.oil = None;
                 self.focus = Panel::Chart;
                 self.info(format!("Every panel for {}.", self.ticker));
             }
             Command::Company(t, page) => self.open_company(t, page),
+            Command::Oil(world) => {
+                if self.solo.is_some_and(|p| p != Panel::Oil) {
+                    self.solo = Some(Panel::Oil);
+                }
+                self.open_oil(world)
+            }
             Command::Window(what, ticker) => self.open_window(what, ticker),
             Command::Hold(h) => self.hold(h),
             Command::Keys => self.open_keys(false),
@@ -1400,6 +1439,10 @@ impl App {
             return self.open_supply(Some(ticker), None);
         }
         self.supply = None;
+        self.oil = None;
+        if self.solo == Some(Panel::Oil) {
+            self.solo = None;
+        }
         if let Some(v) = &mut self.company
             && ticker != self.ticker
         {
@@ -1528,6 +1571,9 @@ impl App {
         if panel == Panel::Company && self.company.is_none() {
             self.company = Some(CompanyView::default());
         }
+        if panel == Panel::Oil && self.oil.is_none() {
+            self.oil = Some(OilView::default());
+        }
         self.solo = Some(panel);
         self.focus = panel;
         self.info(format!("{} only · q closes this window", panel_title(panel)));
@@ -1543,7 +1589,7 @@ impl App {
                 Some(p) => p.key().to_string(),
                 None => {
                     return self.error(
-                        "Which panel? Use dashboard, watchlist, portfolio, chart, book, stats, news, movers, supply or company.",
+                        "Which panel? Use dashboard, watchlist, portfolio, chart, book, stats, news, movers, supply, company or oil.",
                     );
                 }
             },
@@ -1592,9 +1638,10 @@ impl App {
             .into_iter()
             .filter(|p| match p {
                 Panel::Watchlist | Panel::Portfolio => true,
-                Panel::Supply => self.supply.is_some(),
-                Panel::Company => self.company.is_some() && self.supply.is_none(),
-                _ => self.supply.is_none() && self.company.is_none(),
+                Panel::Oil => self.oil.is_some(),
+                Panel::Supply => self.supply.is_some() && self.oil.is_none(),
+                Panel::Company => self.company.is_some() && self.supply.is_none() && self.oil.is_none(),
+                _ => self.supply.is_none() && self.company.is_none() && self.oil.is_none(),
             })
             .collect()
     }
@@ -1603,6 +1650,7 @@ impl App {
     /// is named), as a map or a tree.
     pub(crate) fn open_supply(&mut self, query: Option<String>, tree: Option<bool>) {
         let graph = Graph::curated();
+        self.oil = None;
         let query = query.or_else(|| self.supply.as_ref().map(|v| v.root.clone())).unwrap_or(self.ticker.clone());
         let root = match graph.find(&query) {
             Some(c) => c.id.clone(),
@@ -1828,6 +1876,7 @@ impl App {
             return self.error(format!("{ticker} is a coin: it has no sales or reports. Try company AAPL."));
         }
         self.supply = None;
+        self.oil = None;
         // An open view keeps its page unless another is asked for.
         let page = page.or(self.company.as_ref().map(|v| v.page)).unwrap_or_default();
         self.company = Some(CompanyView { sel: 0, page });
@@ -2013,6 +2062,77 @@ pub fn signed_money(v: f64) -> String {
     if v >= 0.0 { format!("+{}", format_money(v)) } else { format_money(v) }
 }
 
+/// Where the oil map is looking, and which country is picked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OilView {
+    /// The whole world (strategic reserves) rather than Europe (fuel stocks).
+    pub world: bool,
+    pub sel: usize,
+}
+
+impl App {
+    /// Opens the oil map: Europe unless `world` says otherwise.
+    pub(crate) fn open_oil(&mut self, world: Option<bool>) {
+        self.supply = None;
+        self.company = None;
+        let world = world.or(self.oil.as_ref().map(|v| v.world)).unwrap_or(false);
+        let sel = self.oil.as_ref().filter(|v| v.world == world).map_or(0, |v| v.sel);
+        self.oil = Some(OilView { world, sel });
+        self.focus = Panel::Oil;
+        self.info(if world {
+            "Strategic oil reserves around the world. ↑↓ pick a country, ←→ Europe or world, Esc closes."
+        } else {
+            "Days of fuel each European country holds. ↑↓ pick a country, ←→ Europe or world, Esc closes."
+        });
+    }
+
+    /// The countries the oil map lists, in order: Europe's fuel stocks
+    /// (most at risk first) or the strategic reserves (largest first).
+    pub fn oil_items(&self) -> Vec<String> {
+        let (Some(v), Some(Cached { state: Load::Ready(r), .. })) = (&self.oil, &self.oil_data) else {
+            return Vec::new();
+        };
+        oil_items(r, v.world)
+    }
+
+    fn on_oil_key(&mut self, key: KeyEvent) -> bool {
+        match key.code {
+            KeyCode::Up => self.move_oil(-1),
+            KeyCode::Down => self.move_oil(1),
+            KeyCode::PageUp => self.move_oil(-8),
+            KeyCode::PageDown => self.move_oil(8),
+            KeyCode::Left | KeyCode::Right if key.modifiers.is_empty() => {
+                let world = !self.oil.as_ref().is_some_and(|v| v.world);
+                self.open_oil(Some(world));
+            }
+            KeyCode::Esc if self.solo.is_none() => {
+                self.oil = None;
+                self.focus = Panel::Chart;
+                self.info("Closed the oil map.");
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(crate) fn move_oil(&mut self, step: isize) {
+        self.focus = Panel::Oil;
+        let last = self.oil_items().len().saturating_sub(1) as isize;
+        if let Some(v) = &mut self.oil {
+            v.sel = (v.sel as isize + step).clamp(0, last) as usize;
+        }
+    }
+}
+
+/// See [`App::oil_items`].
+pub fn oil_items(r: &oil::Report, world: bool) -> Vec<String> {
+    if world {
+        r.reserves.iter().map(|x| x.code.clone()).collect()
+    } else {
+        r.countries.iter().map(|c| c.code.clone()).collect()
+    }
+}
+
 fn panel_title(p: Panel) -> &'static str {
     match p {
         Panel::Watchlist => "Watchlist",
@@ -2024,6 +2144,7 @@ fn panel_title(p: Panel) -> &'static str {
         Panel::Movers => "Movers",
         Panel::Supply => "Supply chain",
         Panel::Company => "Company",
+        Panel::Oil => "Oil stocks",
     }
 }
 

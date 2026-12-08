@@ -17,7 +17,7 @@ mod ui;
 
 // The data side lives in the shared `sontara-core` crate, so the desktop app
 // can use it too. These names keep `crate::data::...` working here.
-pub(crate) use sontara_core::{config, data, portfolio, sample, secrets, studies, supply};
+pub(crate) use sontara_core::{config, data, oil, portfolio, sample, secrets, studies, supply};
 
 use std::time::Duration;
 
@@ -43,6 +43,9 @@ fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--check-exchanges") {
         let coin = std::env::args().nth(i + 1).unwrap_or_else(|| "BTC".into()).to_ascii_uppercase();
         return check_exchanges(&coin);
+    }
+    if std::env::args().any(|a| a == "--check-oil") {
+        return check_oil();
     }
     if std::env::args().any(|a| a == "--graphics") {
         // What Sontara would use for pictures here, for setting up a terminal.
@@ -161,18 +164,63 @@ Usage: sontara [PANEL] [TICKER]
   sontara               the full terminal
   sontara dashboard TSLA every panel, on TSLA
   sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
-                        supply (sontara supply ANTHROPIC) or company (sontara company NVDA)
+                        supply (sontara supply ANTHROPIC), company (sontara company NVDA)
+                        or oil (sontara oil world)
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
                         (--kiosk on the device: restart if it quits, start at login)
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --check-exchanges [BTC]
                         test every crypto exchange's book, trades and prices, then exit
+  sontara --check-oil   test the oil stock and reserve sources, then exit
   sontara --graphics    show whether charts are drawn as pictures here, and how
   sontara --version
 
 Inside Sontara, Ctrl+T opens a new tab and `tab news TSLA` opens a panel in one;
 `window news` opens a panel in a new terminal window instead.
 ";
+
+/// `sontara --check-oil`: asks every oil source once and prints what came back.
+fn check_oil() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let client = data::keycheck::client();
+    println!("Asking EuroOilWatch, UKOilWatch and World Oil Monitor…");
+    match rt.block_on(oil::fetch(&client)) {
+        Ok(r) => {
+            println!("  fuel stocks: {} countries", r.countries.len());
+            for c in r.countries.iter().take(5) {
+                let days = c.average_days.map_or("not reported".into(), |d| format!("{d:.1} days"));
+                println!("    {} {:<16} {days:>14}  {}  ({}, {})", c.code, c.name, c.level.name(), c.source, c.period);
+            }
+            if let Some(a) = &r.eu_average {
+                println!("  EU average: petrol {:?}, diesel {:?}, jet {:?} days", a.petrol, a.diesel, a.jet);
+            }
+            println!("  strategic reserves: {} countries", r.reserves.len());
+            for x in r.reserves.iter().take(5) {
+                println!("    {} {:<16} {:>8} million barrels  ({})", x.code, x.country, oil::amount(x.mbbl), x.as_of);
+            }
+            if let Some(us) = &r.us {
+                if let Some((d, v)) = us.spr.last() {
+                    println!("  US SPR: {v:.1} million barrels ({d}), {} weeks of history", us.spr.len());
+                }
+                for w in &us.commercial {
+                    println!("  US {}: {:.1} million barrels ({})", w.label, w.value, w.date);
+                }
+            }
+            if let Some(h) = &r.hub {
+                println!("  {} week ending {}: {} products", h.name, h.week_ending, h.stocks.len());
+            }
+            for p in &r.problems {
+                println!("  problem: {p}");
+            }
+            Ok(())
+        }
+        Err(e) => {
+            println!("  failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
 
 /// `sontara --check-exchanges ETH`: follows one coin on every crypto
 /// exchange at once for up to 30 seconds and prints, per exchange, whether
@@ -322,7 +370,7 @@ fn check_feeds() -> Result<()> {
             }
             Ok(data::Update::Feed(feed, state)) => println!("  {} feed: {state:?}", feed.name()),
             Ok(data::Update::BookFeed(state)) => println!("  order book feed: {state:?}"),
-            Ok(data::Update::VenueFeed(..) | data::Update::VenueTicker { .. }) => {}
+            Ok(data::Update::VenueFeed(..) | data::Update::VenueTicker { .. } | data::Update::Oil(_)) => {}
             Ok(data::Update::Book { symbol, book, source }) => {
                 if !book_seen {
                     book_seen = true;
@@ -848,6 +896,79 @@ mod tests {
             .collect();
         let history = data::history::History { candles, source: Source::Yahoo };
         app.on_update(Update::History { symbol: "EXR".into(), range: command::Range::Year5, result: Ok(history) });
+    }
+
+    #[test]
+    fn oil_view_draws_map_tanks_and_reserves() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = App::new(Config::default());
+        app.run("oil");
+        assert_eq!(app.focus, app::Panel::Oil);
+        app.request_news_and_movers();
+        assert!(app.outbox.iter().any(|r| matches!(r, data::Request::Oil)));
+        app.on_update(data::Update::Oil(Ok(oil::sample())));
+        let screen = render_named("oil-europe-text", 200, 50, &mut app);
+        println!("{screen}");
+        for want in [
+            "Oil · days of fuel",
+            "Europe",
+            "EU average",
+            "United Kingdom",
+            "Average cover",
+            "Petrol",
+            "ARA hub",
+            "GB 24",
+            "HR 34",
+            "┆ 90-day IEA line",
+        ] {
+            assert!(screen.contains(want), "missing {want:?}\n{screen}");
+        }
+        assert!(screen.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)), "the map is drawn in Braille");
+
+        // Down picks the next country; right turns to the world map.
+        app.on_key(KeyEvent::from(KeyCode::Down));
+        let screen = render(200, 50, &mut app);
+        assert!(screen.contains("Croatia"), "{screen}");
+        app.on_key(KeyEvent::from(KeyCode::Right));
+        assert!(app.oil.as_ref().unwrap().world);
+        let screen = render_named("oil-world-text", 200, 50, &mut app);
+        for want in ["strategic reserves", "China", "Strategic reserve", "SPR", "% full", "Commercial stocks"] {
+            assert!(screen.contains(want), "missing {want:?}\n{screen}");
+        }
+        assert_eq!(app.tab_title(app.active), "Oil · World");
+        assert_eq!(app.session(), ["oil-dashboard world"]);
+
+        // Pictures on WezTerm.
+        app.gfx = graphics::Gfx::new(graphics::Protocol::Kitty);
+        app.gfx.cell = (9, 18);
+        let _ = render_named("oil-world-pixels", 200, 50, &mut app);
+        app.on_key(KeyEvent::from(KeyCode::Left));
+        let _ = render_named("oil-europe-pixels", 200, 50, &mut app);
+        let mut term = Terminal::new(TestBackend::new(200, 50)).unwrap();
+        term.draw(|f| ui::draw(f, &mut app)).unwrap();
+        let slots: Vec<_> = app.gfx.take().iter().map(|p| p.slot).collect();
+        assert!(slots.contains(&graphics::Slot::OilMap) && slots.contains(&graphics::Slot::OilTanks));
+
+        // Esc closes it; typing a ticker does too.
+        app.on_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.oil.is_none() && app.focus == app::Panel::Chart);
+        app.run("oil world");
+        app.run("AAPL");
+        assert!(app.oil.is_none());
+
+        // Small windows and the one-panel window still draw.
+        for (w, h) in [(120, 35), (80, 24)] {
+            let mut app = App::new(Config::default());
+            app.set_solo(app::Panel::Oil);
+            app.on_update(data::Update::Oil(Ok(oil::sample())));
+            let s = render(w, h, &mut app);
+            assert!(s.contains("Oil"), "{w}x{h}\n{s}");
+        }
+        // A failed load says so.
+        let mut app = App::new(Config::default());
+        app.run("oil");
+        app.on_update(data::Update::Oil(Err("No oil source answered.".into())));
+        assert!(render(160, 40, &mut app).contains("Couldn't load the oil figures"));
     }
 
     #[test]

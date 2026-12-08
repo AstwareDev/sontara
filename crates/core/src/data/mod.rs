@@ -183,6 +183,8 @@ pub enum Update {
         symbol: String,
         result: Result<financials::Breakdown, String>,
     },
+    /// Fuel stocks, strategic reserves and hub stocks.
+    Oil(Result<crate::oil::Report, String>),
 }
 
 /// Work the UI asks the background side to do.
@@ -228,6 +230,8 @@ pub enum Request {
         symbol: String,
         contact: String,
     },
+    /// Oil stocks and reserves (EuroOilWatch, UKOilWatch, World Oil Monitor).
+    Oil,
 }
 
 /// A price as the UI keeps it.
@@ -384,6 +388,7 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                     let ((), result) = tokio::join!(numbers, split);
                     Update::Breakdown { symbol, result }
                 }
+                Request::Oil => Update::Oil(crate::oil::fetch(&client).await),
                 Request::ReloadKeys => return,
             };
             let _ = send(&tx, update);

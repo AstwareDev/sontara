@@ -62,6 +62,8 @@ pub enum Command {
     Supply(Option<String>, Option<bool>),
     /// Sales, profits and plans for a company (or the open one).
     Company(Option<String>, Option<crate::app::CompanyPage>),
+    /// Oil stocks and reserves on a map: Europe, or the world (`Some(true)`).
+    Oil(Option<bool>),
     Hold(Hold),
     /// The email sent to the SEC when reading filings.
     SecContact(String),
@@ -134,6 +136,12 @@ pub const SPECS: &[Spec] = &[
         alias: "co",
         usage: "company NVDA",
         about: "Sales, profit, cash, buybacks, valuation, analysts and insiders (add cash or market for a page)",
+    },
+    Spec {
+        name: "oil",
+        alias: "spr",
+        usage: "oil world",
+        about: "Oil stocks and strategic reserves on a map, with tanks (add world or europe)",
     },
     Spec {
         name: "tab",
@@ -280,6 +288,12 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             }
             Ok(Command::Company(ticker, page))
         }
+        Some("oil") => match args.first().map(|w| w.to_ascii_lowercase()).as_deref() {
+            None => Ok(Command::Oil(None)),
+            Some("world" | "global" | "all" | "spr" | "reserves") => Ok(Command::Oil(Some(true))),
+            Some("europe" | "eu" | "uk") => Ok(Command::Oil(Some(false))),
+            Some(w) => Err(ParseError(format!("Unknown map \"{w}\". Try: oil europe, or oil world"))),
+        },
         Some("tab") => parse_tab(args).map(Command::Tab),
         Some("close") => Ok(Command::CloseTab),
         Some("reopen") => Ok(Command::Reopen),

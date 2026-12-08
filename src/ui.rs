@@ -28,6 +28,8 @@ mod book_view;
 pub(crate) mod chrome;
 #[path = "company_view.rs"]
 mod company_view;
+#[path = "oil_view.rs"]
+mod oil_view;
 
 /// Colours for one theme. Everything reads its colours from here.
 pub(crate) struct Theme {
@@ -312,6 +314,15 @@ fn draw_body(f: &mut Frame, app: &mut App, t: &Theme, area: Rect) {
     if let Some(p) = app.solo {
         // A window opened with `tab`: one panel, full size.
         panel(f, app, t, p, area);
+    } else if area.width >= 120 && app.oil.is_some() {
+        // The oil map takes the middle and right columns, like the supply map.
+        let [left, map] = Layout::horizontal([Constraint::Percentage(18), Constraint::Percentage(82)]).areas(area);
+        let [watch, holdings] = Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(left);
+        panel(f, app, t, Panel::Watchlist, watch);
+        panel(f, app, t, Panel::Portfolio, holdings);
+        panel(f, app, t, Panel::Oil, map);
+    } else if app.oil.is_some() {
+        panel(f, app, t, Panel::Oil, area);
     } else if area.width >= 100 && app.supply.is_some() {
         // The supply map takes the middle and right columns; the watchlist
         // and portfolio stay for quick switching.
@@ -407,6 +418,7 @@ fn panel_name(p: Panel) -> &'static str {
         Panel::Movers => "Movers",
         Panel::Supply => "Supply chain",
         Panel::Company => "Company",
+        Panel::Oil => "Oil stocks",
     }
 }
 
@@ -434,6 +446,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         },
         Panel::Supply => supply_view::title(app, t),
         Panel::Company => company_view::title(app),
+        Panel::Oil => oil_view::title(app),
         Panel::Book => book_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
@@ -477,6 +490,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Movers => draw_movers(f, app, t, inner),
         Panel::Supply => supply_view::draw(f, app, t, inner),
         Panel::Company => company_view::draw(f, app, t, inner),
+        Panel::Oil => oil_view::draw(f, app, t, inner),
         Panel::Book => book_view::draw(f, app, t, inner),
     }
 }
