@@ -80,22 +80,22 @@ config.font_size = 12.0
 config.line_height = 1.0
 config.freetype_load_target = 'Light'
 
--- Sontara violet on deep ink, the brand colours. The background matches
--- the space between Sontara's panels. The palette's cyan slots are violet
--- and gold, so nothing on screen is ever cyan.
-local violet = '#9a86ff'
+-- Sontara night: graphite background, chalk text, the signal blue for
+-- the cursor. The palette's cyan slots are violet and sky, so nothing on
+-- screen is ever cyan.
+local signal = '#7088ff'
 config.colors = {
-  foreground = '#e0deee',
-  background = '#040407',
-  cursor_bg = violet,
-  cursor_fg = '#040407',
-  cursor_border = violet,
-  selection_bg = '#2e2660',
-  selection_fg = '#ffffff',
-  split = '#2a283c',
-  visual_bell = '#16151f',
-  ansi = { '#040407', '#ff5c66', '#26d07c', '#f0b050', '#5ca6ff', violet, '#c4b8ff', '#e0deee' },
-  brights = { '#74708a', '#ff7f88', '#5ee0a0', '#ffc870', '#8cc0ff', '#bcaeff', '#ddd6ff', '#ffffff' },
+  foreground = '#eeece7',
+  background = '#08090b',
+  cursor_bg = signal,
+  cursor_fg = '#08090b',
+  cursor_border = signal,
+  selection_bg = '#1f232b',
+  selection_fg = '#eeece7',
+  split = '#262a33',
+  visual_bell = '#161920',
+  ansi = { '#0f1114', '#ff6b6b', '#3acf85', '#e8b04a', '#6f86ff', '#a57cf2', '#4f9fd8', '#a6aab2' },
+  brights = { '#363c47', '#ff6b6b', '#3acf85', '#e8b04a', '#7088ff', '#a57cf2', '#4f9fd8', '#eeece7' },
 }
 -- Panes that aren't focused dim slightly, so it's clear where keys go.
 config.inactive_pane_hsb = { saturation = 0.9, brightness = 0.7 }

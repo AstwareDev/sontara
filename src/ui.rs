@@ -67,63 +67,66 @@ pub(crate) struct Theme {
     flash_down: Color,
 }
 
-/// The Sontara violet.
-pub const VIOLET: Color = Color::Rgb(154, 134, 255);
+/// The UI signal colour: focus, the logo, links. Night theme.
+pub const SIGNAL: Color = Color::Rgb(112, 136, 255);
+/// The signal colour on the day theme.
+pub const SIGNAL_DAY: Color = Color::Rgb(51, 82, 232);
 
 fn theme(name: &str) -> Theme {
     match name {
+        // Day: chalk paper, ink text, the signal blue.
         "light" => Theme {
-            text: Color::Rgb(24, 22, 36),
-            dim: Color::Rgb(112, 108, 132),
-            title: Color::Rgb(88, 64, 220),
-            border: Color::Rgb(208, 204, 226),
-            focus: Color::Rgb(108, 84, 240),
-            up: Color::Rgb(0, 150, 80),
-            down: Color::Rgb(210, 40, 50),
-            accent: Color::Rgb(88, 64, 220),
-            boxes: Color::Rgb(108, 84, 240),
-            ma_fast: Color::Rgb(30, 90, 200),
-            ma_slow: Color::Rgb(196, 120, 0),
-            band: Color::Rgb(150, 146, 176),
-            grid: Color::Rgb(232, 230, 242),
-            box_fill: Color::Rgb(238, 234, 255),
-            vol_up: Color::Rgb(160, 210, 180),
-            vol_down: Color::Rgb(230, 170, 170),
-            bg: Color::Rgb(253, 252, 255),
-            window: Color::Rgb(240, 238, 248),
-            raised: Color::Rgb(232, 228, 248),
-            subtitle: Color::Rgb(70, 66, 92),
-            chip_fg: Color::Rgb(74, 53, 200),
-            chip_bg: Color::Rgb(226, 220, 255),
-            flash_up: Color::Rgb(190, 238, 208),
-            flash_down: Color::Rgb(250, 200, 200),
+            text: Color::Rgb(18, 20, 24),
+            dim: Color::Rgb(99, 103, 111),
+            title: SIGNAL_DAY,
+            border: Color::Rgb(203, 200, 192),
+            focus: SIGNAL_DAY,
+            up: Color::Rgb(15, 122, 72),
+            down: Color::Rgb(200, 56, 47),
+            accent: SIGNAL_DAY,
+            boxes: Color::Rgb(122, 79, 214),
+            ma_fast: Color::Rgb(51, 82, 232),
+            ma_slow: Color::Rgb(217, 98, 42),
+            band: Color::Rgb(160, 158, 150),
+            grid: Color::Rgb(236, 234, 229),
+            box_fill: Color::Rgb(238, 236, 252),
+            vol_up: Color::Rgb(178, 216, 196),
+            vol_down: Color::Rgb(236, 188, 184),
+            bg: Color::Rgb(255, 255, 255),
+            window: Color::Rgb(244, 243, 239),
+            raised: Color::Rgb(236, 234, 229),
+            subtitle: Color::Rgb(79, 83, 92),
+            chip_fg: Color::Rgb(38, 62, 200),
+            chip_bg: Color::Rgb(226, 230, 252),
+            flash_up: Color::Rgb(196, 232, 212),
+            flash_down: Color::Rgb(246, 206, 202),
         },
-        // Sontara violet on a near-black ink background, the brand colours.
+        // Night: near-black graphite, chalk text, the signal blue.
         _ => Theme {
-            text: Color::Rgb(224, 222, 238),
-            dim: Color::Rgb(116, 112, 138),
-            title: VIOLET,
-            border: Color::Rgb(42, 40, 60),
-            focus: VIOLET,
-            up: Color::Rgb(38, 208, 124),
-            down: Color::Rgb(255, 92, 102),
-            accent: VIOLET,
-            boxes: VIOLET,
-            ma_fast: Color::Rgb(92, 166, 255),
-            ma_slow: Color::Rgb(240, 176, 80),
-            band: Color::Rgb(74, 70, 102),
-            grid: Color::Rgb(21, 20, 31),
-            box_fill: Color::Rgb(21, 17, 42),
-            vol_up: Color::Rgb(22, 74, 53),
-            vol_down: Color::Rgb(90, 34, 43),
-            bg: Color::Rgb(10, 10, 15),
-            window: Color::Rgb(4, 4, 7),
-            raised: Color::Rgb(22, 21, 33),
-            subtitle: Color::Rgb(172, 168, 194),
-            chip_fg: Color::Rgb(204, 194, 255),
-            chip_bg: Color::Rgb(36, 30, 78),
-            flash_up: Color::Rgb(18, 96, 62),
-            flash_down: Color::Rgb(120, 34, 44),
+            text: Color::Rgb(238, 236, 231),
+            dim: Color::Rgb(128, 133, 143),
+            title: SIGNAL,
+            border: Color::Rgb(54, 60, 71),
+            focus: SIGNAL,
+            up: Color::Rgb(58, 207, 133),
+            down: Color::Rgb(255, 107, 107),
+            accent: SIGNAL,
+            boxes: Color::Rgb(165, 124, 242),
+            ma_fast: Color::Rgb(111, 134, 255),
+            ma_slow: Color::Rgb(229, 122, 53),
+            band: Color::Rgb(72, 78, 92),
+            grid: Color::Rgb(26, 29, 36),
+            box_fill: Color::Rgb(24, 26, 46),
+            vol_up: Color::Rgb(24, 72, 52),
+            vol_down: Color::Rgb(92, 38, 42),
+            bg: Color::Rgb(15, 17, 20),
+            window: Color::Rgb(8, 9, 11),
+            raised: Color::Rgb(31, 35, 43),
+            subtitle: Color::Rgb(166, 170, 178),
+            chip_fg: Color::Rgb(196, 206, 255),
+            chip_bg: Color::Rgb(30, 38, 84),
+            flash_up: Color::Rgb(20, 92, 62),
+            flash_down: Color::Rgb(116, 38, 42),
         },
     }
 }
@@ -1088,17 +1091,19 @@ fn draw_footer(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         })
         .collect();
     let line = Line::from(spans);
-    // Tab keys on the right, when there's room for them.
-    let tab_hints: Vec<Span> = [("Ctrl+T", "New tab"), ("Ctrl+W", "Close"), ("1-9", "Switch")]
+    // The F-key bar on the right, when there's room: the terminal's dock.
+    let current = app.current_view();
+    let fkeys: Vec<Span> = crate::app::View::ALL
         .iter()
-        .flat_map(|(k, v)| {
-            [
-                Span::styled(format!(" {k} "), Style::new().fg(t.chip_fg).bg(t.chip_bg)),
-                Span::styled(format!(" {v}  "), t.dim),
-            ]
+        .enumerate()
+        .flat_map(|(i, v)| {
+            let on = *v == current;
+            let key = if on { Style::new().fg(t.window).bg(t.accent).bold() } else { Style::new().fg(t.dim) };
+            let label = if on { Style::new().fg(t.text).bold() } else { Style::new().fg(t.subtitle) };
+            [Span::styled(format!(" F{} ", i + 1), key), Span::styled(format!("{} ", v.label()), label)]
         })
         .collect();
-    let tabs = Line::from(tab_hints);
+    let tabs = Line::from(fkeys);
     if !app.typing && area.width as usize >= line.width() + tabs.width() + 4 {
         let w = tabs.width() as u16;
         let [l, r] = Layout::horizontal([Constraint::Min(0), Constraint::Length(w)]).areas(area);
@@ -1137,6 +1142,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         key("", "right-click for duplicate or its own window"),
         Line::raw(""),
         head("Keys"),
+        key("F1-F7", "Dash, Chart, Company, Energy, Crypto, Supply, News"),
         key("Ctrl+K  /", "Search everything: tickers, tabs, actions"),
         key("Tab", "Next panel (Shift+Tab goes back)"),
         key("↑ ↓  Enter", "Pick a row or a story, and open it"),
