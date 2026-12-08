@@ -36,14 +36,13 @@ pub enum View {
     Chart,
     Company,
     Energy,
-    Crypto,
     Supply,
     News,
 }
 
 impl View {
-    pub const ALL: [View; 7] =
-        [View::Dash, View::Chart, View::Company, View::Energy, View::Crypto, View::Supply, View::News];
+    /// Crypto has no F key: `crypto BTC`, `book BTC all` and the palette open it.
+    pub const ALL: [View; 6] = [View::Dash, View::Chart, View::Company, View::Energy, View::Supply, View::News];
 
     pub fn from_key(n: u8) -> Option<View> {
         View::ALL.get((n as usize).checked_sub(1)?).copied()
@@ -55,7 +54,6 @@ impl View {
             View::Chart => "Chart",
             View::Company => "Company",
             View::Energy => "Energy",
-            View::Crypto => "Crypto",
             View::Supply => "Supply",
             View::News => "News",
         }
@@ -1095,9 +1093,10 @@ impl App {
         }
     }
 
-    /// Which view this tab shows, for the F-key bar.
-    pub fn current_view(&self) -> View {
-        if self.oil.is_some() {
+    /// Which view this tab shows, for the F-key bar. None for a view with
+    /// no F key (the order book on its own).
+    pub fn current_view(&self) -> Option<View> {
+        Some(if self.oil.is_some() {
             View::Energy
         } else if self.company.is_some() {
             View::Company
@@ -1107,14 +1106,14 @@ impl App {
             View::Chart
         } else if self.solo == Some(Panel::News) {
             View::News
-        } else if self.solo == Some(Panel::Book) {
-            View::Crypto
+        } else if self.solo.is_some() {
+            return None;
         } else {
             View::Dash
-        }
+        })
     }
 
-    /// F1 to F7: switch this tab to a view, like the desktop app's dock.
+    /// F1 to F6: switch this tab to a view, like the desktop app's dock.
     pub fn go_view(&mut self, v: View) {
         let one_panel = |app: &mut App, p: Panel| {
             app.supply = None;
@@ -1138,12 +1137,6 @@ impl App {
             View::Energy => {
                 self.solo = None;
                 self.run("oil");
-            }
-            View::Crypto => {
-                one_panel(self, Panel::Book);
-                if !crypto::is_crypto(&self.ticker) {
-                    self.run("crypto BTC");
-                }
             }
             View::Supply => {
                 self.solo = None;

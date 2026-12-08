@@ -145,13 +145,19 @@ function tabStrip(host) {
     if (!soloPanel) {
       const plus = document.createElement("button");
       plus.className = "icon-btn vt-plus";
-      plus.title = "New tab (Ctrl T) · right-click for a panel tab";
+      plus.title = "New tab: pick what it shows (Ctrl T opens a dashboard tab)";
       plus.innerHTML = icon("plus");
-      plus.onclick = () => newTab("dashboard");
-      plus.oncontextmenu = (e) => {
-        e.preventDefault();
-        newTabMenu(e.clientX, e.clientY);
+      // Left click opens the menu of what the new tab can show. A second
+      // click while it is open just closes it (the menu's own outside-click
+      // handler removes it on mousedown, before this click lands).
+      let wasOpen = false;
+      plus.onmousedown = () => (wasOpen = !!document.querySelector(".menu.new-tab"));
+      plus.onclick = () => {
+        if (wasOpen) return;
+        const r = plus.getBoundingClientRect();
+        newTabMenu(r.left, r.bottom + 4);
       };
+      plus.oncontextmenu = (e) => e.preventDefault();
       host.appendChild(plus);
     }
   };
@@ -263,6 +269,7 @@ function menu(x, y, items) {
       window.removeEventListener("mousedown", off);
     }
   }), 0);
+  return m;
 }
 
 function tabMenu(x, y, i) {
@@ -286,7 +293,8 @@ function tabMenu(x, y, i) {
 }
 
 function newTabMenu(x, y) {
-  menu(x, y, Object.keys(VIEW_NAMES).map((v) => ({ icon: PANEL_ICON[v], label: `${VIEW_NAMES[v]} · ${state.symbol}`, run: () => newTab(v) })));
+  const m = menu(x, y, Object.keys(VIEW_NAMES).map((v) => ({ icon: PANEL_ICON[v], label: `${VIEW_NAMES[v]} · ${state.symbol}`, run: () => newTab(v) })));
+  m.classList.add("new-tab");
 }
 
 async function popOut(i, x, y) {

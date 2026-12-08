@@ -1339,17 +1339,11 @@ mod tests {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let mut app = App::new(Config::default());
         let screen = render(170, 45, &mut app);
-        assert!(screen.contains("F1 Dash") && screen.contains("F7 News"), "{screen}");
-        for (n, want) in [
-            (2, View::Chart),
-            (4, View::Energy),
-            (5, View::Crypto),
-            (7, View::News),
-            (6, View::Supply),
-            (1, View::Dash),
-        ] {
+        assert!(screen.contains("F1 Dash") && screen.contains("F6 News"), "{screen}");
+        assert!(!screen.contains("Crypto"), "no Crypto F key: {screen}");
+        for (n, want) in [(2, View::Chart), (4, View::Energy), (6, View::News), (5, View::Supply), (1, View::Dash)] {
             app.on_key(KeyEvent::new(KeyCode::F(n), KeyModifiers::NONE));
-            assert_eq!(app.current_view(), want, "F{n}");
+            assert_eq!(app.current_view(), Some(want), "F{n}");
             let _ = render(170, 45, &mut app);
         }
     }
