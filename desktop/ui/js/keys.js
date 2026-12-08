@@ -11,8 +11,10 @@
 //   Ctrl+Tab  Ctrl+PgUp/PgDn  Alt+← →     next or previous tab
 //   Ctrl+Shift+PgUp/PgDn  Alt+Shift+← →   move the tab
 //   1-8  9 (also Alt or Ctrl)             go to a tab, 9 is the last
+//   F1-F7                  the dock: Dashboard, Chart, Company, Energy, Crypto, Supply, News
 
 import { call, inApp } from "./api.js";
+import { go } from "./dock.js";
 import { activate, moveCursor, paintFocus } from "./nav.js";
 import { openPalette } from "./palette.js";
 import { openSettings } from "./settings.js";
@@ -52,6 +54,7 @@ function onKey(e, solo) {
 
   // Keys for tabs work from anywhere, even a text box.
   if (!solo) {
+    if (/^F[1-7]$/.test(k) && !ctrl && !alt && !shift) return done(), go(k);
     if (ctrl && shift && lower === "t") return done(), reopenTab();
     if (ctrl && lower === "t") return done(), ctrlT();
     if (ctrl && shift && k === "PageDown") return done(), shiftTab(1);
@@ -213,6 +216,7 @@ const HELP = [
     ["Mouse", "Click a tab, drag it, drag it off the bar for its own window, middle-click closes, right-click for more"],
   ]],
   ["Keys", [
+    ["F1-F7", "The dock: Dashboard, Chart, Company, Energy, Crypto, Supply, News"],
     ["Ctrl K  /", "Search everything: tickers, tabs, actions (or just start typing)"],
     ["Tab", "Next panel (Shift Tab goes back)"],
     ["↑ ↓  Enter", "Pick a row or a story, and open it (Ctrl Enter: in a new tab)"],

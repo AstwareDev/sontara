@@ -252,8 +252,8 @@ mod tests {
         assert!(!text.contains("local SONTARA = nil"));
         let kiosk = config_text(Path::new("/usr/local/bin/sontara"), true);
         assert!(kiosk.contains("local KIOSK = true"));
-        // The palette's cyan slot (the 7th ANSI colour) is light violet.
-        assert!(text.contains("violet, '#c4b8ff'"));
+        // The palette's cyan slot (the 7th ANSI colour) is a pale signal blue.
+        assert!(text.contains("'#a57cf2', '#c4ceff'"));
     }
 
     #[test]
