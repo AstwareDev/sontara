@@ -195,7 +195,7 @@ pick, Enter opens, Shift+Enter opens a ticker in a new tab. A ticker such as
 | `exchanges BTC` | `ex` | The coin's price on every exchange side by side, in the order book's place |
 | `company NVDA` | `co` | Sales, profit and margins by quarter, revenue by product and region, outlook and plans (also `sales`, `revenue`, `fin`) |
 | `view line` | `v` | Chart as candles (default) or a line |
-| `study bb` | `st` | Toggle a chart overlay: `box` (Darvas), `ma` (50/200), `bb` (Bollinger), or `off` |
+| `study bb` | `st` | Toggle a chart overlay: `box` (Darvas and projected boxes), `ma` (50/200), `bb` (Bollinger), `sr` (support and resistance), `fib` (Fibonacci), `cloud` (Ichimoku), `trend` (trend channel), `cone` (expected range), `graham` (the Graham value line), or `off` |
 | `tab TSLA` | | New tab: a ticker, a panel (`tab news`), or both (`tab news TSLA`); `tab next`, `tab 2` switch |
 | `close` | | Close this tab (`reopen` brings it back) |
 | `dashboard` | `home` | Show every panel in this tab again |
@@ -265,7 +265,16 @@ chart you're looking at:
 
 | Framework | What it says |
 | --- | --- |
-| Darvas box | After a new high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box". A close above it is a breakout, below it a breakdown. A break on 1.5× normal volume or more is confirmed; on light volume it isn't. Boxes are shaded on the chart. |
+| Darvas box | After a high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box" (a true Darvas box when the top was a new high, otherwise a plain trading range). A close above it is a breakout, below it a breakdown; back inside within 3 bars is a false breakout. A break on 1.5× normal volume or more is confirmed. Boxes thinner than 0.6 ATR or taller than 8 ATR are skipped as noise or crashes. |
+| Next box (projected) | The chart's own boxes, carried forward: inside a box, one box above and one below with how often boxes in this chart broke each way; after a breakout, the next two steps of Darvas's staircase. Boxes are the typical length and height so far. Dashed, right of today: a guide, not a forecast. |
+| Graham value | The price against Benjamin Graham's value per share, and the last close that crossed it. |
+| Dow theory | Higher highs and higher lows (uptrend), lower highs and lower lows (downtrend), or mixed. |
+| Weinstein stage | Against the 30-week (150-day) average: basing (1), advancing (2), topping (3) or declining (4). |
+| Support and resistance | Prices the chart turned at two or more times (swing points within half an ATR), nearest first. |
+| Fibonacci retracement | How far the price has pulled back from the year's big move, and the nearest 23.6/38.2/50/61.8/78.6% line. |
+| Ichimoku cloud | Above the cloud is an uptrend, below a downtrend, inside undecided; the cloud is drawn 26 bars into the future. |
+| Trend channel | The best-fit line of the last 100 closes, ±2 standard deviations, carried forward; the trend per month and where the price sits in it. |
+| Expected range | From the last 60 days' swings: where the price would end a month from now 2 times in 3, and 19 in 20. |
 | Trend (50/200 averages) | Golden cross (the 50 rises above the 200) or death cross, and where the price sits. |
 | RSI 14 | Momentum from 0 to 100: above 70 overbought, below 30 oversold. |
 | Bollinger bands | The normal range. Outside it is stretched; very narrow bands (a squeeze) often come before a big move. |
@@ -654,9 +663,11 @@ and the screen is a small web page drawn by the system's own web view
   earnings growth kept between 0 and 15%, and Y is Moody's AAA corporate bond
   yield from FRED. Growth and the yield can be typed over. The answer is
   compared with the live price.
-- **Charts**: smooth candles or a line, volume, Darvas boxes, 50/200 moving
-  averages and Bollinger bands, worked out by the same Rust code as the
-  terminal's. Scroll to zoom, drag to pan, double-click to reset; hovering a
+- **Charts**: smooth candles or a line, volume, Darvas boxes with projected
+  next boxes, 50/200 moving averages, Bollinger bands and a Theories menu
+  (support and resistance, Fibonacci, Ichimoku cloud, trend channel, expected
+  range), worked out by the same Rust code as the terminal's. Hovering a
+  projected box tells what it assumes and how often that happened in the chart. Scroll to zoom, drag to pan, double-click to reset; hovering a
   candle shows its open, high, low, close, change, range, volume against
   normal, averages and distance from the Graham value. The last candle moves
   with the live price.
@@ -736,7 +747,9 @@ src/            The terminal app. The data files listed under it below (data/, s
 ├── app.rs      All app state (focus, watchlist, command bar) and what each key does
 ├── ui.rs       Draws the screen; picks the layout from the window width
 ├── candles.rs  The chart: candles, Braille lines, Darvas boxes, axes
-├── studies.rs  Investing frameworks: Darvas, moving averages, RSI, Bollinger
+├── studies.rs  Investing frameworks: Darvas (and projected boxes), moving averages, RSI, Bollinger
+├── theories.rs Trading theories drawn on the chart: levels, Fibonacci, Ichimoku, channel, range cone
+├── valuation.rs Graham's value and where the price crossed it
 ├── launch.rs   Opens a panel in a new terminal tab or window
 ├── portfolio.rs Holdings, average cost and P/L, saved in portfolio.toml
 ├── command.rs  The command language: parsing, aliases, autocomplete, typo hints

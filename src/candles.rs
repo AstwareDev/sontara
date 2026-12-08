@@ -355,9 +355,6 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
                     buf[(now, y)].set_symbol("┊").set_fg(c.grid);
                 }
             }
-            if now + 10 < plot.right() {
-                buf.set_string(now + 1, plot.y, "projected", Style::new().fg(c.axis));
-            }
         }
     }
 
@@ -495,6 +492,15 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
         if y < plot.bottom() && x < plot.right() {
             let room = (plot.right() - x) as usize;
             buf.set_string(x, y, text.chars().take(room).collect::<String>(), Style::new().fg(color));
+        }
+    }
+    // The future's label, at the top right of today's line.
+    let now = x_of(n - 1) + 1;
+    if data.future > 0 && now < plot.right() {
+        let room = plot.right() - now - 1;
+        let label = if room >= 10 { "projected" } else { "next" };
+        if room as usize >= label.len() {
+            buf.set_string(now + 1, plot.y, label, Style::new().fg(c.axis));
         }
     }
     if let (Some(g), Some(y)) = (data.graham, graham_row) {

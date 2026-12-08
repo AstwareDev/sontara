@@ -355,7 +355,7 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 /// Projects the next boxes from the past ones.
 ///
 /// - Size: the next box is as long and as tall (in percent) as the median
-///   box so far. Darvas's stocks climbed in a staircase: each new box sat
+///   box so far, which is steadier than copying the last box. Darvas's stocks climbed in a staircase: each new box sat
 ///   on top of the last, its floor near the old ceiling.
 /// - Inside a box: the box is drawn on to its typical length, then one box
 ///   above (if it breaks out) and one below (if it breaks down), each with
@@ -394,7 +394,9 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
         (None, _) | (Some(_), true) if recent => {
             // Still inside (a failed breakout counts as inside).
             let (top, bottom) = (last.top, last.bottom);
-            let h = top - bottom;
+            // The next box is typical-sized, not necessarily as tall as
+            // this one.
+            let h = h_at(top);
             let end = (last.start + bars).max(now + bars / 2);
             out.push(Projected { start: now, end, top, bottom, path: Path::Flat, odds: None, step: 1 });
             out.push(Projected {
@@ -428,7 +430,10 @@ pub fn outlook(candles: &[Candle], boxes: &[DarvasBox]) -> Option<Outlook> {
         (Some(dir), false) if recent => {
             // The staircase: the old ceiling becomes the new floor (or the
             // old floor the new ceiling, going down).
-            let h = last.top - last.bottom;
+            let h = h_at(match dir {
+                Break::Up => last.top,
+                Break::Down => last.bottom,
+            });
             let (path, odds) = match dir {
                 Break::Up => (Path::Up, p_up),
                 Break::Down => (Path::Down, 1.0 - p_up),
@@ -747,15 +752,18 @@ mod tests {
         assert_eq!(o.boxes.len(), 3);
         assert!(o.boxes.iter().all(|b| b.end > inside.len() - 1), "{o:?}");
         let up = o.boxes.iter().find(|b| b.path == Path::Up).unwrap();
-        assert_eq!((up.bottom, up.top, up.odds), (10.0, 12.0, Some(0.5)));
+        // A typical box here is 2/9 of its price tall (8 to 10 around 9).
+        let h = 10.0 * 2.0 / 9.0;
+        assert_eq!((up.bottom, up.odds), (10.0, Some(0.5)));
+        assert!((up.top - (10.0 + h)).abs() < 1e-9);
         // After a breakout: a staircase of two steps, the first on the old top.
         let mut out = inside.clone();
         out.push(Candle { t: 7, o: 9.5, h: 11.5, l: 9.5, c: 11.0, v: 0.0 });
         out.push(Candle { t: 8, o: 11.0, h: 11.6, l: 10.6, c: 11.2, v: 0.0 });
         let o = outlook(&out, &darvas(&out)).unwrap();
         assert_eq!(o.boxes.len(), 2);
-        assert_eq!((o.boxes[0].bottom, o.boxes[0].top), (10.0, 12.0));
-        assert_eq!((o.boxes[1].bottom, o.boxes[1].top, o.boxes[1].step), (12.0, 14.0, 2));
+        assert!((o.boxes[0].bottom - 10.0).abs() < 1e-9 && (o.boxes[0].top - (10.0 + h)).abs() < 1e-9);
+        assert!((o.boxes[1].top - (10.0 + 2.0 * h)).abs() < 1e-9 && o.boxes[1].step == 2);
         assert!(o.text.starts_with("broke out of 8.00–10.00"), "{}", o.text);
     }
 
