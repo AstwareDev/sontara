@@ -1,24 +1,84 @@
-# Sontara
+<p align="center">
+  <img src="docs/readme/banner.svg" alt="Sontara: a market terminal you can read at a glance" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/AstwareDev/sontara/releases/latest"><b>Download</b></a> ·
+  <a href="#the-desktop-app"><b>Desktop app</b></a> ·
+  <a href="#using-it"><b>Terminal app</b></a> ·
+  <a href="#how-the-code-is-organised"><b>How it works</b></a> ·
+  <a href="#roadmap"><b>Roadmap</b></a>
+</p>
 
 A friendly, full-screen market terminal for Windows, macOS and Linux, written in Rust.
-
-Sontara comes two ways, built on the same data code:
-
-- **The desktop app** (`desktop/`): a normal window with real charts, the
-  mouse everywhere, panels you can resize, and any panel in a window of its
-  own. See [The desktop app](#the-desktop-app).
-- **The terminal app** (`src/`): everything in a terminal, driven by plain-word
-  commands. The rest of this page describes it.
-
-Sontara aims to have the power and the keyboard-driven feel of a professional
-market terminal without the learning curve. Commands are plain words, the keys
-that work right now are always shown at the bottom, and the mouse works too.
+It aims to have the power and the keyboard-driven feel of a professional market
+terminal without the learning curve: commands are plain words, the keys that work
+right now are always shown at the bottom, and the mouse works too.
 
 > **Status:** early. Prices, charts, key stats, news and movers are all
 > **live**. Ready-made downloads for Windows, macOS and Linux are on the
 > [releases page](https://github.com/AstwareDev/sontara/releases/latest).
 
-Where prices come from, in the order they are tried:
+## Two apps
+
+### On the desktop
+
+A normal window with real charts, the mouse everywhere, panels you can resize, a
+glass dock for the views, and any panel in a window of its own. See
+[The desktop app](#the-desktop-app).
+
+<p align="center">
+  <img src="docs/readme/screens/desktop-dashboard.webp" alt="The Sontara desktop app: watchlist, candlestick chart with Darvas boxes and the Graham value, order book, trades, key stats, news and movers" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/readme/screens/desktop-chart.webp" alt="Desktop app, the chart view"><br><sub><b>Chart</b> · candles, 50/200 averages, Darvas boxes, Graham value</sub></td>
+    <td width="50%"><img src="docs/readme/screens/desktop-company.webp" alt="Desktop app, the company view"><br><sub><b>Company</b> · sales and profit by quarter, margins, how sales split</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/readme/screens/desktop-oil.webp" alt="Desktop app, oil stocks in Europe as a map and tanks"><br><sub><b>Energy</b> · days of fuel each European country holds, as a map and a row of tanks</sub></td>
+  </tr>
+</table>
+
+### In the terminal
+
+Everything in a terminal (`src/`), driven by plain-word commands. In WezTerm the
+charts, maps and tanks are drawn as real pictures; in any other terminal they fall
+back to thin strokes and Braille.
+
+<p align="center">
+  <img src="docs/readme/screens/terminal-dashboard.webp" alt="The Sontara terminal app in WezTerm: watchlist, pixel candlestick chart, order book and time and sales, signals and movers" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/readme/screens/terminal-company.webp" alt="Terminal app, the company view"><br><sub><b>company EXR</b> · a sample company, drawn as pictures</sub></td>
+    <td width="50%"><img src="docs/readme/screens/terminal-oil.webp" alt="Terminal app, the oil map and tanks"><br><sub><b>oil</b> · Europe's fuel stocks, map and tanks</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/readme/screens/terminal-order-book.webp" alt="Terminal app, every exchange merged into one order book"><br><sub><b>book BTC all</b> · ten exchanges merged into one ladder</sub></td>
+    <td width="50%"><img src="docs/readme/screens/terminal-supply.webp" alt="Terminal app, TSMC's supply chain map"><br><sub><b>supply TSM</b> · who a company depends on, and who depends on it</sub></td>
+  </tr>
+</table>
+
+Both are built on the same data code:
+
+<p align="center">
+  <img src="docs/readme/architecture.svg" alt="Diagram: live sources feed sontara-core, which both the desktop app and the terminal app use" width="100%">
+</p>
+
+## Where the data comes from
+
+<p align="center">
+  <img src="docs/readme/sources.svg" alt="Diagram: for each kind of data, the sources Sontara tries in order, and which takes over when one fails" width="100%">
+</p>
+
+If a source fails, the next one takes over by itself and the bottom right
+corner shows which one is active.
+
+<details>
+<summary>The same, as a table</summary>
 
 | Prices | 1st | 2nd | 3rd |
 | --- | --- | --- | --- |
@@ -34,8 +94,7 @@ Where prices come from, in the order they are tried:
 | Company numbers (P/E, market cap, dividend yield, next earnings, 52-week range) | Finnhub (needs key) | 52-week range from daily prices | |
 | Top movers | Alpaca screener and most-active list (needs keys), without warrants, units, rights, stocks under $5 or barely traded ones | Your watchlist, ranked by today's move | |
 
-If a source fails, the next one takes over by itself and the bottom right
-corner shows which one is active.
+</details>
 
 ## Download and run (no Rust needed)
 
@@ -157,6 +216,10 @@ pick, Enter opens, Shift+Enter opens a ticker in a new tab. A ticker such as
 
 Typos get a suggestion: `nws aapl` answers *Did you mean "news"?*
 
+<p align="center">
+  <img src="docs/readme/screens/terminal-search.webp" alt="The search box over the terminal app, listing a command, tabs and actions" width="80%">
+</p>
+
 ### Tabs
 
 Sontara has tabs inside the one window, like a web browser. Each tab keeps
@@ -193,12 +256,21 @@ bars are merged and the header says so ("≈3 bars per candle").
 Under **Key stats**, every framework gives a plain-language reading of the
 chart you're looking at:
 
+<p align="center">
+  <img src="docs/readme/frameworks.svg" alt="Four small charts: a Darvas box breakout, a golden cross of the 50 and 200-day averages, RSI 14 between 30 and 70, and a Bollinger band squeeze" width="100%">
+</p>
+
+<details>
+<summary>What each one says</summary>
+
 | Framework | What it says |
 | --- | --- |
 | Darvas box | After a new high holds for 3 bars and the low after it holds for 3 bars, the price is "in a box". A close above it is a breakout, below it a breakdown. A break on 1.5× normal volume or more is confirmed; on light volume it isn't. Boxes are shaded on the chart. |
 | Trend (50/200 averages) | Golden cross (the 50 rises above the 200) or death cross, and where the price sits. |
 | RSI 14 | Momentum from 0 to 100: above 70 overbought, below 30 oversold. |
 | Bollinger bands | The normal range. Outside it is stretched; very narrow bands (a squeeze) often come before a big move. |
+
+</details>
 
 The readings always use daily bars, whatever chart is open. Boxes and the
 50/200 averages are drawn on the 6m, 1y and 5y charts, which load about 200
@@ -211,14 +283,16 @@ reading aids, not advice.
 Under the chart, the **Order book** panel shows who wants to buy and sell
 the open ticker right now, updating ten times a second:
 
-- **The ladder** (left): sellers' asks in red above, buyers' bids in green
-  below, the spread in the middle. The thin bar after each level shows how
-  much is waiting there, so a wall of orders stands out at a glance.
-- **Time and sales** (right): every trade as it happens, newest on top.
-  `▲` green means a buyer paid the ask, `▼` red means a seller hit the bid.
-  Trades four or more times the usual size are marked `◆`.
-- **Buyers vs sellers** (bottom): of the last few hundred trades, how much
-  of the volume was started by buyers and how much by sellers.
+<p align="center">
+  <img src="docs/readme/orderbook.svg" alt="An annotated order book: asks in red above, a wall of orders, the spread, bids in green below, and the buyers against sellers bar" width="100%">
+</p>
+
+The ladder is on the left, with a thin bar after each level showing how much is
+waiting there. **Time and sales** on the right lists every trade as it happens,
+newest on top: `▲` green means a buyer paid the ask, `▼` red means a seller hit
+the bid, and trades four or more times the usual size are marked `◆`.
+**Buyers vs sellers** at the bottom splits the volume of the last few hundred
+trades by who started them.
 
 What free data can show:
 
@@ -240,6 +314,13 @@ For coins the panel can follow any of ten exchanges, all through their
 free public market data (no accounts, no keys). Sontara only reads prices;
 it can't place orders or touch an account.
 
+<p align="center">
+  <img src="docs/readme/exchanges.svg" alt="Bar chart of order book levels a side for each of ten crypto exchanges, on a log scale" width="100%">
+</p>
+
+<details>
+<summary>Pairs, books and trades per exchange</summary>
+
 | Exchange | Pair | Book | Trades |
 | --- | --- | --- | --- |
 | Binance | USDT | top 20, 10 times a second | every trade |
@@ -252,6 +333,8 @@ it can't place orders or touch an account.
 | Bitget | USDT | top 15 | every trade |
 | Crypto.com | USDT | 50 levels, live changes | every trade |
 | MEXC | USDT | top 20, about once a second (its stream is protobuf only) | latest trades, about once a second |
+
+</details>
 
 - `book BTC kraken` (or `okx`, `bybit`, `gate.io`, `crypto.com`...) shows
   one exchange's ladder and trades.
@@ -345,7 +428,12 @@ fact comes from. Listed companies show live prices.
 - Ctrl+O opens the company's SEC filings, to check a link at its source
 - `sontara supply ANTHROPIC` or `tab supply` opens it in its own window
 
-How sure each link is:
+<p align="center">
+  <img src="docs/readme/supply.svg" alt="A supply chain followed five steps, from an AI lab through its cloud, NVIDIA, TSMC and ASML to Zeiss, with the confidence marks" width="100%">
+</p>
+
+<details>
+<summary>How sure each link is</summary>
 
 | Mark | Meaning |
 |---|---|
@@ -355,6 +443,8 @@ How sure each link is:
 | ○ reported | Press reports, not confirmed by the companies |
 | ◌ inferred | Follows from how the industry works; size unknown |
 | ◇ Finnhub | Finnhub's automatic lists (paid plans); not checked |
+
+</details>
 
 Where the data comes from:
 
@@ -471,6 +561,10 @@ reserves governments keep around the world.
   In WezTerm the map and tanks are drawn as pictures; elsewhere in Braille.
 - `sontara oil world` opens it in its own window; `sontara --check-oil` asks
   every source once and prints what came back.
+
+<p align="center">
+  <img src="docs/readme/oil.svg" alt="Tanks for 21 European countries filled to their days of fuel, against the dashed 90-day line" width="100%">
+</p>
 
 The figures come from three free sources that need no key:
 [EuroOilWatch](https://eurooilwatch.com/api) (Eurostat stocks, Argus ARA
@@ -680,6 +774,10 @@ src/            The terminal app. The data files listed under it below (data/, s
 The pattern is the usual one for terminal apps (often called "the Elm
 architecture"):
 
+<p align="center">
+  <img src="docs/readme/event-loop.svg" alt="Diagram: events change the App state, drawing reads it each frame, and the Hub thread sends updates over a channel" width="100%">
+</p>
+
 1. **State** lives in one `App` struct (`app.rs`).
 2. **Events** (key presses, mouse clicks) change the state in `App::on_key` and `App::on_mouse`. They never draw anything.
 3. **Drawing** (`ui::draw`) reads the state and paints the whole screen, about 4 times a second or after every key. It never changes state, apart from remembering where each panel is for the mouse.
@@ -724,6 +822,13 @@ MIT
 
 ## Brand
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/logo-chalk.svg">
+    <img src="docs/readme/logo-ink.svg" alt="The Sontara lockup: the level mark and the wordmark" height="40">
+  </picture>
+</p>
+
 The Sontara mark is a level: a ring (a tank wall) with a fill that steps
 up from left to right, next to the lowercase wordmark in Instrument Sans
 SemiBold. In the terminal the mark is the glyph `◒`. Colours: ultramarine
@@ -732,4 +837,7 @@ the interface, chalk `#EEECE7` on graphite `#08090B`. Figures and the
 terminal use JetBrains Mono. App icons are made by
 [`device/icons/make_icon.py`](device/icons/make_icon.py) (`sontara.png`,
 `sontara.ico`, the graphite `sontara-night.png`, and the desktop app's
-icon set).
+icon set). The pictures in this README are drawn by
+[`tools/readme_art.py`](tools/readme_art.py) (the diagrams and charts, from
+the same palette and fonts) and [`tools/readme_shots.js`](tools/readme_shots.js)
+(screenshots of both apps on their demo data).
