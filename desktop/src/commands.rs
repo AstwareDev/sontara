@@ -397,7 +397,7 @@ pub async fn open_window(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Res<()> {
-    const PANELS: [&str; 12] = [
+    const PANELS: [&str; 13] = [
         "chart",
         "book",
         "trades",
