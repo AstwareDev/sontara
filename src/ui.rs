@@ -258,7 +258,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_keys_form(f: &mut Frame, form: &KeysForm, t: &Theme) {
-    let area = centered(f.area(), 84, 22);
+    let area = centered(f.area(), 84, 29);
     let mut lines = vec![
         Line::styled("Connect your free data accounts", Style::new().fg(t.title).bold()),
         Line::styled("Paste each key and press Enter. Keys go into your system keyring, never into a file.", t.dim),
@@ -290,6 +290,13 @@ fn draw_keys_form(f: &mut Frame, form: &KeysForm, t: &Theme) {
             Span::styled(status, style),
         ]));
         lines.push(Line::styled(format!("                     {}", k.hint()), t.dim));
+    }
+    lines.push(Line::raw(""));
+    // How to get the key the cursor is in.
+    let which = KeyName::ALL[form.field];
+    lines.push(Line::styled(format!(" How to get the {} ", which.label()), Style::new().fg(t.accent).bold()));
+    for step in which.steps().into_iter().filter(|s| !s.is_empty()) {
+        lines.push(Line::styled(format!("  {step}"), t.text));
     }
     lines.push(Line::raw(""));
     // The first problem, in full, so it can be acted on.

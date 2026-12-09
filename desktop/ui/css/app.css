@@ -1086,3 +1086,69 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .sc-tree-what { color: var(--dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .sc-tree .sc-hud { max-width: 60%; }
 .sc-zoom .sc-hint { display: inline-flex; align-items: center; padding: 0 12px; font-size: 11px; color: var(--dim); border-left: 1px solid var(--border); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- settings */
+.dialog.sx { width: 900px; max-width: calc(100vw - 40px); height: min(680px, 86vh); padding: 0; display: flex; overflow: hidden; }
+.settings-ov { padding-top: 6vh; }
+.sx-side { width: 232px; flex: none; padding: 22px 12px 16px; border-right: 1px solid rgba(255, 255, 255, 0.07); background: rgba(8, 9, 11, 0.35); }
+.sx-side-h { padding: 0 10px 14px; }
+.sx-side h2 { margin: 0; }
+.sx-side p { margin: 6px 0 0; font-size: 12px; color: var(--dim); }
+.sx-nav { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--dim); text-align: left; cursor: pointer; font: inherit; margin-bottom: 2px; }
+.sx-nav .ic { width: 16px; height: 16px; flex: none; }
+.sx-nav b { display: block; font-weight: 500; font-size: 13px; color: var(--subtitle); }
+.sx-nav i { display: block; font-style: normal; font-size: 11px; color: var(--faint); margin-top: 1px; }
+.sx-nav:hover { background: var(--hover); }
+.sx-nav.active { background: var(--signal-soft); color: var(--signal); }
+.sx-nav.active b { color: var(--text); }
+.sx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sx-scroll { flex: 1; overflow-y: auto; padding: 24px 26px 8px; }
+.sx-page[hidden], .sx-guide[hidden] { display: none; }
+.sx-page h3 { margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+.sx-lead { color: var(--subtitle); font-size: 13px; line-height: 1.5; margin: 0 0 18px !important; max-width: 560px; }
+.sx-card { background: rgba(8, 9, 11, 0.45); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 14px; overflow: hidden; }
+.sx-card-h { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
+.sx-badge { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--chip-bg); color: var(--chip-fg); font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.sx-title { flex: 1; min-width: 0; }
+.sx-title b { display: block; font-size: 15px; font-weight: 600; }
+.sx-title span { font-size: 12px; }
+.sx-cost { white-space: nowrap; }
+.sx-body { padding: 0 16px 16px; }
+.sx-guide-toggle { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); color: var(--signal); font: inherit; font-size: 12.5px; cursor: pointer; }
+.sx-guide-toggle:hover { border-color: var(--signal-line); }
+.sx-guide-toggle .ic { width: 14px; height: 14px; }
+.sx-chev { margin-left: auto; display: grid; transition: transform 0.2s; }
+.sx-guide-toggle[aria-expanded="true"] .sx-chev { transform: rotate(180deg); }
+.sx-guide { padding: 14px 4px 4px; }
+.sx-steps { list-style: none; margin: 0 0 14px; padding: 0; position: relative; }
+.sx-steps li { display: flex; gap: 12px; padding-bottom: 12px; position: relative; animation: sx-in 0.35s both; animation-delay: calc(var(--n) * 50ms); }
+.sx-steps li:not(:last-child)::before { content: ""; position: absolute; left: 10px; top: 24px; bottom: 2px; width: 1px; background: var(--border-strong); }
+.sx-n { width: 21px; height: 21px; flex: none; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--signal-line); color: var(--signal); font-family: var(--mono); font-size: 10.5px; background: var(--card); z-index: 1; }
+.sx-steps b { font-size: 13px; font-weight: 600; }
+.sx-steps p { margin: 2px 0 0 !important; font-size: 12.5px; line-height: 1.5; color: var(--subtitle); }
+.sx-steps p b { color: var(--text); font-weight: 600; }
+.sx-open { display: inline-flex; align-items: center; gap: 7px; }
+.sx-open .ic { width: 13px; height: 13px; }
+.sx-fields { display: grid; gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.sx-field label { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--subtitle); margin-bottom: 6px; }
+.sx-input { position: relative; }
+.sx-input .input { width: 100%; height: 34px; padding-right: 36px; font-family: var(--mono); font-size: 12px; }
+.sx-eye { position: absolute; right: 3px; top: 3px; width: 28px; height: 28px; }
+.sx-field > .input { width: 100%; height: 34px; }
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11px; color: var(--dim); background: var(--raised); }
+.pill .ic { width: 11px; height: 11px; }
+.pill.ok { color: var(--up); background: var(--up-soft); }
+.sx-note { font-size: 12px; color: var(--dim); line-height: 1.5; margin: 12px 0 0 !important; }
+.sx-facts { padding-top: 16px; display: grid; gap: 14px; }
+.sx-facts > div { display: flex; gap: 12px; font-size: 12.5px; line-height: 1.5; color: var(--subtitle); }
+.sx-facts .ic { width: 16px; height: 16px; flex: none; color: var(--signal); margin-top: 2px; }
+.sx-facts b { color: var(--text); font-weight: 600; }
+.sx-facts .sx-ver { padding-top: 12px; border-top: 1px solid var(--border); }
+.sx-foot { display: flex; align-items: center; gap: 8px; padding: 14px 22px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.sx-result { flex: 1; font-size: 12px; min-height: 18px; display: flex; gap: 12px; }
+.sx-result .ic { width: 12px; height: 12px; vertical-align: -1px; }
+@keyframes sx-in { from { opacity: 0; transform: translateY(4px); } }
+@media (max-width: 760px) { .sx-side { display: none; } }
+@media (prefers-reduced-motion: reduce) { .sx-steps li { animation: none; } .sx-chev { transition: none; } }
+.sx-gif { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--border); margin-bottom: 16px; background: var(--window); }
+.sx-gif + .sx-steps { margin-top: 0; }
