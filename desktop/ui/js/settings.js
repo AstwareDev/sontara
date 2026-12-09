@@ -82,7 +82,7 @@ export async function openSettings(firstRun = false) {
       <button class="sx-guide-toggle" aria-expanded="${done(p) ? "false" : "true"}">${icon("help")} How to get ${p.id === "alpaca" ? "these keys" : "this key"}
         <span class="sx-chev">${icon("chev")}</span></button>
       <div class="sx-guide" ${done(p) ? "hidden" : ""}>
-        <img class="sx-gif" src="assets/guides/${p.id}.gif" alt="Animated walkthrough: ${p.name} sign-up, drawn as a simplified sketch" width="640" height="360" loading="lazy">
+        <img class="sx-gif" src="assets/guides/${p.id}.gif" alt="Screen recording of the real ${p.name} sign-up pages" width="720" height="405" loading="lazy">
         <ol class="sx-steps">${p.steps.map(([t, d], n) => `<li style="--n:${n}"><span class="sx-n">${n + 1}</span><div><b>${t}</b><p>${d}</p></div></li>`).join("")}</ol>
         <button class="btn sx-open" data-url="${p.open}">${icon("open")} ${p.openLabel}</button>
       </div>
