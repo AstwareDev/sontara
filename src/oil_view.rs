@@ -84,6 +84,9 @@ pub fn level_color(t: &Theme, l: Level) -> Color {
 
 pub fn draw(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let Some(view) = app.oil.as_ref() else { return };
+    // The macro strip on top: oil is its Energy page.
+    let [strip_row, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).areas(area);
+    super::macro_view::strip(f, app, t, strip_row);
     let r = match app.oil_data.as_ref().map(|c| &c.state) {
         Some(Load::Ready(r)) => r,
         Some(Load::Failed(e)) => {
@@ -487,7 +490,7 @@ fn bar(share: f64, line: Option<f64>, width: usize, colour: Color, t: &Theme) ->
 }
 
 /// Values as a Braille line `w` cells wide and `h` tall.
-fn spark(values: &[f64], w: usize, h: usize) -> Vec<String> {
+pub(super) fn spark(values: &[f64], w: usize, h: usize) -> Vec<String> {
     if values.len() < 2 || w == 0 || h == 0 {
         return vec![String::new(); h];
     }

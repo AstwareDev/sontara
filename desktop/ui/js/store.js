@@ -149,7 +149,7 @@ export function openView(view, symbol = state.symbol) {
 /** The dock: shows `view` in this tab (or goes to a tab that already
  * shows it), like the terminal app's F keys. */
 export function setView(view, symbol = state.symbol) {
-  const i = state.tabs.findIndex((t) => t.view === view && (view === "oil" || t.symbol === symbol));
+  const i = state.tabs.findIndex((t) => t.view === view && (view === "oil" || view === "macro" || t.symbol === symbol));
   if (i >= 0) return switchTab(i);
   state.tabs[state.active] = { view, symbol: symbol || "AAPL" };
   const a = state.active;

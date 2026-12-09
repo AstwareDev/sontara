@@ -66,6 +66,9 @@ pub enum Command {
     /// Oil stocks and reserves on a map, at a scope (Europe, reserves,
     /// stocks or in the ground).
     Oil(Option<crate::oil::Scope>),
+    /// Growth, prices, jobs and more by country (World Bank, Eurostat,
+    /// Armstat); oil is its energy page.
+    Macro(Option<crate::econ::Page>),
     Hold(Hold),
     /// The email sent to the SEC when reading filings.
     SecContact(String),
@@ -143,6 +146,12 @@ pub const SPECS: &[Spec] = &[
         alias: "co",
         usage: "company NVDA",
         about: "Sales, profit, cash, buybacks, valuation, analysts and insiders (add cash or market for a page)",
+    },
+    Spec {
+        name: "macro",
+        alias: "eco",
+        usage: "macro inflation",
+        about: "How economies do: growth, inflation, jobs, income, debt, balance, europe, armenia, energy (oil)",
     },
     Spec {
         name: "oil",
@@ -309,6 +318,14 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             }
             Ok(Command::Company(ticker, page))
         }
+        Some("macro") => match args.first() {
+            None => Ok(Command::Macro(None)),
+            Some(w) => crate::econ::Page::parse(w).map(|p| Command::Macro(Some(p))).ok_or_else(|| {
+                ParseError(format!(
+                    "Unknown page \"{w}\". Try: macro growth, inflation, jobs, income, debt, balance, europe, armenia or energy"
+                ))
+            }),
+        },
         Some("oil") => match args.first() {
             None => Ok(Command::Oil(None)),
             Some(w) => crate::oil::Scope::parse(w).map(|s| Command::Oil(Some(s))).ok_or_else(|| {

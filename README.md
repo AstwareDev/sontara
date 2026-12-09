@@ -549,6 +549,29 @@ their own currency, and the price ratios are left out. Many companies (Apple
 among them) give no outlook figures in their release; the view says so
 rather than leaving a gap.
 
+## Macroeconomics
+
+`macro` opens how economies are doing, country by country. ← → walk the pages
+(or `macro inflation`, `macro jobs`…), and keep going into the oil maps: oil is
+the **Energy** page of the same view (F4, "Macro").
+
+- **Growth, Prices, Jobs, Income, Debt, Balance**: the World Bank's yearly figures
+  for 36 economies (the big ones, Armenia and its neighbours, the oil states).
+  Ranked, with a line for each country's last eleven years and a plain-words
+  reading ("Prices in Armenia rose 4.1% in 2024, 1.2 points lower than 2023").
+  The desktop app shades the world map by the figure too.
+- **Europe**: consumer prices month by month in 31 European countries, beside
+  the euro area's prices, energy prices, unemployment and growth (Eurostat).
+- **Armenia**: monthly consumer prices and economic activity from Armstat
+  (ArmStatBank), then Armenia next to Georgia, Azerbaijan, Türkiye, Iran and Russia.
+
+None needs a key. `sontara --check-macro` asks all three once and prints what
+came back. Armstat's tables are read by their own descriptions first and values
+are picked by their words, so a table that changes is reported, not guessed.
+Data: [World Bank](https://data.worldbank.org) (CC BY 4.0),
+[Eurostat](https://ec.europa.eu/eurostat),
+[ArmStatBank](https://statbank.armstat.am).
+
 ## Oil stocks and reserves
 
 `oil` opens a map of how much fuel each European country holds, with a row of
@@ -606,7 +629,7 @@ Earth's (public domain), simplified by `tools/worldmap.py`.
 Any panel can run on its own, full size, in its own terminal:
 
 ```sh
-sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply, company, oil
+sontara chart TSLA      # or: watchlist, portfolio, book, stats, news, movers, supply, company, oil, macro
 sontara dashboard TSLA  # every panel
 ```
 
