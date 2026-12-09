@@ -106,12 +106,14 @@ function onKey(e, solo) {
       done();
       const step = k === "ArrowUp" ? -1 : 1;
       if (f === "oil") return pub("oil-move", step);
+      if (f === "macro") return pub("macro-move", step);
       const list = ["news", "portfolio", "company", "movers"].includes(f) ? f : "watchlist";
       return moveCursor(list, step);
     }
     case "PageUp":
     case "PageDown": {
       if (f === "oil") return done(), pub("oil-move", k === "PageUp" ? -8 : 8);
+      if (f === "macro") return done(), pub("macro-move", k === "PageUp" ? -8 : 8);
       const list = ["news", "portfolio", "company", "movers", "watchlist"].includes(f) ? f : null;
       if (list) done(), moveCursor(list, k === "PageUp" ? -8 : 8);
       return;
@@ -130,6 +132,7 @@ function onKey(e, solo) {
       }
       if (f === "company") return done(), pub("company-page", step);
       if (f === "oil") return done(), pub("oil-scope", step);
+      if (f === "macro") return done(), pub("macro-page", step);
       if (f === "news") return done(), pub("news-scope");
       return;
     }
