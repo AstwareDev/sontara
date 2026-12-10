@@ -19,7 +19,7 @@ mod ui;
 // The data side lives in the shared `sontara-core` crate, so the desktop app
 // can use it too. These names keep `crate::data::...` working here.
 pub(crate) use sontara_core::{
-    analyst, config, data, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
+    analyst, config, data, econ, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
 };
 
 use std::time::Duration;
@@ -46,6 +46,9 @@ fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--check-exchanges") {
         let coin = std::env::args().nth(i + 1).unwrap_or_else(|| "BTC".into()).to_ascii_uppercase();
         return check_exchanges(&coin);
+    }
+    if std::env::args().any(|a| a == "--check-macro") {
+        return check_macro();
     }
     if std::env::args().any(|a| a == "--check-oil") {
         return check_oil();
@@ -146,6 +149,15 @@ fn main() -> Result<()> {
     }
     if let Some(p) = solo {
         app.set_solo(p);
+        // `sontara macro jobs`, `sontara oil stocks`: the page after the panel.
+        if p == app::Panel::Oil {
+            let word = args.get(1).map(|w| w.to_ascii_lowercase());
+            match (args[0].to_ascii_lowercase().as_str(), word) {
+                ("macro" | "eco" | "economy", w) => app.run(&format!("macro {}", w.unwrap_or_default())),
+                (_, Some(w)) => app.run(&format!("oil {w}")),
+                _ => {}
+            }
+        }
     } else if first_run {
         app.open_keys(true);
     }
@@ -170,12 +182,14 @@ Usage: sontara [PANEL] [TICKER]
   sontara chart TSLA    one panel, full size: watchlist, portfolio, chart, book, stats, news, movers
                         supply (sontara supply ANTHROPIC), company (sontara company NVDA)
                         or oil (sontara oil stocks: europe, reserves, stocks, ground)
+                        or macro (sontara macro inflation: growth, jobs, income, debt, balance, europe, armenia)
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
                         (--kiosk on the device: restart if it quits, start at login)
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --check-exchanges [BTC]
                         test every crypto exchange's book, trades and prices, then exit
   sontara --check-oil   test the oil stock and reserve sources, then exit
+  sontara --check-macro test the World Bank, Eurostat and Armstat sources, then exit
   sontara --graphics    show whether charts are drawn as pictures here, and how
   sontara --version
 
@@ -228,6 +242,62 @@ fn check_oil() -> Result<()> {
             println!("  oil in the ground: {} countries", r.proved.len());
             for x in r.proved.iter().take(5) {
                 println!("    {} {:>8} million barrels  ({})", x.code, oil::amount(x.mbbl), x.year);
+            }
+            for p in &r.problems {
+                println!("  problem: {p}");
+            }
+            Ok(())
+        }
+        Err(e) => {
+            println!("  failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `sontara --check-macro`: asks the World Bank, Eurostat and Armstat once
+/// and prints what came back.
+fn check_macro() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let client = data::keycheck::client();
+    println!("Asking the World Bank, Eurostat and Armstat…");
+    match rt.block_on(econ::fetch(&client)) {
+        Ok(r) => {
+            println!("  World Bank: {} economies", r.nations.len());
+            for g in econ::Gauge::ALL {
+                let ranked = r.ranked(g);
+                let show = |c: &str| r.figure(g, c).map(|(v, p)| format!("{c} {} ({p})", econ::number(v, g.unit())));
+                println!(
+                    "    {:<16} {:>2} countries   highest {}   lowest {}",
+                    g.name(),
+                    ranked.len(),
+                    ranked.first().and_then(|c| show(c)).unwrap_or_else(|| "–".into()),
+                    ranked.last().and_then(|c| show(c)).unwrap_or_else(|| "–".into()),
+                );
+            }
+            println!("  Eurostat, euro area: {} series", r.euro.len());
+            for s in &r.euro {
+                if let Some(p) = s.latest() {
+                    println!(
+                        "    {:<40} {:>6}  ({})",
+                        s.label,
+                        econ::number(p.value, "%"),
+                        econ::period_name(&p.period)
+                    );
+                }
+            }
+            println!("  Eurostat, prices by country: {} countries", r.places.len());
+            println!("  Armstat: {} series", r.armenia.len());
+            for s in &r.armenia {
+                if let Some(p) = s.latest() {
+                    println!(
+                        "    {:<40} {:>6}  ({})",
+                        s.label,
+                        econ::number(p.value, "%"),
+                        econ::period_name(&p.period)
+                    );
+                }
             }
             for p in &r.problems {
                 println!("  problem: {p}");
@@ -393,6 +463,7 @@ fn check_feeds() -> Result<()> {
                 data::Update::VenueFeed(..)
                 | data::Update::VenueTicker { .. }
                 | data::Update::Oil(_)
+                | data::Update::Macro(_)
                 | data::Update::BondYield(_)
                 | data::Update::Analyst { .. }
                 | data::Update::Logo { .. },
@@ -934,6 +1005,56 @@ mod tests {
             .collect();
         let history = data::history::History { candles, source: Source::Yahoo };
         app.on_update(Update::History { symbol: "EXR".into(), range: command::Range::Year5, result: Ok(history) });
+    }
+
+    #[test]
+    fn macro_view_walks_pages_and_into_oil() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = App::new(Config::default());
+        app.run("macro");
+        assert_eq!(app.focus, app::Panel::Oil);
+        app.request_news_and_movers();
+        assert!(app.outbox.iter().any(|r| matches!(r, data::Request::Macro)), "macro asks for its own data");
+        assert!(!app.outbox.iter().any(|r| matches!(r, data::Request::Oil)), "and not the oil sources");
+        let loading = render_named("macro-loading", 200, 50, &mut app);
+        assert!(loading.contains("Asking the World Bank"), "{loading}");
+        app.on_update(data::Update::Macro(Ok(econ::sample())));
+        let screen = render_named("macro-growth", 200, 50, &mut app);
+        for want in ["Growth", "Prices", "Energy", "Armenia", "median", "Georgia", "Data:"] {
+            assert!(screen.contains(want), "missing {want}\n{screen}");
+        }
+        app.run("macro inflation");
+        let screen = render_named("macro-inflation", 200, 50, &mut app);
+        assert!(screen.contains("Argentina") && screen.contains("Central banks"), "{screen}");
+        app.run("macro europe");
+        let screen = render_named("macro-europe", 200, 50, &mut app);
+        assert!(screen.contains("Euro area") && screen.contains("Germany"), "{screen}");
+        app.run("macro armenia");
+        let screen = render_named("macro-armenia", 200, 50, &mut app);
+        for want in ["Armstat", "Consumer prices", "Georgia", "Azerbaijan", "Armenia and neighbours"] {
+            assert!(screen.contains(want), "missing {want}\n{screen}");
+        }
+        assert_eq!(app.tab_title(app.active), "Macro · armenia");
+        assert_eq!(app.session(), ["macro-dashboard armenia"]);
+        // → walks on into the oil maps; ← comes back.
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert!(app.oil.as_ref().is_some_and(|v| v.page.is_none() && v.scope == oil::Scope::Europe));
+        app.request_news_and_movers();
+        assert!(app.outbox.iter().any(|r| matches!(r, data::Request::Oil)));
+        assert_eq!(app.tab_title(app.active), "Oil · Europe");
+        app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(app.oil.as_ref().and_then(|v| v.page), Some(econ::Page::Armenia));
+        // A saved tab opens again on the same page.
+        app.run("macro jobs");
+        let saved = app.session();
+        app.restore_session(&saved, 0);
+        assert_eq!(app.oil.as_ref().and_then(|v| v.page), Some(econ::Page::Gauge(econ::Gauge::Jobs)));
+        // A failed refresh keeps the figures on screen.
+        app.on_update(data::Update::Macro(Err("offline".into())));
+        let kept = render_named("macro-kept", 200, 50, &mut app);
+        assert!(kept.contains("workforce") || kept.contains("Georgia"), "{kept}");
+        app.run("macro nonsense");
+        assert!(app.status.is_error && app.status.text.contains("Unknown page"));
     }
 
     #[test]

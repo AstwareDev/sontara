@@ -19,8 +19,8 @@ use crate::data::history::Candle;
 use crate::data::news::Headline;
 use crate::{studies, theories};
 
-pub const DEFAULT_URL: &str = "https://unified-nvidia-api.vercel.app/v1";
-pub const DEFAULT_MODEL: &str = "moonshotai/kimi-k3";
+pub const DEFAULT_URL: &str = "https://nvidia-nim.astware.dev/v1";
+pub const DEFAULT_MODEL: &str = "moonshotai/kimi-k3.1-pro";
 pub const DEFAULT_EFFORT: &str = "low";
 /// How many candles the analyst predicts, unless the settings say otherwise.
 pub const DEFAULT_BARS: usize = 10;

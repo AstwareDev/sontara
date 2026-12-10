@@ -213,7 +213,7 @@ export const demo = {
             summary: "Demo forecast (made up): the price is holding above its 50-day average and the news is mostly positive, so a mild climb with a pullback in the middle looks likelier than a slide.",
             reasons: ["Broke above its Darvas box on higher volume", "Earnings beat and a bigger buyback in the headlines", "Price sits above the Ichimoku cloud"],
             risks: ["Inflation data next week could hit tech", "RSI is close to overbought"],
-            candles, searches: ["AAPL earnings guidance", "AAPL antitrust ruling"], headlines_read: 20, model: "moonshotai/kimi-k3", made_at: 0,
+            candles, searches: ["AAPL earnings guidance", "AAPL antitrust ruling"], headlines_read: 20, model: "moonshotai/kimi-k3.1-pro", made_at: 0,
           } } } });
         });
         return null;
@@ -304,6 +304,7 @@ export const demo = {
       case "open_link": window.open(a.url, "_blank"); return null;
       case "bond_yield": return { percent: 5.31, date: "2026-11-01" };
       case "oil": return import("./demo-oil.js").then((m) => m.OIL);
+      case "economy": return import("./demo-macro.js").then((m) => m.MACRO);
       // Served from the repository root, the demo reads the real map file.
       case "world_map": return fetch("../../crates/core/src/oil/world.txt").then((r) => (r.ok ? r.text() : ""));
       case "supply": return import("./demo-supply.js").then(({ SUPPLY }) => {

@@ -68,6 +68,8 @@ pub struct Shared {
     pub bond: Mutex<Option<(Instant, sontara_core::data::bonds::BondYield)>>,
     /// Oil stocks and reserves, and when they were read.
     pub oil: Mutex<Option<(Instant, sontara_core::oil::Report)>>,
+    /// Growth, prices and jobs (World Bank, Eurostat, Armstat), and when they were read.
+    pub economy: Mutex<Option<(Instant, sontara_core::econ::Report)>>,
     /// Supply chain sources per US ticker: the annual report's quotes and
     /// Finnhub's lists, each with when it was read.
     pub filings: Mutex<HashMap<String, Read<sontara_core::data::edgar::Filing>>>,
@@ -115,6 +117,7 @@ impl Shared {
             client: sontara_core::data::keycheck::client(),
             bond: Mutex::new(None),
             oil: Mutex::new(None),
+            economy: Mutex::new(None),
             filings: Mutex::new(HashMap::new()),
             peers: Mutex::new(HashMap::new()),
             problems: Mutex::new(problems),

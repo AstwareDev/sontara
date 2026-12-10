@@ -10,7 +10,7 @@ export const DOCK = [
   { key: "F1", name: "Dashboard", view: "dashboard", icon: "dashboard" },
   { key: "F2", name: "Chart", view: "chart", icon: "chart" },
   { key: "F3", name: "Company", view: "company", icon: "company", stock: true },
-  { key: "F4", name: "Energy", view: "oil", icon: "oil" },
+  { key: "F4", name: "Macro", view: "macro", icon: "macro" },
   { key: "F5", name: "Supply", view: "supply", icon: "supply", stock: true },
   { key: "F6", name: "News", view: "news", icon: "news" },
 ];
@@ -19,7 +19,7 @@ export const DOCK = [
 function current() {
   const t = state.tabs[state.active];
   if (!t) return null;
-  return DOCK.find((d) => d.view === t.view)?.key ?? null;
+  return DOCK.find((d) => d.view === t.view || (d.view === "macro" && t.view === "oil"))?.key ?? null;
 }
 
 export function go(key) {

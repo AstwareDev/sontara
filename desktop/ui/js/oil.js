@@ -13,7 +13,7 @@
 
 import { call } from "./api.js";
 import * as fmt from "./format.js";
-import { state, sub, toast } from "./store.js";
+import { setView, state, sub, toast } from "./store.js";
 import { el, empty, frame } from "./ui.js";
 
 const LEVEL = {
@@ -64,7 +64,7 @@ const flag = (code, cls = "flag") =>
     : "";
 
 /** a mixed toward b by t (0–1), as rgb(). */
-function mix(a, b, t) {
+export function mix(a, b, t) {
   const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const [x, y] = [p(a), p(b)];
   return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(",")})`;
@@ -77,7 +77,7 @@ let worldAsked = false;
 let report = null; // { ok } or { err }
 let askedAt = 0;
 
-function parseWorld(text) {
+export function parseWorld(text) {
   const out = [];
   for (const line of text.split("\n")) {
     if (line.startsWith("C ")) {
@@ -140,7 +140,7 @@ const nameOf = (r, code) => country(r, code)?.name || reserve(r, code)?.country 
 
 // ------------------------------------------------------------ projection
 
-function fit(v, w, h) {
+export function fit(v, w, h) {
   const squeeze = Math.max(0.3, Math.cos((((v.south + v.north) / 2) * Math.PI) / 180));
   const aspect = ((v.east - v.west) * squeeze) / (v.north - v.south);
   const want = w / Math.max(1, h);
@@ -159,7 +159,7 @@ function fit(v, w, h) {
   return out;
 }
 
-function projector(v, w, h) {
+export function projector(v, w, h) {
   return (lon, lat) => {
     // Only the world map wraps round the date line (Alaska's Aleutians).
     if (v.east - v.west > 300 && lon < v.west - 10) lon += 360;
@@ -174,7 +174,9 @@ export function oil(opts) {
   f.body.classList.add("oil-body");
   const scopes = el(`<div class="tabs">${SCOPES.map((s) => `<button class="tab" data-s="${s}">${SCOPE_NAME[s]}</button>`).join("")}</div>`);
   scopes.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setScope(b.dataset.s)));
-  f.controls.append(scopes);
+  const back = el(`<button class="tab energy" title="Growth, prices, jobs and more">‹ Macro</button>`);
+  back.onclick = () => setView("macro");
+  f.controls.append(back, scopes);
 
   f.body.innerHTML = `
     <div class="oil-head"></div>
@@ -217,8 +219,11 @@ export function oil(opts) {
   sub("oil-scope", (to) => {
     if (!f.root.offsetParent) return;
     if (typeof to === "string") return setScope(to);
-    const i = SCOPES.indexOf(scope);
-    setScope(SCOPES[(i + (to || 1) + SCOPES.length) % SCOPES.length]);
+    const i = SCOPES.indexOf(scope) + (to || 1);
+    // Past either end is the macro pages.
+    if (i < 0) { localStorage.setItem("sontara.macro.page", "armenia"); return setView("macro"); }
+    if (i >= SCOPES.length) { localStorage.setItem("sontara.macro.page", "growth"); return setView("macro"); }
+    setScope(SCOPES[i]);
   });
 
   let mapKey = "";
