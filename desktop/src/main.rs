@@ -75,6 +75,7 @@ fn run() -> anyhow::Result<()> {
             commands::logo,
             commands::bond_yield,
             commands::oil,
+            commands::economy,
             commands::world_map,
             commands::supply,
         ])
