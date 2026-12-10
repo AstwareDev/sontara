@@ -16,6 +16,9 @@ pub enum KeyName {
     AlpacaId,
     AlpacaSecret,
     Finnhub,
+    /// Tavily web search for the AI analyst. Not on the keys screen: set it
+    /// with `ai key`.
+    Tavily,
 }
 
 impl KeyName {
@@ -26,6 +29,7 @@ impl KeyName {
             KeyName::AlpacaId => "Alpaca Key ID",
             KeyName::AlpacaSecret => "Alpaca Secret Key",
             KeyName::Finnhub => "Finnhub API key",
+            KeyName::Tavily => "Tavily API key",
         }
     }
 
@@ -34,6 +38,7 @@ impl KeyName {
         match self {
             KeyName::AlpacaId | KeyName::AlpacaSecret => "app.alpaca.markets, Paper Trading, API Keys panel",
             KeyName::Finnhub => "finnhub.io/dashboard, shown after you sign in",
+            KeyName::Tavily => "app.tavily.com, API keys (free plan: 1,000 searches a month)",
         }
     }
 
@@ -52,6 +57,12 @@ impl KeyName {
                 "3  Copy it and paste it here (the free plan allows 60 calls a minute).",
                 "",
             ],
+            KeyName::Tavily => [
+                "1  Sign up free at tavily.com.",
+                "2  Copy the key from app.tavily.com (it starts with tvly-).",
+                "3  In Sontara: ai key tvly-...",
+                "",
+            ],
         }
     }
 
@@ -60,6 +71,7 @@ impl KeyName {
             KeyName::AlpacaId => "alpaca-key-id",
             KeyName::AlpacaSecret => "alpaca-secret",
             KeyName::Finnhub => "finnhub",
+            KeyName::Tavily => "tavily",
         }
     }
 
@@ -68,6 +80,7 @@ impl KeyName {
             KeyName::AlpacaId => &["ALPACA_KEY_ID", "APCA_API_KEY_ID"],
             KeyName::AlpacaSecret => &["ALPACA_SECRET", "APCA_API_SECRET_KEY"],
             KeyName::Finnhub => &["FINNHUB_KEY"],
+            KeyName::Tavily => &["TAVILY_API_KEY"],
         }
     }
 }

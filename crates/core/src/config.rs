@@ -41,6 +41,12 @@ pub struct Config {
     pub active_tab: usize,
     /// Tickers opened lately, newest first (the palette's Recent list).
     pub recent: Vec<String>,
+    /// The AI analyst: an OpenAI-compatible gateway, the model, how hard it
+    /// thinks ("none", "low", "high", "max") and how many candles it draws.
+    pub ai_url: String,
+    pub ai_model: String,
+    pub ai_effort: String,
+    pub ai_bars: usize,
 }
 
 impl Default for Config {
@@ -57,6 +63,10 @@ impl Default for Config {
             tabs: Vec::new(),
             active_tab: 0,
             recent: Vec::new(),
+            ai_url: crate::analyst::DEFAULT_URL.into(),
+            ai_model: crate::analyst::DEFAULT_MODEL.into(),
+            ai_effort: crate::analyst::DEFAULT_EFFORT.into(),
+            ai_bars: crate::analyst::DEFAULT_BARS,
         }
     }
 }
@@ -66,6 +76,17 @@ impl Config {
     /// `sec_contact` setting.
     pub fn sec_contact(&self) -> String {
         std::env::var("SONTARA_SEC_CONTACT").ok().filter(|v| !v.trim().is_empty()).unwrap_or(self.sec_contact.clone())
+    }
+
+    /// What the AI analyst needs, with the Tavily key (if any) from the keyring.
+    pub fn analyst(&self, tavily: Option<String>) -> crate::analyst::Settings {
+        crate::analyst::Settings {
+            url: self.ai_url.clone(),
+            model: self.ai_model.clone(),
+            effort: self.ai_effort.clone(),
+            bars: self.ai_bars,
+            tavily,
+        }
     }
 
     pub fn path() -> Option<PathBuf> {

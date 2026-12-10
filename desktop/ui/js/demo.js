@@ -195,6 +195,33 @@ export const demo = {
           }));
         }
         return null;
+      case "analyst": {
+        const base = chart(a.symbol, "1y").candles;
+        const last = base[base.length - 1];
+        later(1800, () => {
+          let prev = last.c;
+          let t = last.t;
+          const candles = Array.from({ length: 10 }, (_, i) => {
+            t += 86400;
+            const o = prev;
+            const c = o * (1 + 0.004 + (i % 3 === 2 ? -0.009 : 0.003) + gauss() * 0.002);
+            prev = c;
+            return { t, o, h: Math.max(o, c) * 1.004, l: Math.min(o, c) * 0.996, c, v: 0 };
+          });
+          emit("update", { Analyst: { symbol: a.symbol, result: { Ok: {
+            symbol: a.symbol, bias: "up", confidence: 64,
+            summary: "Demo forecast (made up): the price is holding above its 50-day average and the news is mostly positive, so a mild climb with a pullback in the middle looks likelier than a slide.",
+            reasons: ["Broke above its Darvas box on higher volume", "Earnings beat and a bigger buyback in the headlines", "Price sits above the Ichimoku cloud"],
+            risks: ["Inflation data next week could hit tech", "RSI is close to overbought"],
+            candles, searches: ["AAPL earnings guidance", "AAPL antitrust ruling"], headlines_read: 20, model: "moonshotai/kimi-k3", made_at: 0,
+          } } } });
+        });
+        return null;
+      }
+      case "save_tavily_key":
+        return null;
+      case "has_tavily_key":
+        return false;
       case "chart":
         later(250, () => emit("chart", { ok: chart(a.symbol, a.range) }));
         return null;
