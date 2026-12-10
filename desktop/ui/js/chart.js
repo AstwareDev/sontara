@@ -97,7 +97,7 @@ export class Chart {
     if (!d) return 0;
     const n = d.candles.length;
     const on = this.opts.studies;
-    let f = 0;
+    let f = this.opts.ghosts?.length || 0;
     if (on.has("box")) for (const b of d.outlook?.boxes || []) f = Math.max(f, b.end + 1 - n);
     for (const k of THEORIES) {
       if (!on.has(k)) continue;
@@ -260,6 +260,14 @@ export class Chart {
         }
       }
     }
+    // The analyst's ghost candles widen the scale too.
+    const ghosts = this.opts.ghosts || [];
+    ghosts.forEach((k, j) => {
+      if (n + j >= vf && n + j <= vt + 1) {
+        lo = Math.min(lo, k.l);
+        hi = Math.max(hi, k.h);
+      }
+    });
     const marks = THEORIES.filter((k) => this.opts.studies.has(k)).flatMap((k) => d.theories?.[k] || []);
     for (const m of marks) {
       if (m.kind === "Area") {
@@ -468,6 +476,41 @@ export class Chart {
           g.fillText(label, x0 + 6, b.path === "Down" ? y1 - 4 : y0 + 4);
         }
         this.projHit.push({ b, x0, x1, y0, y1 });
+      }
+    }
+
+    // The analyst's forecast: see-through candles with a dashed outline,
+    // so they never pass for real prices.
+    if (ghosts.length && this.opts.style !== "line") {
+      const bw = Math.max(3, Math.min(step * 0.68, 22));
+      let tipX = null;
+      ghosts.forEach((k, j) => {
+        const i = n + j;
+        if (i > lastX) return;
+        const col = k.c >= k.o ? C.up : C.down;
+        const x = Math.round(xOf(i)) + 0.5;
+        if (x < -bw || x > pw + bw) return;
+        tipX ??= x;
+        g.strokeStyle = alpha(col, 0.6);
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(x, yOf(k.h));
+        g.lineTo(x, yOf(k.l));
+        g.stroke();
+        const y = Math.min(yOf(k.o), yOf(k.c));
+        const h = Math.max(2, Math.abs(yOf(k.c) - yOf(k.o)));
+        g.fillStyle = alpha(col, 0.2);
+        g.fillRect(Math.round(x - bw / 2), y, Math.round(bw), h);
+        g.strokeStyle = alpha(col, 0.9);
+        g.setLineDash([3, 2]);
+        g.strokeRect(Math.round(x - bw / 2) + 0.5, Math.round(y) + 0.5, Math.round(bw), Math.round(h));
+        g.setLineDash([]);
+      });
+      if (tipX != null) {
+        g.font = '600 11px "Instrument Sans", system-ui, sans-serif';
+        g.fillStyle = alpha(C.signal, 0.9);
+        g.textBaseline = "top";
+        g.fillText("✦ AI guess", Math.max(6, tipX - 8), top + 6);
       }
     }
 

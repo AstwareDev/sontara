@@ -119,6 +119,9 @@ pub struct ChartData<'a> {
     pub boxes: &'a [DarvasBox],
     /// Boxes projected past the last candle, and the theories' overlays.
     pub projected: &'a [Projected],
+    /// The AI analyst's forecast: candles after the last real one, drawn
+    /// as ghosts (outlined, see-through).
+    pub ghosts: &'a [Candle],
     pub marks: &'a [Mark],
     /// Graham's value per share: a line the price is above or below, with
     /// a dot where a close crossed it.
@@ -220,6 +223,10 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
     for b in data.projected.iter().filter(|b| b.start < n + data.future) {
         see(b.top);
         see(b.bottom);
+    }
+    for g in data.ghosts {
+        see(g.h);
+        see(g.l);
     }
     for m in data.marks {
         m.prices().into_iter().for_each(&mut see);
@@ -487,6 +494,42 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
             }
         }
     }
+    // --- the analyst's ghost candles: same strokes, faded, in the future
+    for (i, k) in data.ghosts.iter().enumerate() {
+        let x = x_at((n + i) as f64);
+        if x >= plot.right() {
+            break;
+        }
+        let half = |p: f64| (frac(p) * rows * 2.0) as usize;
+        let (wick_top, wick_bot) = (half(k.h), half(k.l));
+        let (body_top, body_bot) = (half(k.o.max(k.c)), half(k.o.min(k.c)));
+        let color = mix(if k.c >= k.o { c.up } else { c.down }, c.paper, 0.6);
+        for row in wick_top / 2..=wick_bot / 2 {
+            let part = |h: usize| {
+                if (body_top..=body_bot).contains(&h) {
+                    2
+                } else if (wick_top..=wick_bot).contains(&h) {
+                    1
+                } else {
+                    0
+                }
+            };
+            let sym = match (part(row * 2), part(row * 2 + 1)) {
+                (2, 2) => "┇",
+                (1, 1) => "╎",
+                (2, 0) => "╹",
+                (0, 2) => "╻",
+                (1, 0) => "╵",
+                (0, 1) => "╷",
+                (2, 1) => "╿",
+                (1, 2) => "╽",
+                _ => continue,
+            };
+            let y = plot.y + row as u16;
+            buf[(x, y)].set_symbol(sym).set_fg(color);
+            taken[(y - plot.y) as usize * plot.width as usize + (x - plot.x) as usize] = true;
+        }
+    }
     dots.draw(buf, &taken);
     for (x, y, text, color) in line_labels.into_iter().chain(odds_labels) {
         if y < plot.bottom() && x < plot.right() {
@@ -498,7 +541,13 @@ pub fn render(data: &ChartData, c: &Colors, area: Rect, buf: &mut Buffer, gfx: O
     let now = x_of(n - 1) + 1;
     if data.future > 0 && now < plot.right() {
         let room = plot.right() - now - 1;
-        let label = if room >= 10 { "projected" } else { "next" };
+        let label = if !data.ghosts.is_empty() && room >= 6 {
+            "AI guess"
+        } else if room >= 10 {
+            "projected"
+        } else {
+            "next"
+        };
         if room as usize >= label.len() {
             buf.set_string(now + 1, plot.y, label, Style::new().fg(c.axis));
         }
@@ -731,6 +780,26 @@ impl Pixels<'_> {
             if let Some(p) = b.odds {
                 let edge = if b.path == Path::Down { y1 - 3.0 } else { y0 + 3.0 };
                 cv.line((x0 + 3.0, edge), (x0 + 3.0 + (x1 - x0 - 6.0) * p as f32, edge), 2.0, rgba(col, 0.8), None);
+            }
+        }
+
+        // The analyst's ghost candles: see-through bodies with a dashed
+        // outline, so they never pass for real prices.
+        {
+            let body = (slot * 0.66).floor().max(1.0);
+            let wick = cv.scale.round().max(1.0);
+            for (i, k) in data.ghosts.iter().enumerate() {
+                if n + i >= total {
+                    break;
+                }
+                let x = fx((n + i) as f64);
+                let col = if k.c >= k.o { c.up } else { c.down };
+                cv.rect(x - wick / 2.0, y(k.h), wick, y(k.l) - y(k.h), rgba(col, 0.55));
+                let (top, bot) = (y(k.o.max(k.c)), y(k.o.min(k.c)));
+                let bot = bot.max(top + 1.0);
+                cv.rect(x - body / 2.0, top, body, bot - top, rgba(col, 0.22));
+                let (l, r) = (x - body / 2.0, x + body / 2.0);
+                cv.polyline(&[(l, top), (r, top), (r, bot), (l, bot), (l, top)], 1.1, rgba(col, 0.9), Some((3.0, 2.0)));
             }
         }
 
@@ -996,6 +1065,7 @@ mod tests {
             bands: None,
             boxes: &[],
             projected: &[],
+            ghosts: &[],
             marks: &[],
             graham: None,
             future: 0,
@@ -1020,6 +1090,50 @@ mod tests {
         assert!(has(0..plot_w / 2 - 1), "{s}");
         assert!(!has(plot_w / 2 + 1..plot_w), "{s}");
         assert!(s.contains('▏'), "the sweep's edge shows");
+    }
+
+    #[test]
+    fn analyst_ghosts_draw_in_the_future_and_widen_the_scale() {
+        let candles: Vec<Candle> = (0..30)
+            .map(|i| {
+                let base = 100.0 + i as f64 * 0.3;
+                Candle { t: i, o: base, c: base + 1.0, h: base + 2.0, l: base - 2.0, v: 1000.0 }
+            })
+            .collect();
+        // A forecast that climbs well above anything seen so far.
+        let ghosts: Vec<Candle> = (0..8)
+            .map(|i| {
+                let o = 110.0 + i as f64 * 3.0;
+                Candle { t: 30 + i, o, c: o + 2.0, h: o + 3.5, l: o - 1.0, v: 0.0 }
+            })
+            .collect();
+        let mk = |g: &[Candle]| {
+            let data = ChartData {
+                candles: &candles,
+                style: ChartStyle::Candles,
+                ma_fast: None,
+                ma_slow: None,
+                bands: None,
+                boxes: &[],
+                projected: &[],
+                ghosts: g,
+                marks: &[],
+                graham: None,
+                future: g.len(),
+                x_labels: vec![],
+                price_label: |p| format!("{p:.0}"),
+                reveal: 1.0,
+            };
+            screen(&data, 80, 16)
+        };
+        let with = mk(&ghosts);
+        println!("{with}");
+        assert!(with.contains("AI guess"), "the future is labelled");
+        assert!(with.contains('┇') || with.contains('╎'), "ghosts use dotted strokes");
+        let without = mk(&[]);
+        assert!(!without.contains('┇') && !without.contains("AI guess"));
+        let top = |s: &str| s.lines().next().unwrap().split_whitespace().last().unwrap().parse::<f64>().unwrap();
+        assert!(top(&with) > top(&without) + 10.0, "the price scale grows to hold the forecast");
     }
 
     #[test]
@@ -1063,6 +1177,15 @@ mod tests {
         }
         marks.iter_mut().for_each(|m| m.shift(from as f64));
         let future = projected.iter().map(|b| b.end + 1 - shown.len()).max().unwrap_or(0).max(30);
+        let tip = *shown.last().unwrap();
+        let ghosts: Vec<Candle> = (0..10)
+            .scan(tip.c, |p, i| {
+                let o = *p;
+                let c = o * (1.0 + 0.006 * if i % 3 == 2 { -0.8 } else { 1.0 });
+                *p = c;
+                Some(Candle { t: 400 + i, o, c, h: o.max(c) * 1.004, l: o.min(c) * 0.996, v: 0.0 })
+            })
+            .collect();
         let data = ChartData {
             candles: shown,
             style: ChartStyle::Candles,
@@ -1071,6 +1194,7 @@ mod tests {
             bands: Some(&bands),
             boxes: &boxes,
             projected: &projected,
+            ghosts: &ghosts,
             marks: &marks,
             graham: Some(shown[shown.len() / 2].c),
             future,
@@ -1140,6 +1264,7 @@ mod tests {
             bands: None,
             boxes: &[],
             projected: &projected,
+            ghosts: &[],
             marks: &marks,
             graham: Some(101.0),
             future: 40,

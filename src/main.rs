@@ -3,6 +3,7 @@
 //! main.rs only sets the terminal up, runs the event loop, and puts the
 //! terminal back the way it was, even after a crash.
 
+mod analyst_view;
 mod anim;
 mod app;
 mod candles;
@@ -18,7 +19,7 @@ mod ui;
 // The data side lives in the shared `sontara-core` crate, so the desktop app
 // can use it too. These names keep `crate::data::...` working here.
 pub(crate) use sontara_core::{
-    config, data, econ, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
+    analyst, config, data, econ, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
 };
 
 use std::time::Duration;
@@ -464,6 +465,7 @@ fn check_feeds() -> Result<()> {
                 | data::Update::Oil(_)
                 | data::Update::Macro(_)
                 | data::Update::BondYield(_)
+                | data::Update::Analyst { .. }
                 | data::Update::Logo { .. },
             ) => {}
             Ok(data::Update::Book { symbol, book, source }) => {

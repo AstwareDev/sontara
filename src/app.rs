@@ -174,6 +174,9 @@ pub struct App {
     pub input: String,
     pub typing: bool,
     pub show_help: bool,
+    /// The AI analyst per ticker, and whether its report popup is open.
+    pub analyst: HashMap<String, crate::analyst_view::AnalystState>,
+    pub show_analyst: bool,
     pub confirm_quit: bool,
     pub should_quit: bool,
     pub status: Status,
@@ -574,6 +577,8 @@ impl App {
             input: String::new(),
             typing: false,
             show_help: false,
+            analyst: HashMap::new(),
+            show_analyst: false,
             confirm_quit: false,
             should_quit: false,
             status: Status {
@@ -699,6 +704,7 @@ impl App {
             Update::Breakdown { symbol, result } => {
                 self.breakdowns.insert(symbol, Cached::new(loaded(result)));
             }
+            Update::Analyst { symbol, result } => self.on_analyst(symbol, result),
             Update::BondYield(result) => self.bond = Some(Cached::new(loaded(result))),
             Update::Oil(result) => {
                 // A failed refresh keeps the figures already on screen.
@@ -1117,6 +1123,10 @@ impl App {
         if self.on_tab_key(key) {
             return;
         }
+        if self.show_analyst {
+            self.show_analyst = false;
+            return;
+        }
         if self.show_help {
             // Any key closes help, so nobody gets stuck in it.
             self.show_help = false;
@@ -1518,6 +1528,12 @@ impl App {
             }
             return;
         }
+        if self.show_analyst {
+            if matches!(m.kind, Down(_)) {
+                self.show_analyst = false;
+            }
+            return;
+        }
         if self.show_help {
             if matches!(m.kind, Down(_)) {
                 self.show_help = false;
@@ -1723,6 +1739,7 @@ impl App {
                     "Saved. The SEC will see this email with each filing request; nobody else does.".into(),
                 );
             }
+            Command::Analyst(a) => self.analyst_command(a),
             Command::Help => self.show_help = true,
             Command::Quit => self.should_quit = true,
         }
