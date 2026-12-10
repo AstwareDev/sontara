@@ -510,7 +510,7 @@ export class Chart {
         g.font = '600 11px "Instrument Sans", system-ui, sans-serif';
         g.fillStyle = alpha(C.signal, 0.9);
         g.textBaseline = "top";
-        g.fillText("✦ AI guess", Math.max(6, tipX - 8), top + 6);
+        g.fillText("Kimi's guess", Math.max(6, tipX - 8), top + 22);
       }
     }
 
