@@ -159,6 +159,63 @@ function chart(symbol, range) {
 }
 
 const later = (ms, fn) => setTimeout(fn, ms);
+const later2 = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
+const aiDemo = { url: "https://nvidia-nim.astware.dev/v1", model: "moonshotai/kimi-k3.1-pro", effort: "low", bars: 10, tavily: null, tavily_env: false };
+
+/** A scripted conversation, streamed the way the real agent does it. */
+function demoChat(a) {
+  const q = a.text.toLowerCase();
+  const sym = a.symbol || "AAPL";
+  const id = a.id;
+  const ev = (event) => emit("update", { Chat: { id, event } });
+  let t = 250;
+  const at = (fn, gap = 300) => { t += gap; later(t, fn); };
+  const say = (text) => text.split(/(?<=\s)/).forEach((w) => at(() => ev({ kind: "text", delta: w }), 28));
+  const step = (name, label, note, ms = 700) => {
+    const call = "c" + Math.random().toString(36).slice(2, 7);
+    at(() => ev({ kind: "tool_start", call, name, label }), 120);
+    at(() => ev({ kind: "tool_done", call, ok: true, note }), ms);
+    return call;
+  };
+  const widget = (w) => at(() => ev({ kind: "widget", call: "w", widget: w }), 200);
+  const think = (text) => text.split(/(?<=\s)/).forEach((w) => at(() => ev({ kind: "thinking", delta: w }), 18));
+  const cs = chart(sym, "6m").candles.slice(-110).map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v || 0 }));
+  const lastC = cs[cs.length - 1];
+  if (/forecast|analy|predict|next/.test(q)) {
+    think("The user wants an analysis of " + sym + ". I should read the chart theories first, then check the news, and only then commit to a forecast. ");
+    step("analyze_chart", "Reading the chart of " + sym, sym + ": 252 daily bars, last close " + lastC.c.toFixed(2));
+    step("get_news", "Reading the news on " + sym, "15 headlines");
+    step("web_search", "Searching the web: " + sym + " earnings guidance", "searched", 1100);
+    widget({ type: "chart", symbol: sym, range: "6m", title: sym + " · 6m with key levels", candles: cs, levels: [
+      { price: lastC.c * 1.045, label: "Resistance" }, { price: lastC.c * 0.955, label: "Support" } ] });
+    widget({ type: "metrics", title: "What the theories say", items: [
+      { label: "Darvas box", value: "Breakout", tone: "up", note: "closed above the top on 1.8× volume" },
+      { label: "50/200 average", value: "Golden cross", tone: "up", note: "since Sep 3" },
+      { label: "RSI (14)", value: "58", note: "neither stretched nor washed out" },
+      { label: "Graham value", value: "$171.40", tone: "down", note: "price is 35% above it" } ] });
+    let prev = lastC.c, tt = lastC.t;
+    const g = Array.from({ length: a.bars || 10 }, (_, i) => { tt += 86400 * (i % 5 === 4 ? 3 : 1); const o = prev; const c = o * (1 + 0.004 + (i % 3 === 2 ? -0.009 : 0.003) + gauss() * 0.002); prev = c; return { t: tt, o, h: Math.max(o, c) * 1.004, l: Math.min(o, c) * 0.996, c, v: 0 }; });
+    widget({ type: "forecast", last_close: lastC.c, recent: cs.slice(-40), forecast: {
+      symbol: sym, bias: "up", confidence: 64, candles: g, searches: [], headlines_read: 15, model: aiDemo.model, made_at: 0,
+      summary: "The trend is up and the breakout is holding, but the price is well above its Graham value and RSI is close to stretched, so expect a climb with a pullback in the middle rather than a straight line.",
+      reasons: ["Broke above its Darvas box on higher volume", "Earnings beat and a bigger buyback in the headlines", "Price sits above the Ichimoku cloud"],
+      risks: ["Inflation data next week could hit big tech", "35% above Graham value leaves little margin of safety"] } });
+    say("**Short version:** " + sym + " leans **up**, but I'd treat the climb as a path, not a promise. The ghost candles are now on your chart. A few things worth watching:\n\n- A close back inside the old box would cancel the breakout.\n- The support line above is where buyers stepped in last month.\n\n*A model's guess, not advice.*");
+  } else if (/fuel|oil|reserve/.test(q)) {
+    step("get_oil", "Reading oil and fuel stocks", "oil and fuel stocks", 1200);
+    widget({ type: "bars", title: "Days of fuel cover, lowest first", unit: "days", items: [["Cyprus", 61], ["Lithuania", 74], ["Greece", 83], ["Slovenia", 88], ["Portugal", 94], ["Italy", 101], ["Germany", 118], ["France", 126]].map(([label, value]) => ({ label, value, note: "" })) });
+    say("Cover is thinnest in the **eastern Mediterranean and the Baltics**. Cyprus and Lithuania sit well under the EU's 90-day minimum, Greece just below it.\n\nThe biggest strategic reserves are the US, China and Japan; ask me to compare them.");
+  } else if (/watchlist|rank|portfolio/.test(q)) {
+    step("get_portfolio", "Reading your portfolio", "8 watched, 2 held");
+    widget({ type: "table", title: "Your watchlist, today", columns: ["Ticker", "Price", "Change", "Note"], rows: [["NVDA", "142.60", "+2.4%", "Leading"], ["AAPL", "231.40", "+0.8%", ""], ["MSFT", "438.20", "+0.3%", ""], ["BTC", "96,420", "−0.4%", "Quiet"], ["TSLA", "352.10", "−1.9%", "Weakest"]] });
+    say("**NVDA** leads the list today; **TSLA** is the one to look at, down almost 2% against a flat market.");
+  } else {
+    step("get_news", "Reading the news on " + sym, "15 headlines");
+    widget({ type: "news", symbol: sym, items: [["Reuters", "Shares rise as quarterly sales beat estimates"], ["Bloomberg", "Company expands its buyback by $10 billion"], ["CNBC", "Regulators open a review of the app store rules"]].map(([publisher, title], i) => ({ time: Math.floor(Date.now() / 1000) - (i + 1) * 5400, title, publisher, url: "https://example.com" })) });
+    say("The tone is **mostly positive**: sales beat and a bigger buyback. The regulatory review is the one item that could matter for the price, but it's early.");
+  }
+  at(() => ev({ kind: "done" }), 200);
+}
 let DEMO_CHART = null;
 import("./demo-chart.js").then((m) => (DEMO_CHART = m.CHART)).catch(() => {});
 
@@ -195,33 +252,16 @@ export const demo = {
           }));
         }
         return null;
-      case "analyst": {
-        const base = chart(a.symbol, "1y").candles;
-        const last = base[base.length - 1];
-        later(1800, () => {
-          let prev = last.c;
-          let t = last.t;
-          const candles = Array.from({ length: 10 }, (_, i) => {
-            t += 86400;
-            const o = prev;
-            const c = o * (1 + 0.004 + (i % 3 === 2 ? -0.009 : 0.003) + gauss() * 0.002);
-            prev = c;
-            return { t, o, h: Math.max(o, c) * 1.004, l: Math.min(o, c) * 0.996, c, v: 0 };
-          });
-          emit("update", { Analyst: { symbol: a.symbol, result: { Ok: {
-            symbol: a.symbol, bias: "up", confidence: 64,
-            summary: "Demo forecast (made up): the price is holding above its 50-day average and the news is mostly positive, so a mild climb with a pullback in the middle looks likelier than a slide.",
-            reasons: ["Broke above its Darvas box on higher volume", "Earnings beat and a bigger buyback in the headlines", "Price sits above the Ichimoku cloud"],
-            risks: ["Inflation data next week could hit tech", "RSI is close to overbought"],
-            candles, searches: ["AAPL earnings guidance", "AAPL antitrust ruling"], headlines_read: 20, model: "moonshotai/kimi-k3.1-pro", made_at: 0,
-          } } } });
-        });
+      case "chat_send": {
+        demoChat(a);
         return null;
       }
-      case "save_tavily_key":
-        return null;
-      case "has_tavily_key":
-        return false;
+      case "chat_stop": case "chat_reset": return null;
+      case "ai_settings": return { ...aiDemo, default_url: "https://nvidia-nim.astware.dev/v1", default_model: "moonshotai/kimi-k3.1-pro", default_effort: "low" };
+      case "save_ai_settings": Object.assign(aiDemo, { url: a.url, model: a.model, effort: a.effort, bars: a.bars }); if (a.tavily) aiDemo.tavily = "••••••••" + a.tavily.slice(-4); return null;
+      case "ai_models": return later2(500, ["moonshotai/kimi-k3.1-pro", "moonshotai/kimi-k2-thinking"]);
+      case "ai_test": return later2(700, a.model);
+      case "save_tavily_key": return null;
       case "chart":
         later(250, () => emit("chart", { ok: chart(a.symbol, a.range) }));
         return null;

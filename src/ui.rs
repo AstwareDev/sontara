@@ -80,7 +80,7 @@ pub const SIGNAL: Color = Color::Rgb(112, 136, 255);
 /// The signal colour on the day theme.
 pub const SIGNAL_DAY: Color = Color::Rgb(51, 82, 232);
 
-fn theme(name: &str) -> Theme {
+pub(crate) fn theme(name: &str) -> Theme {
     match name {
         // Day: chalk paper, ink text, the signal blue.
         "light" => Theme {
@@ -225,7 +225,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     // Popups drawn this frame. Panels underneath fall back to text, since
     // a picture would cover the popup (and wouldn't dim with the rest).
-    let modal = app.typing || app.show_help || app.show_analyst || app.keys_form.is_some();
+    let modal = app.typing || app.show_help || app.keys_form.is_some();
     app.gfx.avoid.clear();
     if modal {
         app.gfx.avoid.push(f.area());
@@ -250,9 +250,6 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     if app.show_help {
         draw_help(f, &t);
-    }
-    if app.show_analyst {
-        crate::analyst_view::draw_report(f, app, &t);
     }
     if let Some(form) = &app.keys_form {
         draw_keys_form(f, form, &t);
@@ -448,6 +445,7 @@ fn panel_name(p: Panel) -> &'static str {
         Panel::Supply => "Supply chain",
         Panel::Company => "Company",
         Panel::Oil => "Macro",
+        Panel::Chat => "Kimi",
     }
 }
 
@@ -478,6 +476,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::title(app),
         Panel::Oil => oil_view::title(app),
         Panel::Book => book_view::title(app),
+        Panel::Chat => crate::chat_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
     // Panels are cards. The focused one's border fades in to violet; a
@@ -523,6 +522,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::draw(f, app, t, inner),
         Panel::Oil => oil_view::draw(f, app, t, inner),
         Panel::Book => book_view::draw(f, app, t, inner),
+        Panel::Chat => crate::chat_view::draw(f, app, t, inner),
     }
 }
 
@@ -842,8 +842,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     spans.extend(
         [
             legend(graham.is_some(), "  ┄ Graham", t.graham),
-            legend(app.forecast().is_some() && range_is_daily, "  ▯ AI next", t.accent),
-            app.analyst_running().map(|s| Span::styled(format!("  ◌ AI reading… {s}s"), Style::new().fg(t.accent))),
+            legend(app.forecast().is_some() && range_is_daily, "  ▯ Kimi's guess", t.accent),
             legend(ma, "  ━ 50", t.ma_fast),
             legend(ma, " ━ 200", t.ma_slow),
             legend(app.study_on(Study::Bands), "  ━ bands", t.band),
@@ -1237,7 +1236,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         key("", "right-click for duplicate or its own window"),
         Line::raw(""),
         head("Keys"),
-        key("F1-F6", "Dash, Chart, Company, Macro, Supply, News"),
+        key("F1-F7", "Dash, Chart, Company, Macro, Supply, News, Kimi"),
         key("Ctrl+K  /", "Search everything: tickers, companies, views, tabs"),
         key("  in search", "Ctrl+S watchlist, → a ticker's actions, Shift+Tab category"),
         key("  NVDA AMD", "Several tickers: add all to the watchlist (+ adds, - removes)"),

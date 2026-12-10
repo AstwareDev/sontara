@@ -397,7 +397,7 @@ pub async fn open_window(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Res<()> {
-    const PANELS: [&str; 13] = [
+    const PANELS: [&str; 14] = [
         "chart",
         "book",
         "trades",
@@ -411,6 +411,7 @@ pub async fn open_window(
         "oil",
         "macro",
         "supply",
+        "chat",
     ];
     if !PANELS.contains(&panel.as_str()) {
         return Err(format!("unknown panel {panel}"));
@@ -429,8 +430,20 @@ pub async fn open_window(
     let mut b = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title(title)
         .inner_size(
-            if matches!(panel.as_str(), "dashboard" | "oil" | "macro" | "supply") { 1280.0 } else { 760.0 },
-            if matches!(panel.as_str(), "dashboard" | "oil" | "macro" | "supply") { 800.0 } else { 540.0 },
+            if matches!(panel.as_str(), "dashboard" | "oil" | "macro" | "supply") {
+                1280.0
+            } else if panel == "chat" {
+                900.0
+            } else {
+                760.0
+            },
+            if matches!(panel.as_str(), "dashboard" | "oil" | "macro" | "supply") {
+                800.0
+            } else if panel == "chat" {
+                760.0
+            } else {
+                540.0
+            },
         )
         .min_inner_size(320.0, 240.0)
         // Sontara draws its own title bar.
@@ -625,36 +638,175 @@ pub fn world_map() -> &'static str {
     sontara_core::oil::map::SOURCE
 }
 
-/// Asks the AI analyst about a ticker. It reads the daily chart, the news
-/// and the theories, and the forecast arrives later as an `Analyst` update.
+// ---------------------------------------------------------------------------
+// The Kimi chat: tabs of conversation, an agent with tools, and its settings
+
+/// What the agent is told about the screen: the ticker, the watchlist with
+/// live prices, the holdings.
+fn chat_context(shared: &Shared, symbol: &str, range: &str, graham: Option<f64>) -> sontara_core::chat::Context {
+    use sontara_core::chat::{Context, Holding, Quote};
+    let quotes = lock(&shared.quotes);
+    let price = |s: &str| quotes.get(&feed_symbol(s)).map(|q| q.price);
+    let config = lock(&shared.config);
+    let watchlist = config
+        .watchlist
+        .iter()
+        .map(|s| {
+            let q = quotes.get(&feed_symbol(s));
+            Quote { symbol: s.clone(), price: q.map(|q| q.price), change_pct: q.map(|q| q.change_pct) }
+        })
+        .collect();
+    let holdings = lock(&shared.portfolio)
+        .holdings
+        .iter()
+        .map(|h| Holding { symbol: h.symbol.clone(), shares: h.shares, avg_cost: h.avg_cost, price: price(&h.symbol) })
+        .collect();
+    Context {
+        symbol: symbol.to_string(),
+        range: range.to_string(),
+        watchlist,
+        holdings,
+        graham,
+        studies: config.studies.clone(),
+        contact: config.sec_contact(),
+    }
+}
+
+async fn tavily_key() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| secrets::load(KeyName::Tavily).ok().flatten().map(|(k, _)| k))
+        .await
+        .unwrap_or(None)
+}
+
+/// Says something in chat `id`. The answer arrives as `Chat` updates: text
+/// as it is written, tools as they run, widgets as they are ready.
 /// `graham` is the value per share the web UI already worked out, if any.
 #[tauri::command]
-pub async fn analyst(shared: State<'_, Shared>, symbol: String, graham: Option<f64>) -> Res<()> {
-    use sontara_core::data::{history, stocks};
-    let symbol = ticker(&symbol)?;
-    let keys = tauri::async_runtime::spawn_blocking(stocks::load_keys).await.unwrap_or_default();
-    let h = history::fetch(&shared.client, &symbol, Range::Year1, keys.alpaca).await?;
-    let tavily = tauri::async_runtime::spawn_blocking(|| secrets::load(KeyName::Tavily).ok().flatten().map(|(k, _)| k))
-        .await
-        .unwrap_or(None);
+pub async fn chat_send(
+    shared: State<'_, Shared>,
+    id: u64,
+    text: String,
+    symbol: String,
+    range: String,
+    graham: Option<f64>,
+) -> Res<()> {
+    if text.trim().is_empty() {
+        return Err("Nothing to send.".into());
+    }
+    let symbol = if symbol.trim().is_empty() { String::new() } else { ticker(&symbol)? };
+    let tavily = tavily_key().await;
     let settings = lock(&shared.config).analyst(tavily);
-    shared.hub().request(Request::Analyst { symbol, candles: h.candles, graham, settings });
+    let context = chat_context(&shared, &symbol, &range, graham);
+    shared.hub().request(Request::Chat { id, text, settings, context: Box::new(context) });
     Ok(())
 }
 
-/// Saves the Tavily key that lets the analyst search the web ("" to keep the old one).
+/// Stops the answer being written in chat `id`.
+#[tauri::command]
+pub fn chat_stop(shared: State<'_, Shared>, id: u64) {
+    shared.hub().request(Request::ChatStop { id });
+}
+
+/// Forgets chat `id`'s conversation (a new chat, or a closed tab).
+#[tauri::command]
+pub fn chat_reset(shared: State<'_, Shared>, id: u64) {
+    shared.hub().request(Request::ChatReset { id });
+}
+
+#[derive(Serialize)]
+pub struct AiSettings {
+    url: String,
+    model: String,
+    effort: String,
+    bars: usize,
+    /// The Tavily key with all but its ends hidden, if set.
+    tavily: Option<String>,
+    /// True when an environment variable sets the Tavily key (it wins).
+    tavily_env: bool,
+    default_url: &'static str,
+    default_model: &'static str,
+    default_effort: &'static str,
+}
+
+/// The chat's settings, for the settings window.
+#[tauri::command]
+pub fn ai_settings(shared: State<'_, Shared>) -> AiSettings {
+    let c = lock(&shared.config);
+    let key = secrets::load(KeyName::Tavily).ok().flatten();
+    AiSettings {
+        url: c.ai_url.clone(),
+        model: c.ai_model.clone(),
+        effort: c.ai_effort.clone(),
+        bars: c.ai_bars,
+        tavily: key.as_ref().map(|(k, _)| secrets::mask(k)),
+        tavily_env: matches!(key, Some((_, Origin::Env))),
+        default_url: sontara_core::analyst::DEFAULT_URL,
+        default_model: sontara_core::analyst::DEFAULT_MODEL,
+        default_effort: sontara_core::analyst::DEFAULT_EFFORT,
+    }
+}
+
+fn check_ai(url: &str, effort: &str) -> Res<String> {
+    let url = url.trim().trim_end_matches('/').to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("The gateway address must start with https:// (or http://).".into());
+    }
+    if !["none", "low", "medium", "high", "max"].contains(&effort) {
+        return Err(format!("\"{effort}\" is not an effort. Use none, low, high or max."));
+    }
+    Ok(url)
+}
+
+/// Saves the chat's settings. A blank `tavily` leaves the saved key alone.
+#[tauri::command]
+pub fn save_ai_settings(
+    shared: State<'_, Shared>,
+    url: String,
+    model: String,
+    effort: String,
+    bars: usize,
+    tavily: String,
+) -> Res<()> {
+    let url = check_ai(&url, &effort)?;
+    if model.trim().is_empty() {
+        return Err("Pick or type a model name.".into());
+    }
+    if !tavily.trim().is_empty() {
+        secrets::save(KeyName::Tavily, &tavily)?;
+    }
+    {
+        let mut c = lock(&shared.config);
+        c.ai_url = url;
+        c.ai_model = model.trim().to_string();
+        c.ai_effort = effort;
+        c.ai_bars = bars.clamp(3, sontara_core::analyst::MAX_BARS);
+    }
+    save_config(&shared)
+}
+
+/// The models the gateway offers, for the model picker.
+#[tauri::command]
+pub async fn ai_models(url: String) -> Res<Vec<String>> {
+    let url = check_ai(&url, "low")?;
+    sontara_core::chat::models(&sontara_core::chat::client(), &url).await
+}
+
+/// Tries the gateway with the settings as typed (not yet saved).
+#[tauri::command]
+pub async fn ai_test(url: String, model: String, effort: String) -> Res<String> {
+    let url = check_ai(&url, &effort)?;
+    let settings =
+        sontara_core::analyst::Settings { url, model: model.trim().to_string(), effort, bars: 10, tavily: None };
+    sontara_core::chat::ping(&sontara_core::chat::client(), &settings).await
+}
+
+/// Saves the Tavily key that lets the chat search the web ("" to keep the old one).
 #[tauri::command]
 pub fn save_tavily_key(key: String) -> Res<()> {
     if key.trim().is_empty() {
         return Ok(());
     }
     secrets::save(KeyName::Tavily, &key)
-}
-
-/// Whether the analyst can search the web (a Tavily key is stored).
-#[tauri::command]
-pub fn has_tavily_key() -> bool {
-    matches!(secrets::load(KeyName::Tavily), Ok(Some(_)))
 }
 
 /// The AAA corporate bond yield (FRED), read at most once an hour.

@@ -3,10 +3,10 @@
 //! main.rs only sets the terminal up, runs the event loop, and puts the
 //! terminal back the way it was, even after a crash.
 
-mod analyst_view;
 mod anim;
 mod app;
 mod candles;
+mod chat_view;
 mod command;
 mod graphics;
 mod keys_form;
@@ -19,7 +19,7 @@ mod ui;
 // The data side lives in the shared `sontara-core` crate, so the desktop app
 // can use it too. These names keep `crate::data::...` working here.
 pub(crate) use sontara_core::{
-    analyst, config, data, econ, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
+    config, data, econ, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
 };
 
 use std::time::Duration;
@@ -465,7 +465,7 @@ fn check_feeds() -> Result<()> {
                 | data::Update::Oil(_)
                 | data::Update::Macro(_)
                 | data::Update::BondYield(_)
-                | data::Update::Analyst { .. }
+                | data::Update::Chat { .. }
                 | data::Update::Logo { .. },
             ) => {}
             Ok(data::Update::Book { symbol, book, source }) => {
@@ -2340,5 +2340,92 @@ mod tests {
         assert_eq!(app.ticker, "MSFT");
         app.run("nws aapl");
         assert!(app.status.is_error && app.status.text.contains("news"));
+    }
+
+    #[test]
+    fn kimi_chat_streams_asks_and_shows_widgets() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        use sontara_core::chat::{Bar, Event, Metric, Widget};
+        let mut app = App::new(Config::default());
+        app.run("kimi");
+        assert_eq!(app.solo, Some(app::Panel::Chat));
+        let s = render(120, 36, &mut app);
+        assert!(s.contains("Ask Kimi"), "{s}");
+
+        // Typing goes to the chat, Enter sends it to the hub.
+        for c in "what moved NVDA?".chars() {
+            app.on_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.outbox.iter().any(|r| matches!(r, data::Request::Chat { text, .. } if text == "what moved NVDA?")));
+        assert!(app.chat.busy);
+
+        // The answer streams in, with a tool step and widgets.
+        fn ev(app: &mut App, e: Event) {
+            app.on_update(data::Update::Chat { id: 1, event: e });
+        }
+        ev(
+            &mut app,
+            Event::ToolStart { call: "1".into(), name: "get_news".into(), label: "Reading NVDA headlines".into() },
+        );
+        ev(&mut app, Event::ToolDone { call: "1".into(), ok: true, note: "8 stories".into() });
+        ev(
+            &mut app,
+            Event::Widget {
+                call: "2".into(),
+                widget: Widget::Metrics {
+                    title: "NVDA today".into(),
+                    items: vec![
+                        Metric {
+                            label: "Price".into(),
+                            value: "$912.10".into(),
+                            tone: "up".into(),
+                            note: "+2.4%".into(),
+                        },
+                        Metric {
+                            label: "Volume".into(),
+                            value: "48.2M".into(),
+                            tone: String::new(),
+                            note: String::new(),
+                        },
+                    ],
+                },
+            },
+        );
+        ev(
+            &mut app,
+            Event::Widget {
+                call: "3".into(),
+                widget: Widget::Bars {
+                    title: "Reserves".into(),
+                    unit: "Mb".into(),
+                    items: vec![
+                        Bar { label: "Germany".into(), value: 120.0, note: String::new() },
+                        Bar { label: "France".into(), value: 80.0, note: "down".into() },
+                    ],
+                },
+            },
+        );
+        ev(
+            &mut app,
+            Event::Text { delta: "NVDA rose on **strong demand**.\n\n- Data centre sales\n- New chips".into() },
+        );
+        let s = render_named("kimi_chat_midway", 120, 36, &mut app);
+        println!("{s}");
+        assert!(s.contains("Reading NVDA headlines") && s.contains("what moved NVDA?"), "{s}");
+        assert!(s.contains("$912.10") && s.contains("Germany") && s.contains("strong demand"), "{s}");
+        ev(&mut app, Event::Done);
+        assert!(!app.chat.busy);
+
+        // Settings open as a form and Esc leaves the chat.
+        app.run("kimi settings");
+        let s = render(120, 36, &mut app);
+        assert!(s.contains("Kimi settings") && s.contains("Reasoning effort"), "{s}");
+        app.on_key(KeyEvent::from(KeyCode::Esc));
+        app.on_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.solo, None);
+        // Small windows still draw.
+        app.run("kimi");
+        assert!(render(80, 24, &mut app).contains("Kimi"));
     }
 }
