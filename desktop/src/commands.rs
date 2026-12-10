@@ -625,6 +625,38 @@ pub fn world_map() -> &'static str {
     sontara_core::oil::map::SOURCE
 }
 
+/// Asks the AI analyst about a ticker. It reads the daily chart, the news
+/// and the theories, and the forecast arrives later as an `Analyst` update.
+/// `graham` is the value per share the web UI already worked out, if any.
+#[tauri::command]
+pub async fn analyst(shared: State<'_, Shared>, symbol: String, graham: Option<f64>) -> Res<()> {
+    use sontara_core::data::{history, stocks};
+    let symbol = ticker(&symbol)?;
+    let keys = tauri::async_runtime::spawn_blocking(stocks::load_keys).await.unwrap_or_default();
+    let h = history::fetch(&shared.client, &symbol, Range::Year1, keys.alpaca).await?;
+    let tavily = tauri::async_runtime::spawn_blocking(|| secrets::load(KeyName::Tavily).ok().flatten().map(|(k, _)| k))
+        .await
+        .unwrap_or(None);
+    let settings = lock(&shared.config).analyst(tavily);
+    shared.hub().request(Request::Analyst { symbol, candles: h.candles, graham, settings });
+    Ok(())
+}
+
+/// Saves the Tavily key that lets the analyst search the web ("" to keep the old one).
+#[tauri::command]
+pub fn save_tavily_key(key: String) -> Res<()> {
+    if key.trim().is_empty() {
+        return Ok(());
+    }
+    secrets::save(KeyName::Tavily, &key)
+}
+
+/// Whether the analyst can search the web (a Tavily key is stored).
+#[tauri::command]
+pub fn has_tavily_key() -> bool {
+    matches!(secrets::load(KeyName::Tavily), Ok(Some(_)))
+}
+
 /// The AAA corporate bond yield (FRED), read at most once an hour.
 #[tauri::command]
 pub async fn bond_yield(shared: State<'_, Shared>) -> Res<sontara_core::data::bonds::BondYield> {

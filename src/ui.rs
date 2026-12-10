@@ -35,44 +35,44 @@ mod oil_view;
 
 /// Colours for one theme. Everything reads its colours from here.
 pub(crate) struct Theme {
-    text: Color,
-    dim: Color,
-    title: Color,
-    border: Color,
-    focus: Color,
-    up: Color,
-    down: Color,
-    accent: Color,
+    pub(crate) text: Color,
+    pub(crate) dim: Color,
+    pub(crate) title: Color,
+    pub(crate) border: Color,
+    pub(crate) focus: Color,
+    pub(crate) up: Color,
+    pub(crate) down: Color,
+    pub(crate) accent: Color,
     /// Darvas boxes, moving averages and Bollinger bands on the chart.
-    boxes: Color,
-    ma_fast: Color,
-    ma_slow: Color,
-    band: Color,
+    pub(crate) boxes: Color,
+    pub(crate) ma_fast: Color,
+    pub(crate) ma_slow: Color,
+    pub(crate) band: Color,
     /// Faint chart grid lines and the inside of Darvas boxes.
-    grid: Color,
-    box_fill: Color,
-    vol_up: Color,
-    vol_down: Color,
+    pub(crate) grid: Color,
+    pub(crate) box_fill: Color,
+    pub(crate) vol_up: Color,
+    pub(crate) vol_down: Color,
     /// Fibonacci lines, the trend channel, the expected-range cone and
     /// Graham's value on the chart.
-    fib: Color,
-    channel: Color,
-    cone: Color,
-    graham: Color,
+    pub(crate) fib: Color,
+    pub(crate) channel: Color,
+    pub(crate) cone: Color,
+    pub(crate) graham: Color,
     /// Inside the panels (cards). Flashes and glows fade from this.
-    bg: Color,
+    pub(crate) bg: Color,
     /// Around the panels: the window itself, the top bar and the footer.
-    window: Color,
+    pub(crate) window: Color,
     /// Popups, hovered rows and the search box: one step lighter.
-    raised: Color,
+    pub(crate) raised: Color,
     /// Titles of panels that don't have focus.
-    subtitle: Color,
+    pub(crate) subtitle: Color,
     /// Key hints in the footer, the active tab and selected rows.
-    chip_fg: Color,
-    chip_bg: Color,
+    pub(crate) chip_fg: Color,
+    pub(crate) chip_bg: Color,
     /// Behind a price for a moment after it ticks up or down.
-    flash_up: Color,
-    flash_down: Color,
+    pub(crate) flash_up: Color,
+    pub(crate) flash_down: Color,
 }
 
 /// The UI signal colour: focus, the logo, links. Night theme.
@@ -225,7 +225,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     // Popups drawn this frame. Panels underneath fall back to text, since
     // a picture would cover the popup (and wouldn't dim with the rest).
-    let modal = app.typing || app.show_help || app.keys_form.is_some();
+    let modal = app.typing || app.show_help || app.show_analyst || app.keys_form.is_some();
     app.gfx.avoid.clear();
     if modal {
         app.gfx.avoid.push(f.area());
@@ -250,6 +250,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     if app.show_help {
         draw_help(f, &t);
+    }
+    if app.show_analyst {
+        crate::analyst_view::draw_report(f, app, &t);
     }
     if let Some(form) = &app.keys_form {
         draw_keys_form(f, form, &t);
@@ -831,6 +834,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     }
     // Darvas boxes and the 50/200 averages are daily (or weekly) tools.
     let daily = matches!(app.range, Range::Month6 | Range::Year1 | Range::Year5);
+    let range_is_daily = matches!(app.range, Range::Month1 | Range::Month6 | Range::Year1);
     let ma = app.study_on(Study::Averages) && daily;
     let boxes_on = app.study_on(Study::Boxes) && daily;
     let graham = app.study_on_graham().then(|| app.graham_value()).flatten();
@@ -838,6 +842,8 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     spans.extend(
         [
             legend(graham.is_some(), "  ┄ Graham", t.graham),
+            legend(app.forecast().is_some() && range_is_daily, "  ▯ AI next", t.accent),
+            app.analyst_running().map(|s| Span::styled(format!("  ◌ AI reading… {s}s"), Style::new().fg(t.accent))),
             legend(ma, "  ━ 50", t.ma_fast),
             legend(ma, " ━ 200", t.ma_slow),
             legend(app.study_on(Study::Bands), "  ━ bands", t.band),
@@ -903,7 +909,13 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
             });
         }
     }
-    let future = future.min(n);
+    // The analyst's forecast follows the daily chart only.
+    let ghosts: Vec<Candle> = match (app.forecast(), range_is_daily) {
+        (Some(fc), true) => fc.candles.clone(),
+        _ => Vec::new(),
+    };
+    future = future.max(ghosts.len());
+    let future = future.min(n.max(ghosts.len()));
     let x_labels = [0, n / 2, n - 1].into_iter().map(|i| (i, time_label(candles[i].t, app.range))).collect();
     let data = candles::ChartData {
         candles,
@@ -913,6 +925,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         bands: bands.as_deref(),
         boxes: &boxes,
         projected: &projected,
+        ghosts: &ghosts,
         marks: &marks,
         graham,
         future,
@@ -1257,13 +1270,13 @@ fn draw_help(f: &mut Frame, t: &Theme) {
     }
 }
 
-fn centered(area: Rect, w: u16, h: u16) -> Rect {
+pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
     Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
 }
 
-fn format_price(p: f64) -> String {
+pub(crate) fn format_price(p: f64) -> String {
     if p >= 10_000.0 {
         let whole = p.round() as u64;
         let s = whole.to_string();
