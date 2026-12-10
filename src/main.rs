@@ -19,7 +19,7 @@ mod ui;
 // The data side lives in the shared `sontara-core` crate, so the desktop app
 // can use it too. These names keep `crate::data::...` working here.
 pub(crate) use sontara_core::{
-    analyst, config, data, econ, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
+    analyst, config, congress, data, econ, names, oil, portfolio, sample, secrets, studies, supply, theories, valuation,
 };
 
 use std::time::Duration;
@@ -46,6 +46,9 @@ fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--check-exchanges") {
         let coin = std::env::args().nth(i + 1).unwrap_or_else(|| "BTC".into()).to_ascii_uppercase();
         return check_exchanges(&coin);
+    }
+    if std::env::args().any(|a| a == "--check-congress") {
+        return check_congress();
     }
     if std::env::args().any(|a| a == "--check-macro") {
         return check_macro();
@@ -154,6 +157,7 @@ fn main() -> Result<()> {
             let word = args.get(1).map(|w| w.to_ascii_lowercase());
             match (args[0].to_ascii_lowercase().as_str(), word) {
                 ("macro" | "eco" | "economy", w) => app.run(&format!("macro {}", w.unwrap_or_default())),
+                ("congress" | "cong" | "capitol", w) => app.run(&format!("congress {}", w.unwrap_or_default())),
                 (_, Some(w)) => app.run(&format!("oil {w}")),
                 _ => {}
             }
@@ -183,6 +187,7 @@ Usage: sontara [PANEL] [TICKER]
                         supply (sontara supply ANTHROPIC), company (sontara company NVDA)
                         or oil (sontara oil stocks: europe, reserves, stocks, ground)
                         or macro (sontara macro inflation: growth, jobs, income, debt, balance, europe, armenia)
+                        or congress (sontara congress NVDA: stocks, people, or a ticker)
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
                         (--kiosk on the device: restart if it quits, start at login)
   sontara --check-feeds test the data sources and API keys, then exit
@@ -190,6 +195,8 @@ Usage: sontara [PANEL] [TICKER]
                         test every crypto exchange's book, trades and prices, then exit
   sontara --check-oil   test the oil stock and reserve sources, then exit
   sontara --check-macro test the World Bank, Eurostat and Armstat sources, then exit
+  sontara --check-congress
+                        test the Congress trade sources, then exit
   sontara --graphics    show whether charts are drawn as pictures here, and how
   sontara --version
 
@@ -251,6 +258,36 @@ fn check_oil() -> Result<()> {
         Err(e) => {
             println!("  failed: {e}");
             std::process::exit(1);
+        }
+    }
+}
+
+/// `sontara --check-congress`: asks Capitol Trades (then the Congress
+/// Trading Monitor) once and prints what came back.
+fn check_congress() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let client = data::keycheck::client();
+    println!("Asking Capitol Trades, then the Congress Trading Monitor…");
+    match rt.block_on(congress::fetch(&client)) {
+        Ok(r) => {
+            println!("  Answered: {} ({} filings)", r.source, r.trades.len());
+            for p in &r.problems {
+                println!("  Skipped:  {p}");
+            }
+            if let Some((a, b)) = r.span() {
+                println!("  Filed from {a} to {b}; {} late", r.late());
+            }
+            let (buys, sells) = r.flow();
+            println!("  Bought about {}, sold about {}", congress::money(buys), congress::money(sells));
+            for t in r.tickers().iter().take(5) {
+                println!("    {:<6} {} buys, {} sells, {} members", t.ticker, t.buys, t.sells, t.people);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            println!("  Neither source answered: {e}");
+            std::process::exit(1)
         }
     }
 }
@@ -464,6 +501,7 @@ fn check_feeds() -> Result<()> {
                 | data::Update::VenueTicker { .. }
                 | data::Update::Oil(_)
                 | data::Update::Macro(_)
+                | data::Update::Congress(_)
                 | data::Update::BondYield(_)
                 | data::Update::Analyst { .. }
                 | data::Update::Logo { .. },
@@ -1005,6 +1043,48 @@ mod tests {
             .collect();
         let history = data::history::History { candles, source: Source::Yahoo };
         app.on_update(Update::History { symbol: "EXR".into(), range: command::Range::Year5, result: Ok(history) });
+    }
+
+    #[test]
+    fn congress_view_lists_trades_stocks_and_members() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = App::new(Config::default());
+        app.run("congress");
+        assert_eq!(app.focus, app::Panel::Oil);
+        app.request_news_and_movers();
+        assert!(app.outbox.iter().any(|r| matches!(r, data::Request::Congress)));
+        assert!(!app.outbox.iter().any(|r| matches!(r, data::Request::Macro | data::Request::Oil)));
+        let loading = render_named("congress-loading", 200, 50, &mut app);
+        assert!(loading.contains("Asking Capitol Trades"), "{loading}");
+        app.on_update(data::Update::Congress(Ok(congress::sample())));
+        let screen = render_named("congress-trades", 200, 50, &mut app);
+        for want in ["Latest trades", "Stocks", "Members", "filings", "bought", "BUY", "NVDA", "Data:"] {
+            assert!(screen.contains(want), "missing {want}\n{screen}");
+        }
+        assert_eq!(app.tab_title(app.active), "Congress · trades");
+        // → walks the pages; Enter on a stock lists only its trades; Esc clears.
+        app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        let screen = render_named("congress-stocks", 200, 50, &mut app);
+        assert!(screen.contains("buys") && screen.contains("people"), "{screen}");
+        app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let only = app.oil.as_ref().and_then(|v| v.filter.clone()).expect("a stock is picked");
+        assert_eq!(app.oil.as_ref().and_then(|v| v.congress), Some(congress::Page::Trades));
+        assert!(app.congress_items().len() < congress::sample().trades.len());
+        assert_eq!(app.session(), ["congress-dashboard trades"]);
+        app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.oil.as_ref().is_some_and(|v| v.filter.is_none()), "Esc clears {only} first");
+        app.run("congress people");
+        let screen = render_named("congress-members", 200, 50, &mut app);
+        assert!(screen.contains("Marjorie Vale") || screen.contains("Priya Raman"), "{screen}");
+        // A typed ticker filters the trades; a saved tab opens again.
+        app.run("congress nvda");
+        assert_eq!(app.oil.as_ref().and_then(|v| v.filter.clone()).as_deref(), Some("NVDA"));
+        let saved = app.session();
+        app.restore_session(&saved, 0);
+        assert_eq!(app.oil.as_ref().and_then(|v| v.congress), Some(congress::Page::Trades));
+        // A failed refresh keeps the trades on screen.
+        app.on_update(data::Update::Congress(Err("offline".into())));
+        assert!(matches!(app.congress_data.as_ref().map(|c| &c.state), Some(app::Load::Ready(_))));
     }
 
     #[test]
