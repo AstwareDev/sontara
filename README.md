@@ -549,6 +549,15 @@ their own currency, and the price ratios are left out. Many companies (Apple
 among them) give no outlook figures in their release; the view says so
 rather than leaving a gap.
 
+## Congress trades
+
+`congress` shows the stocks members of the US House and Senate buy and sell, as they report them under the STOCK Act. ← → walk three pages: **Latest trades** (newest filings first, with who, buy or sell, the stock, the size and how many days after the trade it was filed), **Stocks** (ranked by how many filings, buys against sells) and **Members** (ranked by estimated dollars traded). Enter on a trade opens its chart; Enter on a stock lists only its trades; Esc clears that. `congress NVDA` opens the trades in one stock, `congress people` the members.
+
+- Members must file within 45 days and give a size only as one of a few dollar brackets ($1,001-$15,000 and up), so every total is an estimate, taken from the middle of each bracket. Filings past 45 days are marked late.
+- Data comes from [Capitol Trades](https://www.capitoltrades.com) (free, no key, both chambers, the newest filings) and, if that is down, the open [Congress Trading Monitor](https://github.com/kadoa-org/congress-trading-monitor) (MIT), a daily copy of the House Clerk and Senate eFD filings. The most recent 400 filings are kept and refreshed every ten minutes.
+- `sontara --check-congress` tests both sources and prints what came back. The desktop app has the same view, in its command palette (Ctrl+K, "congress").
+- Based on a friend's `congress-updater` idea. Its House Clerk and Senate eFD page readers, Stockcircle scraping and Quiver's paid API are not part of Sontara.
+
 ## Macroeconomics
 
 `macro` opens how economies are doing, country by country. ← → walk the pages

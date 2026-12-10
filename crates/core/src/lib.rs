@@ -11,6 +11,7 @@
 
 pub mod analyst;
 pub mod config;
+pub mod congress;
 pub mod data;
 pub mod econ;
 pub mod names;

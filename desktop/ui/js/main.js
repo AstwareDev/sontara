@@ -26,7 +26,7 @@ const persist = !params.get("panel");
 
 const VIEW_NAMES = {
   dashboard: "Dashboard", chart: "Chart", book: "Order book", trades: "Trades", news: "News", stats: "Key stats",
-  company: "Company", movers: "Movers", watchlist: "Watchlist", portfolio: "Portfolio", oil: "Oil", macro: "Macro", supply: "Supply chain",
+  company: "Company", movers: "Movers", watchlist: "Watchlist", portfolio: "Portfolio", oil: "Oil", macro: "Macro", congress: "Congress", supply: "Supply chain",
 };
 const appWindow = inApp ? window.__TAURI__.window.getCurrentWindow() : null;
 
@@ -129,11 +129,11 @@ function tabStrip(host) {
       el.className = "vtab" + (i === state.active ? " active" : "");
       el.dataset.i = i;
       el.innerHTML = `<span class="vt-logo"></span>
-        <span class="vt-label">${t.view === "oil" ? "<b>Oil stocks</b>" : t.view === "macro" ? "<b>Macro</b>" : `${dash ? "" : `<span class="vt-view">${VIEW_NAMES[t.view]}</span> · `}<b>${fmt.esc(t.symbol)}</b>`}</span>
+        <span class="vt-label">${t.view === "oil" ? "<b>Oil stocks</b>" : t.view === "macro" ? "<b>Macro</b>" : t.view === "congress" ? "<b>Congress</b>" : `${dash ? "" : `<span class="vt-view">${VIEW_NAMES[t.view]}</span> · `}<b>${fmt.esc(t.symbol)}</b>`}</span>
         ${dash && q ? `<span class="num vt-chg ${q.live ? fmt.tone(q.change_pct) : "sample"}">${fmt.pct(q.change_pct)}</span>` : ""}
         ${state.tabs.length > 1 ? `<span class="vt-x" title="Close (Ctrl W)">${icon("close")}</span>` : ""}`;
       el.querySelector(".vt-logo").replaceWith(dash ? logo(t.symbol, 16) : iconSpan(PANEL_ICON[t.view]));
-      el.title = `${t.view === "oil" ? "Oil stocks and reserves" : t.view === "macro" ? "Macro: growth, prices, jobs" : `${VIEW_NAMES[t.view]} · ${t.symbol}`}${i < 8 ? `  (${i + 1})` : ""}\nDrag to move · drag down for its own window · middle-click closes`;
+      el.title = `${t.view === "oil" ? "Oil stocks and reserves" : t.view === "macro" ? "Macro: growth, prices, jobs" : t.view === "congress" ? "Stocks traded by members of Congress" : `${VIEW_NAMES[t.view]} · ${t.symbol}`}${i < 8 ? `  (${i + 1})` : ""}\nDrag to move · drag down for its own window · middle-click closes`;
       el.addEventListener("pointerdown", (e) => onDown(e, i, el));
       el.onauxclick = (e) => e.button === 1 && closeTab(i);
       el.oncontextmenu = (e) => {
@@ -359,7 +359,7 @@ function viewHost() {
     }
     for (const [k, node] of made) node.style.display = k === v ? "" : "none";
     const t = state.tabs[state.active];
-    document.title = t ? (t.view === "oil" ? "Oil stocks · Sontara" : t.view === "macro" ? "Macro · Sontara" : `${t.symbol} · ${VIEW_NAMES[t.view]} · Sontara`) : "Sontara";
+    document.title = t ? (t.view === "oil" ? "Oil stocks · Sontara" : t.view === "macro" ? "Macro · Sontara" : t.view === "congress" ? "Congress · Sontara" : `${t.symbol} · ${VIEW_NAMES[t.view]} · Sontara`) : "Sontara";
     // Canvases size themselves when they become visible.
     window.dispatchEvent(new Event("resize"));
   };

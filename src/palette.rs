@@ -311,6 +311,7 @@ pub fn list(app: &App, q: &Query) -> Vec<Item> {
         watchlist(app, raw),
         crypto_rows(app, text, cat),
         energy(),
+        congress(),
         panels(app),
         settings(app),
     ]);
@@ -711,6 +712,22 @@ fn crypto_rows(app: &App, q: &str, cat: Cat) -> Vec<Item> {
         );
     }
     v
+}
+
+fn congress() -> Vec<Item> {
+    let g = "Views";
+    let c = Cat::Views;
+    vec![
+        Item::line(g, c, Icon::Portfolio, "Congress trades", "congress")
+            .caption("stocks members of Congress buy and sell")
+            .keys("congress senate house stock act politicians pelosi insider capitol"),
+        Item::line(g, c, Icon::Portfolio, "Stocks Congress trades most", "congress stocks")
+            .caption("ranked by how many members trade them")
+            .keys("congress tickers hot"),
+        Item::line(g, c, Icon::Portfolio, "Members of Congress who trade most", "congress people")
+            .caption("ranked by estimated dollars")
+            .keys("congress members politicians"),
+    ]
 }
 
 fn energy() -> Vec<Item> {
