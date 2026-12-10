@@ -108,6 +108,7 @@ impl KeysForm {
                 self.status[1] = status;
             }
             KeyName::Finnhub => self.status[2] = status,
+            KeyName::Tavily => {}
         }
     }
 }

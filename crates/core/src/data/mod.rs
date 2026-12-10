@@ -187,6 +187,11 @@ pub enum Update {
     Oil(Result<crate::oil::Report, String>),
     /// The AAA corporate bond yield, for the Graham value.
     BondYield(Result<bonds::BondYield, String>),
+    /// The AI analyst's report and predicted candles.
+    Analyst {
+        symbol: String,
+        result: Result<crate::analyst::Forecast, String>,
+    },
     /// A ticker's logo, or None when no source has one.
     Logo {
         symbol: String,
@@ -241,6 +246,14 @@ pub enum Request {
     },
     /// Oil stocks and reserves (EuroOilWatch, UKOilWatch, World Oil Monitor).
     Oil,
+    /// Ask the AI analyst about a ticker: it reads `candles` (daily bars),
+    /// the news and the theories, and forecasts the next candles.
+    Analyst {
+        symbol: String,
+        candles: Vec<history::Candle>,
+        graham: Option<f64>,
+        settings: crate::analyst::Settings,
+    },
     /// A company or coin logo (from the disk cache when it is there).
     Logo {
         symbol: String,
@@ -403,6 +416,21 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                 }
                 Request::Oil => Update::Oil(crate::oil::fetch(&client).await),
                 Request::BondYield => Update::BondYield(bonds::aaa(&client).await),
+                Request::Analyst { symbol, candles, graham, settings } => {
+                    let long = crate::analyst::client();
+                    let headlines =
+                        news::fetch(&client, &symbol, &keys().await).await.map(|n| n.items).unwrap_or_default();
+                    let crypto = crypto::is_crypto(&symbol);
+                    let evidence = crate::analyst::Evidence {
+                        symbol: &symbol,
+                        candles: &candles,
+                        headlines: &headlines,
+                        graham,
+                        crypto,
+                    };
+                    let result = crate::analyst::analyze(&long, &settings, &evidence).await;
+                    Update::Analyst { symbol, result }
+                }
                 Request::Logo { symbol } => {
                     let logo = logos::cached(&client, &symbol).await;
                     Update::Logo { symbol, logo }

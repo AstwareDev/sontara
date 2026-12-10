@@ -186,6 +186,94 @@ export function chart(opts) {
     pub("chart");
   };
   studies.appendChild(gChip);
+  // The AI analyst: reads the news and the theories, forecasts the next
+  // candles (drawn as ghosts on the chart) and explains why.
+  const aiBtn = el(`<button class="chip" title="AI analyst: reads the news and theories, forecasts the next candles">${icon("spark")} AI</button>`);
+  const aiCard = el(`<div class="ai-card" hidden></div>`);
+  const aiWrap = el(`<div class="theory-wrap"></div>`);
+  aiWrap.append(aiBtn, aiCard);
+  studies.appendChild(aiWrap);
+  const aiRun = () => {
+    const s = state.symbol;
+    if (!s || state.analystBusy.has(s)) return;
+    state.analystBusy.add(s);
+    state.analyst.delete(s);
+    pub("chart");
+    const m = !isCrypto(s) && state.grahamLine ? (value.need(s), value.model(s)) : null;
+    call("analyst", { symbol: s, graham: m?.value || null }).catch((e) => {
+      state.analystBusy.delete(s);
+      state.analyst.set(s, { err: String(e), at: Date.now() });
+      pub("analyst");
+    });
+    pub("analyst");
+  };
+  aiBtn.onclick = (e) => {
+    e.stopPropagation();
+    const s = state.symbol;
+    if (!s) return;
+    if (!state.analyst.has(s) && !state.analystBusy.has(s)) {
+      aiCard.hidden = true;
+      aiRun();
+      return;
+    }
+    aiCard.hidden = !aiCard.hidden;
+    paintAi();
+  };
+  document.addEventListener("click", (e) => {
+    if (!aiWrap.contains(e.target)) aiCard.hidden = true;
+  });
+  const paintAi = () => {
+    const s = state.symbol;
+    const r = s && state.analyst.get(s);
+    const busy = s && state.analystBusy.has(s);
+    aiBtn.classList.toggle("off", !(r?.ok || busy));
+    aiBtn.classList.toggle("busy", Boolean(busy));
+    aiBtn.innerHTML = `${icon("spark")} AI${busy ? " · reading…" : r?.ok ? ` · ${r.ok.bias}` : ""}`;
+    if (aiCard.hidden) return;
+    if (busy) {
+      aiCard.innerHTML = `<div class="ai-body"><b>Reading ${fmt.esc(s)}…</b><p class="dim">News, chart theories and, with a Tavily key, the web. About a minute.</p></div>`;
+      return;
+    }
+    if (!r) {
+      aiCard.hidden = true;
+      return;
+    }
+    if (r.err) {
+      aiCard.innerHTML = `<div class="ai-body"><b>The analyst couldn't finish</b><p class="error-text">${fmt.esc(r.err)}</p><div class="ai-actions"><button class="chip" data-a="run">Try again</button></div></div>`;
+    } else {
+      const f = r.ok;
+      const tone = f.bias === "up" ? "up" : f.bias === "down" ? "down" : "";
+      const end = f.candles[f.candles.length - 1]?.c;
+      const li = (a, cls = "") => a.map((t) => `<li class="${cls}">${fmt.esc(t)}</li>`).join("");
+      aiCard.innerHTML = `<div class="ai-body">
+        <div class="ai-head"><b>${fmt.esc(f.symbol)}</b><span class="ai-bias ${tone}">leans ${f.bias}</span><span class="dim">${f.confidence}% sure · next ${f.candles.length} bars end near ${fmt.price(end)}</span></div>
+        <p>${fmt.esc(f.summary)}</p>
+        <h4>Why</h4><ul>${li(f.reasons)}</ul>
+        ${f.risks.length ? `<h4>What could go wrong</h4><ul>${li(f.risks, "risk")}</ul>` : ""}
+        <p class="dim small">Read ${f.headlines_read} headlines, ${f.searches.length ? "searched: " + fmt.esc(f.searches.join(" · ")) : "no web search"}. Model ${fmt.esc(f.model)}. A model's guess, not advice: the ghost candles are one possible path.</p>
+        <div class="ai-actions"><button class="chip" data-a="run">Run again</button><button class="chip off" data-a="hide">Hide forecast</button><button class="chip off" data-a="key">Web search key</button></div>
+        <div class="ai-key" hidden><input type="password" placeholder="Tavily key (tvly-…)" spellcheck="false"><button class="chip" data-a="save">Save</button></div>
+      </div>`;
+    }
+    aiCard.onclick = (e) => {
+      e.stopPropagation();
+      const a = e.target.closest("[data-a]")?.dataset.a;
+      if (a === "run") aiRun();
+      if (a === "hide") {
+        state.analyst.delete(s);
+        aiCard.hidden = true;
+        pub("chart");
+        pub("analyst");
+      }
+      if (a === "key") aiCard.querySelector(".ai-key").hidden = false;
+      if (a === "save") {
+        const v = aiCard.querySelector(".ai-key input").value;
+        call("save_tavily_key", { key: v }).then(() => toast("Saved. The analyst can now search the web.")).catch(toast);
+        aiCard.querySelector(".ai-key").hidden = true;
+      }
+    };
+  };
+  sub("analyst", painter(paintAi));
   const style = el(`<button class="icon-btn" title="Candles or line"></button>`);
   style.onclick = () => {
     state.chartStyle = state.chartStyle === "candles" ? "line" : "candles";
@@ -229,6 +317,8 @@ export function chart(opts) {
     co.style.display = s && !isCrypto(s) ? "" : "none";
     gChip.style.display = s && !isCrypto(s) ? "" : "none";
     gChip.classList.toggle("off", !state.grahamLine);
+    aiWrap.style.display = s ? "" : "none";
+    paintAi();
     const key = s + "|" + state.range;
     const entry = state.charts.get(key);
     if (!s) {
@@ -254,7 +344,9 @@ export function chart(opts) {
     }
     note.textContent = entry.data.source;
     shownKey = key;
-    c.set(entry.data, { style: state.chartStyle, studies: new Set(state.studies), range: state.range, graham });
+    // The forecast is in daily bars, so it only sits on daily charts.
+    const ghosts = ["1m", "6m", "1y"].includes(state.range) ? state.analyst.get(s)?.ok?.candles || [] : [];
+    c.set(entry.data, { style: state.chartStyle, studies: new Set(state.studies), range: state.range, graham, ghosts });
   };
   const p = painter(paint);
   sub("chart", p);
