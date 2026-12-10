@@ -28,6 +28,8 @@ mod book_view;
 pub(crate) mod chrome;
 #[path = "company_view.rs"]
 mod company_view;
+#[path = "congress_view.rs"]
+mod congress_view;
 #[path = "macro_view.rs"]
 pub(crate) mod macro_view;
 #[path = "oil_view.rs"]
@@ -473,6 +475,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         },
         Panel::Supply => supply_view::title(app, t),
         Panel::Company => company_view::title(app),
+        Panel::Oil if app.oil.as_ref().is_some_and(|v| v.congress.is_some()) => congress_view::title(app),
         Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::title(app),
         Panel::Oil => oil_view::title(app),
         Panel::Book => book_view::title(app),
@@ -519,6 +522,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Movers => draw_movers(f, app, t, inner),
         Panel::Supply => supply_view::draw(f, app, t, inner),
         Panel::Company => company_view::draw(f, app, t, inner),
+        Panel::Oil if app.oil.as_ref().is_some_and(|v| v.congress.is_some()) => congress_view::draw(f, app, t, inner),
         Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::draw(f, app, t, inner),
         Panel::Oil => oil_view::draw(f, app, t, inner),
         Panel::Book => book_view::draw(f, app, t, inner),

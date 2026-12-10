@@ -100,6 +100,7 @@ function onKey(e, solo) {
       return done(), cycleFocus(shift ? -1 : 1);
     case "Escape":
       quitAsked = 0;
+      if (f === "congress") pub("congress-back");
       return pub("toast", { msg: "", err: false, clear: true });
     case "ArrowUp":
     case "ArrowDown": {
@@ -107,6 +108,7 @@ function onKey(e, solo) {
       const step = k === "ArrowUp" ? -1 : 1;
       if (f === "oil") return pub("oil-move", step);
       if (f === "macro") return pub("macro-move", step);
+      if (f === "congress") return pub("congress-move", step);
       const list = ["news", "portfolio", "company", "movers"].includes(f) ? f : "watchlist";
       return moveCursor(list, step);
     }
@@ -114,11 +116,13 @@ function onKey(e, solo) {
     case "PageDown": {
       if (f === "oil") return done(), pub("oil-move", k === "PageUp" ? -8 : 8);
       if (f === "macro") return done(), pub("macro-move", k === "PageUp" ? -8 : 8);
+      if (f === "congress") return done(), pub("congress-move", k === "PageUp" ? -8 : 8);
       const list = ["news", "portfolio", "company", "movers", "watchlist"].includes(f) ? f : null;
       if (list) done(), moveCursor(list, k === "PageUp" ? -8 : 8);
       return;
     }
     case "Enter": {
+      if (f === "congress") return done(), pub("congress-enter");
       const list = ["news", "portfolio", "company", "movers", "watchlist"].includes(f) ? f : "watchlist";
       return done(), activate(list, e);
     }
@@ -133,6 +137,7 @@ function onKey(e, solo) {
       if (f === "company") return done(), pub("company-page", step);
       if (f === "oil") return done(), pub("oil-scope", step);
       if (f === "macro") return done(), pub("macro-page", step);
+      if (f === "congress") return done(), pub("congress-page", step);
       if (f === "news") return done(), pub("news-scope");
       return;
     }

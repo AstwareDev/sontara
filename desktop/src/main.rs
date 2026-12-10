@@ -84,6 +84,7 @@ fn run() -> anyhow::Result<()> {
             commands::save_tavily_key,
             commands::oil,
             commands::economy,
+            commands::congress,
             commands::world_map,
             commands::supply,
         ])
