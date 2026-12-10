@@ -31,8 +31,7 @@ export const state = {
   studies: new Set(["box", "ma"]),
   charts: new Map(), // "AAPL|6m" -> { at, data } | { at, err }
   news: new Map(),
-  analyst: new Map(), // "AAPL" -> { at, ok: forecast } | { at, err }
-  analystBusy: new Set(), // tickers the analyst is reading now
+  analyst: new Map(), // "AAPL" -> { at, ok: forecast }: Kimi's forecast, drawn as ghost candles
   fundamentals: new Map(),
   financials: new Map(),
   breakdown: new Map(),
@@ -151,7 +150,7 @@ export function openView(view, symbol = state.symbol) {
 /** The dock: shows `view` in this tab (or goes to a tab that already
  * shows it), like the terminal app's F keys. */
 export function setView(view, symbol = state.symbol) {
-  const i = state.tabs.findIndex((t) => t.view === view && (view === "oil" || view === "macro" || view === "congress" || t.symbol === symbol));
+  const i = state.tabs.findIndex((t) => t.view === view && (view === "oil" || view === "macro" || view === "congress" || view === "chat" || t.symbol === symbol));
   if (i >= 0) return switchTab(i);
   state.tabs[state.active] = { view, symbol: symbol || "AAPL" };
   const a = state.active;
@@ -294,7 +293,7 @@ export function listen() {
     const [kind, v] = Object.entries(u)[0] || [];
     switch (kind) {
       case "News": result(state.news, v.symbol, v.result); pub("news"); break;
-      case "Analyst": result(state.analyst, v.symbol, v.result); state.analystBusy.delete(v.symbol); pub("chart"); pub("analyst"); break;
+      case "Chat": pub("chat-event", v); break;
       case "Fundamentals": result(state.fundamentals, v.symbol, v.result); pub("stats"); break;
       case "Financials": result(state.financials, v.symbol, v.result); pub("company"); break;
       case "Breakdown": result(state.breakdown, v.symbol, v.result); pub("company"); break;

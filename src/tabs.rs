@@ -403,6 +403,7 @@ pub fn short_name(p: Panel) -> &'static str {
         Panel::Supply => "Supply",
         Panel::Company => "Company",
         Panel::Oil => "Oil",
+        Panel::Chat => "Kimi",
     }
 }
 

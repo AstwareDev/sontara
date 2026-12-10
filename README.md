@@ -581,6 +581,31 @@ Data: [World Bank](https://data.worldbank.org) (CC BY 4.0),
 [Eurostat](https://ec.europa.eu/eurostat),
 [ArmStatBank](https://statbank.armstat.am).
 
+## Kimi: chat with an assistant that can use the app
+
+Press **F7** (or type `kimi`, or `kimi what moved NVDA today?`) for a chat tab
+with Kimi. It answers as a stream, and it is an agent: it can read the chart
+and the trading theories on screen, any ticker's candles, the news, company
+numbers, macro and oil figures, your watchlist and your portfolio, search the
+web, and then *show* what it found as widgets in the conversation: candle
+charts with its own lines, key figures, tables, bar graphs, headline lists and
+forecasts. Ask it to analyse something, compare countries, review your
+holdings, or "forecast the next candles"; a forecast is also drawn as ghost
+candles on that ticker's chart (`kimi off` removes them).
+
+- **Desktop**: the Kimi tab, with the same chat in a window of its own too.
+  Settings → Kimi has the gateway URL, the model (loaded from the gateway),
+  the reasoning effort (none, low, high, max), how many candles a forecast
+  draws, a connection test and the web search key.
+- **Terminal**: `kimi settings` or Ctrl+O in the chat. Enter sends, Esc stops
+  an answer, Ctrl+E shows or hides its reasoning, Ctrl+N starts over,
+  PgUp/PgDn scroll, `/` opens the command bar.
+- **Web search** is optional: a free [Tavily](https://tavily.com) key, pasted
+  into the settings (or `kimi key tvly-…`), is kept in the system keyring
+  (`TAVILY_API_KEY` works too).
+- It talks to any OpenAI-compatible gateway; the default is Kimi K3.1 at low
+  effort. Nothing it says is advice, and a forecast is a model's guess.
+
 ## Oil stocks and reserves
 
 `oil` opens a map of how much fuel each European country holds, with a row of

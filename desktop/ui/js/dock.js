@@ -13,6 +13,7 @@ export const DOCK = [
   { key: "F4", name: "Macro", view: "macro", icon: "macro" },
   { key: "F5", name: "Supply", view: "supply", icon: "supply", stock: true },
   { key: "F6", name: "News", view: "news", icon: "news" },
+  { key: "F7", name: "Kimi", view: "chat", icon: "kimi" },
 ];
 
 /** What the dock item for this tab is, if it has one. */
