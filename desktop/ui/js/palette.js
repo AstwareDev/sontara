@@ -32,7 +32,7 @@ const COINS = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK",
 // ------------------------------------------------------------------ helpers
 
 const looksLikeTicker = (w) => /^[A-Za-z0-9.\-/^=]{1,10}$/.test(w) && /[A-Za-z]/.test(w);
-const COMMAND_WORDS = new Set(["chart", "news", "watch", "company", "oil", "macro", "book", "exchanges", "tab", "window", "supply", "hold", "theme", "help", "close", "reopen"]);
+const COMMAND_WORDS = new Set(["chart", "news", "watch", "company", "oil", "macro", "congress", "book", "exchanges", "tab", "window", "supply", "hold", "theme", "help", "close", "reopen"]);
 
 /** "NVDA, amd tsm" → ["NVDA", "AMD", "TSM"], or null if any word isn't a ticker. */
 function tickerList(text) {
@@ -117,6 +117,17 @@ function openMacro(page) {
   if (i >= 0) switchTab(i);
   else newTab("macro", state.symbol);
   if (page) setTimeout(() => pub("macro-page", page), 0);
+}
+
+/** One congress tab, on a page and perhaps one stock. */
+function openCongress(page, filter) {
+  if (page) localStorage.setItem("sontara.congress.page", page);
+  if (filter != null) localStorage.setItem("sontara.congress.filter", filter);
+  else localStorage.removeItem("sontara.congress.filter");
+  const i = state.tabs.findIndex((t) => t.view === "congress");
+  if (i >= 0) switchTab(i);
+  else newTab("congress", state.symbol);
+  setTimeout(() => pub("congress-page", filter ? { page: "trades", filter } : page || "trades"), 0);
 }
 
 const GAUGE_WORDS = [[/inflation|prices|cpi/i, "inflation"], [/jobs|unemploy|work/i, "jobs"], [/income|wealth/i, "income"], [/debt/i, "debt"], [/balance|trade|current/i, "balance"]];
@@ -215,6 +226,16 @@ function crypto(text, cat) {
     v.push({ group: g, cat: "crypto", icon: "coin", label: "Open Bitcoin", words: "btc coin", run: () => openTicker("BTC") });
   }
   return v;
+}
+
+function congressItems() {
+  const g = "Views";
+  const c = (label, cap, words, page) => ({ group: g, cat: "views", icon: "congress", label, cap, words: `congress senate house stock act politicians ${words}`, run: () => openCongress(page) });
+  return [
+    c("Congress trades", "stocks members of Congress buy and sell", "capitol insider pelosi", "trades"),
+    c("Stocks Congress trades most", "ranked by how many members trade them", "tickers hot", "tickers"),
+    c("Members of Congress who trade most", "ranked by estimated dollars", "members", "people"),
+  ];
 }
 
 function energy() {
@@ -344,6 +365,12 @@ function topMatch(text, hits) {
     }
     case "news": return run(`News${arg ? " for " + arg : ""}`, () => openView("news", arg || state.symbol), "news");
     case "company": return run(`Company: ${arg || state.symbol}`, () => openView("company", arg || state.symbol), "company");
+    case "congress":
+    case "cong": {
+      const page = /stock|ticker|hot|top/i.test(t) ? "tickers" : /people|member|who/i.test(t) ? "people" : "trades";
+      const sym = looksLikeTicker(arg) && !/^(stocks?|tickers?|people|members?|trades?|hot|top|who)$/i.test(arg) ? arg.toUpperCase() : null;
+      return run(sym ? `Congress trades in ${sym}` : `Congress: ${page}`, () => openCongress(page, sym), "congress");
+    }
     case "macro":
     case "eco": {
       const page = (GAUGE_WORDS.find(([re]) => re.test(t)) || [null, /europe|eurostat/i.test(t) ? "europe" : /armenia|armstat/i.test(t) ? "armenia" : "growth"])[1];
@@ -416,7 +443,7 @@ function build(raw, cat, sub, hits) {
     groups.push(tick);
     groups.push(views());
   }
-  groups.push(tabs(), chart(), watchRows(raw.trim()), crypto(text, cat), energy(), panels(), settings());
+  groups.push(tabs(), chart(), watchRows(raw.trim()), crypto(text, cat), congressItems(), energy(), panels(), settings());
   for (const g of groups) {
     const rows = g.filter((r) => cat === "all" || r.cat === cat);
     // Ticker rows from search are already matched (by name too).

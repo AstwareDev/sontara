@@ -187,6 +187,8 @@ pub enum Update {
     Oil(Result<crate::oil::Report, String>),
     /// Growth, prices and jobs from the World Bank, Eurostat and Armstat.
     Macro(Result<crate::econ::Report, String>),
+    /// Stock trades reported by members of Congress.
+    Congress(Result<crate::congress::Report, String>),
     /// The AAA corporate bond yield, for the Graham value.
     BondYield(Result<bonds::BondYield, String>),
     /// The AI analyst's report and predicted candles.
@@ -258,6 +260,8 @@ pub enum Request {
     },
     /// Macroeconomic figures (World Bank, Eurostat, Armstat).
     Macro,
+    /// Stock trades reported by members of Congress.
+    Congress,
     /// A company or coin logo (from the disk cache when it is there).
     Logo {
         symbol: String,
@@ -420,6 +424,7 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                 }
                 Request::Oil => Update::Oil(crate::oil::fetch(&client).await),
                 Request::Macro => Update::Macro(crate::econ::fetch(&client).await),
+                Request::Congress => Update::Congress(crate::congress::fetch(&client).await),
                 Request::BondYield => Update::BondYield(bonds::aaa(&client).await),
                 Request::Analyst { symbol, candles, graham, settings } => {
                     let long = crate::analyst::client();

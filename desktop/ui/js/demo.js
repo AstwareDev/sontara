@@ -305,6 +305,7 @@ export const demo = {
       case "bond_yield": return { percent: 5.31, date: "2026-11-01" };
       case "oil": return import("./demo-oil.js").then((m) => m.OIL);
       case "economy": return import("./demo-macro.js").then((m) => m.MACRO);
+      case "congress": return import("./demo-congress.js").then((m) => m.CONGRESS);
       // Served from the repository root, the demo reads the real map file.
       case "world_map": return fetch("../../crates/core/src/oil/world.txt").then((r) => (r.ok ? r.text() : ""));
       case "supply": return import("./demo-supply.js").then(({ SUPPLY }) => {

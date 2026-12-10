@@ -69,6 +69,8 @@ pub enum Command {
     /// Growth, prices, jobs and more by country (World Bank, Eurostat,
     /// Armstat); oil is its energy page.
     Macro(Option<crate::econ::Page>),
+    /// Stock trades by members of Congress: a page, or one stock's trades.
+    Congress(Option<crate::congress::Page>, Option<String>),
     Hold(Hold),
     /// The email sent to the SEC when reading filings.
     SecContact(String),
@@ -167,6 +169,12 @@ pub const SPECS: &[Spec] = &[
         alias: "eco",
         usage: "macro inflation",
         about: "How economies do: growth, inflation, jobs, income, debt, balance, europe, armenia, energy (oil)",
+    },
+    Spec {
+        name: "congress",
+        alias: "cong",
+        usage: "congress NVDA",
+        about: "Stocks members of Congress trade (add stocks or people for a ranking, or a ticker for its trades)",
     },
     Spec {
         name: "oil",
@@ -347,6 +355,17 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
                 ))
             }),
         },
+        Some("congress") => {
+            let mut page = None;
+            let mut ticker = None;
+            for w in args {
+                match crate::congress::Page::parse(w) {
+                    Some(p) => page = Some(p),
+                    None => ticker = Some(w.to_ascii_uppercase()),
+                }
+            }
+            Ok(Command::Congress(page.or(ticker.as_ref().map(|_| crate::congress::Page::Trades)), ticker))
+        }
         Some("oil") => match args.first() {
             None => Ok(Command::Oil(None)),
             Some(w) => crate::oil::Scope::parse(w).map(|s| Command::Oil(Some(s))).ok_or_else(|| {
