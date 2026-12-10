@@ -13,6 +13,7 @@ import { markCursor } from "./nav.js";
 import { news } from "./news.js";
 import { oil } from "./oil.js";
 import { macro } from "./macro.js";
+import { congress } from "./congress.js";
 import { supply } from "./supply.js";
 import {
   isCrypto, nameOf, needChart, needCompany, needFundamentals, needMovers, needNews, newTab, open, openView, pub,
@@ -699,6 +700,6 @@ export function portfolio(opts) {
   return f.root;
 }
 
-export const PANELS = { watchlist, chart, book, trades, news, stats, company, movers, portfolio, oil, macro, supply };
+export const PANELS = { watchlist, chart, book, trades, news, stats, company, movers, portfolio, oil, macro, congress, supply };
 
 export { inApp };
