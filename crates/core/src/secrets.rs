@@ -37,6 +37,24 @@ impl KeyName {
         }
     }
 
+    /// The steps for getting this key, shortest possible, for the keys screen.
+    pub fn steps(self) -> [&'static str; 4] {
+        match self {
+            KeyName::AlpacaId | KeyName::AlpacaSecret => [
+                "1  Sign up free at alpaca.markets (no money or bank needed).",
+                "2  Sign in at app.alpaca.markets and switch to Paper Trading (top left).",
+                "3  In the API Keys box on the right, press Generate New Keys.",
+                "4  Copy the Key ID and the Secret now: the secret is shown only once.",
+            ],
+            KeyName::Finnhub => [
+                "1  Register free at finnhub.io/register and confirm your email.",
+                "2  Sign in: your API key is at the top of finnhub.io/dashboard.",
+                "3  Copy it and paste it here (the free plan allows 60 calls a minute).",
+                "",
+            ],
+        }
+    }
+
     fn account(self) -> &'static str {
         match self {
             KeyName::AlpacaId => "alpaca-key-id",
