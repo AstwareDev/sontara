@@ -87,7 +87,10 @@ impl App {
     pub fn tab_title(&self, i: usize) -> String {
         let tab = self.tab(i);
         if let Some(v) = &tab.oil {
-            return format!("Oil · {}", v.scope.name());
+            return match v.page {
+                Some(p) => format!("Macro · {}", p.word()),
+                None => format!("Oil · {}", v.scope.name()),
+            };
         }
         if let Some(v) = &tab.supply {
             return format!("Supply · {}", self.supply_company(&v.root).name);
@@ -304,8 +307,12 @@ impl App {
                 let t = self.tab(i);
                 match (&t.supply, t.solo) {
                     _ if t.oil.is_some() => {
-                        let scope = t.oil.as_ref().map_or("europe", |v| v.scope.word());
-                        format!("{} {scope}", if t.solo.is_some() { "oil" } else { "oil-dashboard" })
+                        let v = t.oil.as_ref();
+                        let (kind, word) = match v.and_then(|v| v.page) {
+                            Some(p) => ("macro", p.word()),
+                            None => ("oil", v.map_or("europe", |v| v.scope.word())),
+                        };
+                        format!("{kind}{} {word}", if t.solo.is_some() { "" } else { "-dashboard" })
                     }
                     (Some(v), _) => format!("supply {}", v.root),
                     (None, Some(p)) => format!("{} {}", p.key(), t.ticker),
@@ -325,7 +332,7 @@ impl App {
             let mut words = line.split_whitespace();
             let (Some(kind), Some(ticker)) = (words.next(), words.next()) else { continue };
             let solo = match kind {
-                "dashboard" | "oil-dashboard" => None,
+                "dashboard" | "oil-dashboard" | "macro-dashboard" => None,
                 k => match Panel::parse(k) {
                     Some(p) => Some(p),
                     None => continue,
@@ -334,13 +341,22 @@ impl App {
             let mut tab = base.clone();
             tab.solo = solo;
             tab.focus = solo.unwrap_or(Panel::Chart);
-            let oil = matches!(kind, "oil" | "oil-dashboard");
+            let oil = matches!(kind, "oil" | "oil-dashboard" | "macro" | "macro-dashboard");
+            let macro_page = kind.starts_with("macro").then(|| {
+                crate::econ::Page::parse(ticker)
+                    .filter(|p| *p != crate::econ::Page::Energy)
+                    .unwrap_or(crate::econ::Page::Gauge(crate::econ::Gauge::Growth))
+            });
             if !oil {
                 tab.ticker = ticker.to_ascii_uppercase();
             }
             tab.supply = None;
             tab.company = (solo == Some(Panel::Company)).then(CompanyView::default);
-            tab.oil = oil.then(|| OilView { scope: crate::oil::Scope::parse(ticker).unwrap_or_default(), sel: 0 });
+            tab.oil = oil.then(|| OilView {
+                scope: crate::oil::Scope::parse(ticker).unwrap_or_default(),
+                sel: 0,
+                page: macro_page,
+            });
             if oil {
                 tab.focus = Panel::Oil;
             }

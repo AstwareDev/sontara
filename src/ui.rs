@@ -28,6 +28,8 @@ mod book_view;
 pub(crate) mod chrome;
 #[path = "company_view.rs"]
 mod company_view;
+#[path = "macro_view.rs"]
+pub(crate) mod macro_view;
 #[path = "oil_view.rs"]
 mod oil_view;
 
@@ -445,7 +447,7 @@ fn panel_name(p: Panel) -> &'static str {
         Panel::Movers => "Movers",
         Panel::Supply => "Supply chain",
         Panel::Company => "Company",
-        Panel::Oil => "Oil stocks",
+        Panel::Oil => "Macro",
     }
 }
 
@@ -473,6 +475,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         },
         Panel::Supply => supply_view::title(app, t),
         Panel::Company => company_view::title(app),
+        Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::title(app),
         Panel::Oil => oil_view::title(app),
         Panel::Book => book_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
@@ -517,6 +520,7 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Movers => draw_movers(f, app, t, inner),
         Panel::Supply => supply_view::draw(f, app, t, inner),
         Panel::Company => company_view::draw(f, app, t, inner),
+        Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::draw(f, app, t, inner),
         Panel::Oil => oil_view::draw(f, app, t, inner),
         Panel::Book => book_view::draw(f, app, t, inner),
     }
@@ -1233,7 +1237,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         key("", "right-click for duplicate or its own window"),
         Line::raw(""),
         head("Keys"),
-        key("F1-F6", "Dash, Chart, Company, Energy, Supply, News"),
+        key("F1-F6", "Dash, Chart, Company, Macro, Supply, News"),
         key("Ctrl+K  /", "Search everything: tickers, companies, views, tabs"),
         key("  in search", "Ctrl+S watchlist, → a ticker's actions, Shift+Tab category"),
         key("  NVDA AMD", "Several tickers: add all to the watchlist (+ adds, - removes)"),

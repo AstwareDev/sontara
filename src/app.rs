@@ -20,6 +20,7 @@ use crate::data::movers::Movers;
 use crate::data::news::News;
 use crate::data::venues::{self, Merged, Ticker};
 use crate::data::{BookFrom, Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
+use crate::econ;
 use crate::keys_form::{FormAction, KeysForm};
 use crate::oil;
 use crate::palette::{self, Action, Cat, Item};
@@ -53,7 +54,7 @@ impl View {
             View::Dash => "Dash",
             View::Chart => "Chart",
             View::Company => "Company",
-            View::Energy => "Energy",
+            View::Energy => "Macro",
             View::Supply => "Supply",
             View::News => "News",
         }
@@ -123,7 +124,7 @@ impl Panel {
             "movers" | "mov" => Some(Panel::Movers),
             "supply" | "sc" | "chain" | "deps" => Some(Panel::Supply),
             "company" | "co" | "fin" | "financials" | "sales" | "revenue" | "fa" => Some(Panel::Company),
-            "oil" | "spr" | "reserves" | "fuel" => Some(Panel::Oil),
+            "oil" | "spr" | "reserves" | "fuel" | "macro" | "eco" | "economy" => Some(Panel::Oil),
             _ => None,
         }
     }
@@ -221,6 +222,8 @@ pub struct App {
     pub oil: Option<OilView>,
     /// Fuel stocks, strategic reserves and hub stocks.
     pub oil_data: Option<Cached<oil::Report>>,
+    /// Growth, prices and jobs, for the macro pages of the same view.
+    pub macro_data: Option<Cached<econ::Report>>,
     /// The AAA bond yield, for Graham's value.
     pub bond: Option<Cached<crate::data::bonds::BondYield>>,
     /// Order book and recent trades for the open ticker.
@@ -602,6 +605,7 @@ impl App {
             company: None,
             oil: None,
             oil_data: None,
+            macro_data: None,
             bond: None,
             financials: HashMap::new(),
             breakdowns: HashMap::new(),
@@ -711,6 +715,17 @@ impl App {
                     }
                 } else {
                     self.oil_data = Some(Cached::new(loaded(result)));
+                }
+            }
+            Update::Macro(result) => {
+                let keep =
+                    result.is_err() && matches!(self.macro_data.as_ref().map(|c| &c.state), Some(Load::Ready(_)));
+                if keep {
+                    if let Some(c) = &mut self.macro_data {
+                        c.at = Instant::now();
+                    }
+                } else {
+                    self.macro_data = Some(Cached::new(loaded(result)));
                 }
             }
             Update::Book { symbol, book, source } => {
@@ -928,8 +943,10 @@ impl App {
         }
         self.request_supply();
         self.request_company();
-        if self.oil.is_some() && due(&mut self.oil_data, OIL_FRESH_FOR) {
-            self.outbox.push(Request::Oil);
+        match self.oil.as_ref().map(|v| v.page.is_some()) {
+            Some(false) if due(&mut self.oil_data, OIL_FRESH_FOR) => self.outbox.push(Request::Oil),
+            Some(true) if due(&mut self.macro_data, OIL_FRESH_FOR) => self.outbox.push(Request::Macro),
+            _ => {}
         }
         // Company numbers are for stocks; they change slowly.
         if !crypto::is_crypto(&self.ticker)
@@ -1196,7 +1213,7 @@ impl App {
             }
             View::Energy => {
                 self.solo = None;
-                self.run("oil");
+                self.run("macro");
             }
             View::Supply => {
                 self.solo = None;
@@ -1696,6 +1713,12 @@ impl App {
                 self.info(format!("Every panel for {}.", self.ticker));
             }
             Command::Company(t, page) => self.open_company(t, page),
+            Command::Macro(page) => {
+                if self.solo.is_some_and(|p| p != Panel::Oil) {
+                    self.solo = Some(Panel::Oil);
+                }
+                self.open_macro(page)
+            }
             Command::Oil(scope) => {
                 if self.solo.is_some_and(|p| p != Panel::Oil) {
                     self.solo = Some(Panel::Oil);
@@ -2395,6 +2418,8 @@ pub struct OilView {
     /// What the map shows: Europe's fuel, reserves, stocks or oil in the ground.
     pub scope: oil::Scope,
     pub sel: usize,
+    /// The macro page, when the view shows one; None is the oil maps.
+    pub page: Option<econ::Page>,
 }
 
 impl App {
@@ -2404,14 +2429,51 @@ impl App {
         self.company = None;
         let scope = scope.or(self.oil.as_ref().map(|v| v.scope)).unwrap_or_default();
         let sel = self.oil.as_ref().filter(|v| v.scope == scope).map_or(0, |v| v.sel);
-        self.oil = Some(OilView { scope, sel });
+        self.oil = Some(OilView { scope, sel, page: None });
         self.focus = Panel::Oil;
         self.info(format!("{} ↑↓ pick a country, ←→ change map, Esc closes.", scope.about()));
+    }
+
+    /// Opens a macro page (growth, prices, jobs…), or where the view was.
+    /// Energy is the oil maps.
+    pub(crate) fn open_macro(&mut self, page: Option<econ::Page>) {
+        let page = page.or(self.oil.as_ref().and_then(|v| v.page)).unwrap_or(econ::Page::Gauge(econ::Gauge::Growth));
+        if page == econ::Page::Energy {
+            return self.open_oil(None);
+        }
+        self.supply = None;
+        self.company = None;
+        let scope = self.oil.as_ref().map(|v| v.scope).unwrap_or_default();
+        let sel = self.oil.as_ref().filter(|v| v.page == Some(page)).map_or(0, |v| v.sel);
+        self.oil = Some(OilView { scope, sel, page: Some(page) });
+        self.focus = Panel::Oil;
+        let about = match page {
+            econ::Page::Gauge(g) => g.about(),
+            econ::Page::Europe => "Consumer prices in every European country, month by month (Eurostat).",
+            _ => "Armenia: monthly prices and activity from Armstat, yearly figures from the World Bank.",
+        };
+        self.info(format!("{about} ↑↓ pick a country, ←→ change page, Esc closes."));
+    }
+
+    /// The countries a macro page lists, in order.
+    pub fn macro_items(&self) -> Vec<String> {
+        let (Some(v), Some(Cached { state: Load::Ready(r), .. })) = (&self.oil, &self.macro_data) else {
+            return Vec::new();
+        };
+        match v.page {
+            Some(econ::Page::Gauge(g)) => r.ranked(g),
+            Some(econ::Page::Europe) => r.ranked_places(),
+            Some(_) => crate::ui::macro_view::NEIGHBOURS.iter().map(|c| c.to_string()).collect(),
+            None => Vec::new(),
+        }
     }
 
     /// The countries the oil map lists, in order: Europe's fuel stocks
     /// (most at risk first) or the strategic reserves (largest first).
     pub fn oil_items(&self) -> Vec<String> {
+        if self.oil.as_ref().is_some_and(|v| v.page.is_some()) {
+            return self.macro_items();
+        }
         let (Some(v), Some(Cached { state: Load::Ready(r), .. })) = (&self.oil, &self.oil_data) else {
             return Vec::new();
         };
@@ -2425,14 +2487,17 @@ impl App {
             KeyCode::PageUp => self.move_oil(-8),
             KeyCode::PageDown => self.move_oil(8),
             KeyCode::Left | KeyCode::Right if key.modifiers.is_empty() => {
+                use crate::ui::macro_view::{Stop, here, step};
                 let by = if key.code == KeyCode::Left { -1 } else { 1 };
-                let scope = self.oil.as_ref().map_or(oil::Scope::Europe, |v| v.scope).step(by);
-                self.open_oil(Some(scope));
+                match step(here(self), by) {
+                    Stop::Page(p) => self.open_macro(Some(p)),
+                    Stop::Oil(s) => self.open_oil(Some(s)),
+                }
             }
             KeyCode::Esc if self.solo.is_none() => {
                 self.oil = None;
                 self.focus = Panel::Chart;
-                self.info("Closed the oil map.");
+                self.info("Closed the macro view.");
             }
             _ => return false,
         }
@@ -2459,7 +2524,7 @@ fn panel_title(p: Panel) -> &'static str {
         Panel::Movers => "Movers",
         Panel::Supply => "Supply chain",
         Panel::Company => "Company",
-        Panel::Oil => "Oil stocks",
+        Panel::Oil => "Macro",
     }
 }
 

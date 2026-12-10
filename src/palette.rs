@@ -503,7 +503,12 @@ fn views(app: &App) -> Vec<Item> {
                 View::Company => {
                     (Icon::Company, "Company", "sales, profit, cash, valuation", "financials fundamentals")
                 }
-                View::Energy => (Icon::Oil, "Energy", "oil stocks and reserves, with tanks", "oil spr tanks"),
+                View::Energy => (
+                    Icon::Oil,
+                    "Macro",
+                    "growth, prices, jobs, Armenia, and oil with tanks",
+                    "energy oil spr tanks economy gdp inflation",
+                ),
                 View::Supply => (Icon::Supply, "Supply chain", "suppliers and customers on a map", "suppliers"),
                 View::News => (Icon::News, "News", "headlines", "headlines"),
             };
@@ -712,6 +717,19 @@ fn energy() -> Vec<Item> {
     let g = "Energy";
     let c = Cat::Energy;
     vec![
+        Item::line(g, c, Icon::Oil, "Growth around the world", "macro growth")
+            .caption("GDP by country, World Bank")
+            .keys("macro economy gdp"),
+        Item::line(g, c, Icon::Oil, "Inflation around the world", "macro inflation")
+            .caption("prices by country, World Bank")
+            .keys("macro cpi prices"),
+        Item::line(g, c, Icon::Oil, "Unemployment around the world", "macro jobs").keys("macro work"),
+        Item::line(g, c, Icon::Oil, "Prices in Europe, month by month", "macro europe")
+            .caption("Eurostat")
+            .keys("macro eurostat hicp euro"),
+        Item::line(g, c, Icon::Oil, "Armenia's economy", "macro armenia")
+            .caption("Armstat and the World Bank")
+            .keys("macro armstat"),
         Item::line(g, c, Icon::Oil, "Oil stocks in Europe", "oil europe")
             .caption("days of fuel, by country")
             .keys("fuel map eu"),

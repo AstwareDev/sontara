@@ -397,7 +397,7 @@ pub async fn open_window(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Res<()> {
-    const PANELS: [&str; 12] = [
+    const PANELS: [&str; 13] = [
         "chart",
         "book",
         "trades",
@@ -409,6 +409,7 @@ pub async fn open_window(
         "portfolio",
         "dashboard",
         "oil",
+        "macro",
         "supply",
     ];
     if !PANELS.contains(&panel.as_str()) {
@@ -428,8 +429,8 @@ pub async fn open_window(
     let mut b = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title(title)
         .inner_size(
-            if matches!(panel.as_str(), "dashboard" | "oil" | "supply") { 1280.0 } else { 760.0 },
-            if matches!(panel.as_str(), "dashboard" | "oil" | "supply") { 800.0 } else { 540.0 },
+            if matches!(panel.as_str(), "dashboard" | "oil" | "macro" | "supply") { 1280.0 } else { 760.0 },
+            if matches!(panel.as_str(), "dashboard" | "oil" | "macro" | "supply") { 800.0 } else { 540.0 },
         )
         .min_inner_size(320.0, 240.0)
         // Sontara draws its own title bar.
@@ -527,6 +528,26 @@ pub async fn oil(shared: State<'_, Shared>) -> Res<sontara_core::oil::Report> {
     match sontara_core::oil::fetch(&shared.client).await {
         Ok(r) => {
             *lock(&shared.oil) = Some((std::time::Instant::now(), r.clone()));
+            Ok(r)
+        }
+        Err(e) => cached.map(|(_, r)| r).ok_or(e),
+    }
+}
+
+/// Growth, prices, jobs and more (World Bank, Eurostat, Armstat), read at
+/// most once an hour. A failed refresh keeps the last good figures.
+#[tauri::command]
+pub async fn economy(shared: State<'_, Shared>) -> Res<sontara_core::econ::Report> {
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(3600);
+    let cached = lock(&shared.economy).clone();
+    if let Some((at, r)) = &cached
+        && at.elapsed() < FRESH
+    {
+        return Ok(r.clone());
+    }
+    match sontara_core::econ::fetch(&shared.client).await {
+        Ok(r) => {
+            *lock(&shared.economy) = Some((std::time::Instant::now(), r.clone()));
             Ok(r)
         }
         Err(e) => cached.map(|(_, r)| r).ok_or(e),

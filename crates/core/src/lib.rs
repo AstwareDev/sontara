@@ -12,6 +12,7 @@
 pub mod analyst;
 pub mod config;
 pub mod data;
+pub mod econ;
 pub mod names;
 pub mod oil;
 pub mod portfolio;

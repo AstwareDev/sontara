@@ -32,7 +32,7 @@ const COINS = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK",
 // ------------------------------------------------------------------ helpers
 
 const looksLikeTicker = (w) => /^[A-Za-z0-9.\-/^=]{1,10}$/.test(w) && /[A-Za-z]/.test(w);
-const COMMAND_WORDS = new Set(["chart", "news", "watch", "company", "oil", "book", "exchanges", "tab", "window", "supply", "hold", "theme", "help", "close", "reopen"]);
+const COMMAND_WORDS = new Set(["chart", "news", "watch", "company", "oil", "macro", "book", "exchanges", "tab", "window", "supply", "hold", "theme", "help", "close", "reopen"]);
 
 /** "NVDA, amd tsm" → ["NVDA", "AMD", "TSM"], or null if any word isn't a ticker. */
 function tickerList(text) {
@@ -109,6 +109,17 @@ function openOil(scope) {
   else newTab("oil", state.symbol);
   if (scope) setTimeout(() => pub("oil-scope", scope), 0);
 }
+
+/** One macro tab is enough, too. */
+function openMacro(page) {
+  if (page) localStorage.setItem("sontara.macro.page", page);
+  const i = state.tabs.findIndex((t) => t.view === "macro");
+  if (i >= 0) switchTab(i);
+  else newTab("macro", state.symbol);
+  if (page) setTimeout(() => pub("macro-page", page), 0);
+}
+
+const GAUGE_WORDS = [[/inflation|prices|cpi/i, "inflation"], [/jobs|unemploy|work/i, "jobs"], [/income|wealth/i, "income"], [/debt/i, "debt"], [/balance|trade|current/i, "balance"]];
 
 const popWindow = (panel, symbol = state.symbol) => call("open_window", { panel, symbol }).catch(toast);
 
@@ -208,7 +219,15 @@ function crypto(text, cat) {
 
 function energy() {
   const g = "Energy";
+  const m = (label, cap, words, page) => ({ group: g, cat: "energy", icon: "macro", label, cap, words: `macro economy ${words}`, run: () => openMacro(page) });
   return [
+    m("Growth around the world", "GDP by country, World Bank", "gdp", "growth"),
+    m("Inflation around the world", "prices by country, World Bank", "cpi prices", "inflation"),
+    m("Unemployment around the world", "jobs by country, World Bank", "jobs work", "jobs"),
+    m("Income per person", "what an economy produces per head", "wealth gdp", "income"),
+    m("Public debt and the current account", "government debt, World Bank", "debt balance trade", "debt"),
+    m("Prices in Europe, month by month", "every European country, Eurostat", "eurostat hicp euro", "europe"),
+    m("Armenia's economy", "Armstat and the World Bank", "armstat", "armenia"),
     { group: g, cat: "energy", icon: "oil", label: "Oil stocks in Europe", cap: "days of fuel, by country", words: "fuel map eu", run: () => openOil("europe") },
     { group: g, cat: "energy", icon: "oil", label: "Strategic oil reserves of the world", cap: "barrels held, with tanks", words: "spr map reserves world china", run: () => openOil("reserves") },
     { group: g, cat: "energy", icon: "oil", label: "Oil in storage, every country", cap: "crude and fuels, JODI monthly", words: "stocks storage jodi russia world", run: () => openOil("stocks") },
@@ -325,6 +344,11 @@ function topMatch(text, hits) {
     }
     case "news": return run(`News${arg ? " for " + arg : ""}`, () => openView("news", arg || state.symbol), "news");
     case "company": return run(`Company: ${arg || state.symbol}`, () => openView("company", arg || state.symbol), "company");
+    case "macro":
+    case "eco": {
+      const page = (GAUGE_WORDS.find(([re]) => re.test(t)) || [null, /europe|eurostat/i.test(t) ? "europe" : /armenia|armstat/i.test(t) ? "armenia" : "growth"])[1];
+      return run(`Macro: ${page}`, () => openMacro(page), "macro");
+    }
     case "oil": {
       const scope = /ground|proved|proven/i.test(t) ? "ground" : /stock|storage|jodi/i.test(t) ? "stocks" : /world|spr|reserve/i.test(t) ? "reserves" : "europe";
       const label = { europe: "Oil stocks in Europe", reserves: "Strategic oil reserves of the world", stocks: "Oil in storage, every country", ground: "Oil in the ground" }[scope];
