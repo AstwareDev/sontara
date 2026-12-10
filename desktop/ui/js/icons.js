@@ -37,6 +37,7 @@ const P = {
   line: '<path d="M2 11.5l3.5-4 3 2.5 5.5-6"/>',
   supply: '<circle cx="3.5" cy="8" r="1.6"/><circle cx="12.5" cy="3.8" r="1.6"/><circle cx="12.5" cy="12.2" r="1.6"/><path d="M5 7.2l6-2.6M5 8.8l6 2.6"/>',
   macro: '<path d="M2.5 13.5h11M3 11l3-3.5 2.6 2 4.4-5.5"/><path d="M10.6 4.5H13V7"/>',
+  congress: '<path d="M2.5 13.5h11M3.5 13.5V7M6.5 13.5V7M9.5 13.5V7M12.5 13.5V7M2.5 6.5L8 2.5l5.5 4z"/>',
   key: '<circle cx="5.2" cy="10.8" r="2.6"/><path d="M7.1 8.9L13 3M10.6 5.4l1.6 1.6M12 4l1.4 1.4"/>',
   eye: '<path d="M1.6 8s2.2-4.2 6.4-4.2S14.4 8 14.4 8s-2.2 4.2-6.4 4.2S1.6 8 1.6 8z"/><circle cx="8" cy="8" r="1.9"/>',
   check: '<path d="M3.2 8.4l3 3 6.6-6.8"/>',
@@ -59,5 +60,5 @@ export function icon(name, cls = "ic") {
 
 export const PANEL_ICON = {
   dashboard: "dashboard", watchlist: "watchlist", chart: "chart", book: "book", trades: "trades",
-  stats: "stats", news: "news", company: "company", movers: "movers", portfolio: "portfolio", oil: "oil", macro: "macro", supply: "supply", chat: "kimi",
+  stats: "stats", news: "news", company: "company", movers: "movers", portfolio: "portfolio", oil: "oil", macro: "macro", congress: "congress", supply: "supply", chat: "kimi",
 };

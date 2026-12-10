@@ -11,6 +11,7 @@ use ratatui::layout::{Position, Rect};
 use crate::candles::ChartStyle;
 use crate::command::{self, Command, Range, TabCmd};
 use crate::config::Config;
+use crate::congress;
 use crate::data::book::{self, Book, Print, Side};
 use crate::data::edgar::Filing;
 use crate::data::financials::{Breakdown, Financials};
@@ -131,7 +132,9 @@ impl Panel {
             "supply" | "sc" | "chain" | "deps" => Some(Panel::Supply),
             "company" | "co" | "fin" | "financials" | "sales" | "revenue" | "fa" => Some(Panel::Company),
             "kimi" | "chat" | "ai" | "analyst" => Some(Panel::Chat),
-            "oil" | "spr" | "reserves" | "fuel" | "macro" | "eco" | "economy" => Some(Panel::Oil),
+            "oil" | "spr" | "reserves" | "fuel" | "macro" | "eco" | "economy" | "congress" | "cong" | "capitol" => {
+                Some(Panel::Oil)
+            }
             _ => None,
         }
     }
@@ -230,6 +233,8 @@ pub struct App {
     pub oil_data: Option<Cached<oil::Report>>,
     /// Growth, prices and jobs, for the macro pages of the same view.
     pub macro_data: Option<Cached<econ::Report>>,
+    /// Stock trades reported by members of Congress.
+    pub congress_data: Option<Cached<congress::Report>>,
     /// The AAA bond yield, for Graham's value.
     pub bond: Option<Cached<crate::data::bonds::BondYield>>,
     /// Order book and recent trades for the open ticker.
@@ -545,6 +550,8 @@ fn chart_fresh_for(range: Range) -> Duration {
 const NEWS_FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 /// The oil sources update daily or weekly; once an hour is plenty.
 const OIL_FRESH_FOR: Duration = Duration::from_secs(60 * 60);
+/// New filings appear through the day; ten minutes is plenty.
+const CONGRESS_FRESH_FOR: Duration = Duration::from_secs(10 * 60);
 /// Written in the config's study list when the Graham line is hidden.
 pub const GRAHAM_OFF: &str = "graham-off";
 /// FRED updates the bond yield daily.
@@ -611,6 +618,7 @@ impl App {
             oil: None,
             oil_data: None,
             macro_data: None,
+            congress_data: None,
             bond: None,
             financials: HashMap::new(),
             breakdowns: HashMap::new(),
@@ -731,6 +739,17 @@ impl App {
                     }
                 } else {
                     self.macro_data = Some(Cached::new(loaded(result)));
+                }
+            }
+            Update::Congress(result) => {
+                let keep =
+                    result.is_err() && matches!(self.congress_data.as_ref().map(|c| &c.state), Some(Load::Ready(_)));
+                if keep {
+                    if let Some(c) = &mut self.congress_data {
+                        c.at = Instant::now();
+                    }
+                } else {
+                    self.congress_data = Some(Cached::new(loaded(result)));
                 }
             }
             Update::Book { symbol, book, source } => {
@@ -948,11 +967,25 @@ impl App {
         }
         self.request_supply();
         self.request_company();
+        if self.oil.as_ref().is_some_and(|v| v.congress.is_some()) {
+            if due(&mut self.congress_data, CONGRESS_FRESH_FOR) {
+                self.outbox.push(Request::Congress);
+            }
+        } else {
+            self.request_oil_or_macro();
+        }
+        self.request_rest();
+    }
+
+    fn request_oil_or_macro(&mut self) {
         match self.oil.as_ref().map(|v| v.page.is_some()) {
             Some(false) if due(&mut self.oil_data, OIL_FRESH_FOR) => self.outbox.push(Request::Oil),
             Some(true) if due(&mut self.macro_data, OIL_FRESH_FOR) => self.outbox.push(Request::Macro),
             _ => {}
         }
+    }
+
+    fn request_rest(&mut self) {
         // Company numbers are for stocks; they change slowly.
         if !crypto::is_crypto(&self.ticker)
             && due_in(&mut self.fundamentals, &self.ticker.clone(), FUNDAMENTALS_FRESH_FOR)
@@ -1717,6 +1750,12 @@ impl App {
                 self.info(format!("Every panel for {}.", self.ticker));
             }
             Command::Company(t, page) => self.open_company(t, page),
+            Command::Congress(page, filter) => {
+                if self.solo.is_some_and(|p| p != Panel::Oil) {
+                    self.solo = Some(Panel::Oil);
+                }
+                self.open_congress(page, filter)
+            }
             Command::Macro(page) => {
                 if self.solo.is_some_and(|p| p != Panel::Oil) {
                     self.solo = Some(Panel::Oil);
@@ -2424,6 +2463,10 @@ pub struct OilView {
     pub sel: usize,
     /// The macro page, when the view shows one; None is the oil maps.
     pub page: Option<econ::Page>,
+    /// The Congress page, when the view shows trades by members of Congress.
+    pub congress: Option<congress::Page>,
+    /// Only the trades in this stock, on the Congress trades page.
+    pub filter: Option<String>,
 }
 
 impl App {
@@ -2433,7 +2476,7 @@ impl App {
         self.company = None;
         let scope = scope.or(self.oil.as_ref().map(|v| v.scope)).unwrap_or_default();
         let sel = self.oil.as_ref().filter(|v| v.scope == scope).map_or(0, |v| v.sel);
-        self.oil = Some(OilView { scope, sel, page: None });
+        self.oil = Some(OilView { scope, sel, ..OilView::default() });
         self.focus = Panel::Oil;
         self.info(format!("{} ↑↓ pick a country, ←→ change map, Esc closes.", scope.about()));
     }
@@ -2449,7 +2492,7 @@ impl App {
         self.company = None;
         let scope = self.oil.as_ref().map(|v| v.scope).unwrap_or_default();
         let sel = self.oil.as_ref().filter(|v| v.page == Some(page)).map_or(0, |v| v.sel);
-        self.oil = Some(OilView { scope, sel, page: Some(page) });
+        self.oil = Some(OilView { scope, sel, page: Some(page), ..OilView::default() });
         self.focus = Panel::Oil;
         let about = match page {
             econ::Page::Gauge(g) => g.about(),
@@ -2457,6 +2500,64 @@ impl App {
             _ => "Armenia: monthly prices and activity from Armstat, yearly figures from the World Bank.",
         };
         self.info(format!("{about} ↑↓ pick a country, ←→ change page, Esc closes."));
+    }
+
+    /// Opens trades by members of Congress: a page, and perhaps one stock.
+    pub(crate) fn open_congress(&mut self, page: Option<congress::Page>, filter: Option<String>) {
+        self.supply = None;
+        self.company = None;
+        let keep = self.oil.as_ref().filter(|v| v.congress.is_some());
+        let page = page.or(keep.and_then(|v| v.congress)).unwrap_or_default();
+        let filter = filter.or(keep.and_then(|v| v.filter.clone()));
+        let sel = keep.filter(|v| v.congress == Some(page) && v.filter == filter).map_or(0, |v| v.sel);
+        let scope = self.oil.as_ref().map(|v| v.scope).unwrap_or_default();
+        self.oil = Some(OilView { scope, sel, page: None, congress: Some(page), filter: filter.clone() });
+        self.focus = Panel::Oil;
+        let about = match &filter {
+            Some(t) => format!("Trades in {t} by members of Congress."),
+            None => "Stocks bought and sold by members of Congress, as they report them.".to_string(),
+        };
+        self.info(format!("{about} ↑↓ pick, ←→ change page, Esc closes."));
+    }
+
+    /// What the Congress page lists, in order: trade ids, stock symbols or
+    /// member names.
+    pub fn congress_items(&self) -> Vec<String> {
+        let (Some(v), Some(Cached { state: Load::Ready(r), .. })) = (&self.oil, &self.congress_data) else {
+            return Vec::new();
+        };
+        match v.congress {
+            Some(congress::Page::Trades) | None => {
+                r.of(v.filter.as_deref().unwrap_or("")).map(|t| t.id.clone()).collect()
+            }
+            Some(congress::Page::Tickers) => r.tickers().into_iter().map(|t| t.ticker).collect(),
+            Some(congress::Page::People) => r.people().into_iter().map(|p| p.name).collect(),
+        }
+    }
+
+    /// Enter on the Congress page: a trade opens its chart, a stock lists
+    /// only its trades.
+    fn congress_enter(&mut self) {
+        let Some(v) = &self.oil else { return };
+        let (page, sel) = (v.congress.unwrap_or_default(), v.sel);
+        let items = self.congress_items();
+        let Some(key) = items.get(sel.min(items.len().saturating_sub(1))).cloned() else { return };
+        match page {
+            congress::Page::Tickers => self.open_congress(Some(congress::Page::Trades), Some(key)),
+            congress::Page::Trades => {
+                let sym = match &self.congress_data {
+                    Some(Cached { state: Load::Ready(r), .. }) => {
+                        r.trades.iter().find(|t| t.id == key).and_then(|t| t.ticker.clone())
+                    }
+                    _ => None,
+                };
+                match sym {
+                    Some(sym) => self.open(sym),
+                    None => self.error("This filing has no ticker to open."),
+                }
+            }
+            congress::Page::People => {}
+        }
     }
 
     /// The countries a macro page lists, in order.
@@ -2475,6 +2576,9 @@ impl App {
     /// The countries the oil map lists, in order: Europe's fuel stocks
     /// (most at risk first) or the strategic reserves (largest first).
     pub fn oil_items(&self) -> Vec<String> {
+        if self.oil.as_ref().is_some_and(|v| v.congress.is_some()) {
+            return self.congress_items();
+        }
         if self.oil.as_ref().is_some_and(|v| v.page.is_some()) {
             return self.macro_items();
         }
@@ -2490,6 +2594,21 @@ impl App {
             KeyCode::Down => self.move_oil(1),
             KeyCode::PageUp => self.move_oil(-8),
             KeyCode::PageDown => self.move_oil(8),
+            KeyCode::Left | KeyCode::Right
+                if key.modifiers.is_empty() && self.oil.as_ref().is_some_and(|v| v.congress.is_some()) =>
+            {
+                let by = if key.code == KeyCode::Left { -1 } else { 1 };
+                let page = self.oil.as_ref().and_then(|v| v.congress).unwrap_or_default().step(by);
+                self.open_congress(Some(page), None);
+            }
+            KeyCode::Enter if self.oil.as_ref().is_some_and(|v| v.congress.is_some()) => self.congress_enter(),
+            KeyCode::Esc if self.oil.as_ref().is_some_and(|v| v.congress.is_some() && v.filter.is_some()) => {
+                if let Some(v) = &mut self.oil {
+                    v.filter = None;
+                    v.sel = 0;
+                }
+                self.info("Showing every stock again.");
+            }
             KeyCode::Left | KeyCode::Right if key.modifiers.is_empty() => {
                 use crate::ui::macro_view::{Stop, here, step};
                 let by = if key.code == KeyCode::Left { -1 } else { 1 };
