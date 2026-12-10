@@ -16,8 +16,8 @@ pub enum KeyName {
     AlpacaId,
     AlpacaSecret,
     Finnhub,
-    /// Tavily web search for the AI analyst. Not on the keys screen: set it
-    /// with `ai key`.
+    /// Tavily web search for Kimi. Not on the keys screen: set it in the Kimi
+    /// settings (Ctrl+O in the chat) or with `kimi key`.
     Tavily,
 }
 
@@ -60,7 +60,7 @@ impl KeyName {
             KeyName::Tavily => [
                 "1  Sign up free at tavily.com.",
                 "2  Copy the key from app.tavily.com (it starts with tvly-).",
-                "3  In Sontara: ai key tvly-...",
+                "3  In Sontara: Kimi settings (Ctrl+O in the chat), or: kimi key tvly-...",
                 "",
             ],
         }

@@ -140,7 +140,7 @@ function views() {
   const now = state.tabs[state.active]?.view;
   const about = {
     F1: "every panel", F2: "the price chart, full size", F3: "sales, profit, cash, valuation", F4: "oil stocks and reserves, with tanks",
-    F5: "suppliers and customers, on a map", F6: "headlines",
+    F5: "suppliers and customers, on a map", F6: "headlines", F7: "chat with an agent that reads your data and draws widgets",
   };
   return DOCK.map((d) => ({
     group: "Views", cat: "views", icon: d.icon, label: d.name, cap: about[d.key], key: d.key,

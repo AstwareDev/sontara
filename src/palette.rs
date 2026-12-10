@@ -108,6 +108,7 @@ pub enum Icon {
     Range,
     Company,
     Oil,
+    Kimi,
     Coin,
     Supply,
     News,
@@ -149,6 +150,7 @@ impl Icon {
             Icon::Range => ("\u{f017}", "◷"),
             Icon::Company => ("\u{f1ad}", "▥"),
             Icon::Oil => ("\u{f043}", "◒"),
+            Icon::Kimi => ("\u{f075}", "◖"),
             Icon::Coin => ("\u{f15a}", "₿"),
             Icon::Supply => ("\u{f0e8}", "⛓"),
             Icon::News => ("\u{f1ea}", "▤"),
@@ -511,6 +513,12 @@ fn views(app: &App) -> Vec<Item> {
                 ),
                 View::Supply => (Icon::Supply, "Supply chain", "suppliers and customers on a map", "suppliers"),
                 View::News => (Icon::News, "News", "headlines", "headlines"),
+                View::Kimi => (
+                    Icon::Kimi,
+                    "Kimi",
+                    "chat with an AI that reads your data and draws widgets",
+                    "ai assistant analyst forecast chat",
+                ),
             };
             let mut it = Item::new("Views", Cat::Views, icon, label, Action::View(*v))
                 .caption(about)
@@ -781,6 +789,7 @@ fn panel_icon(p: Panel) -> Icon {
         Panel::Supply => Icon::Supply,
         Panel::Company => Icon::Company,
         Panel::Oil => Icon::Oil,
+        Panel::Chat => Icon::Kimi,
     }
 }
 
