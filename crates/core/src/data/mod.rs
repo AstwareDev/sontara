@@ -29,7 +29,6 @@ pub mod supply;
 pub mod venues;
 pub mod yahoo;
 
-use std::collections::HashMap;
 use std::sync::mpsc;
 
 use tokio::sync::{mpsc as tmpsc, watch};
@@ -192,12 +191,6 @@ pub enum Update {
     Congress(Result<crate::congress::Report, String>),
     /// The AAA corporate bond yield, for the Graham value.
     BondYield(Result<bonds::BondYield, String>),
-    /// Something happened in a chat turn (text arrived, a tool ran, a
-    /// widget is ready, the turn ended). `id` is the chat it belongs to.
-    Chat {
-        id: u64,
-        event: crate::chat::Event,
-    },
     /// A ticker's logo, or None when no source has one.
     Logo {
         symbol: String,
@@ -252,22 +245,6 @@ pub enum Request {
     },
     /// Oil stocks and reserves (EuroOilWatch, UKOilWatch, World Oil Monitor).
     Oil,
-    /// Say something in chat `id`. The agent answers with `Update::Chat`
-    /// events; the conversation itself is kept here, per chat.
-    Chat {
-        id: u64,
-        text: String,
-        settings: crate::analyst::Settings,
-        context: Box<crate::chat::Context>,
-    },
-    /// Stop the answer being written in chat `id`.
-    ChatStop {
-        id: u64,
-    },
-    /// Forget chat `id`'s conversation.
-    ChatReset {
-        id: u64,
-    },
     /// Macroeconomic figures (World Bank, Eurostat, Armstat).
     Macro,
     /// Stock trades reported by members of Congress.
@@ -384,64 +361,9 @@ impl Hub {
     }
 }
 
-/// The conversations, by chat id: what the model has been told so far.
-type Chats = std::sync::Arc<std::sync::Mutex<HashMap<u64, Vec<serde_json::Value>>>>;
-
 async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sender<Update>) {
     let client = keycheck::client();
-    let chat_client = crate::chat::client();
-    let chats: Chats = Default::default();
-    // The turn running in each chat, so it can be stopped.
-    let mut turns: HashMap<u64, tokio::task::AbortHandle> = HashMap::new();
     while let Some(req) = rx.recv().await {
-        match req {
-            Request::Chat { id, text, settings, context } => {
-                if let Some(old) = turns.remove(&id) {
-                    old.abort();
-                }
-                let (client, tx, chats) = (chat_client.clone(), tx.clone(), chats.clone());
-                let task = tokio::spawn(async move {
-                    let mut history = chats.lock().map(|c| c.get(&id).cloned().unwrap_or_default()).unwrap_or_default();
-                    history.push(serde_json::json!({"role": "user", "content": text}));
-                    // Kept at once, so a stopped answer doesn't lose the question.
-                    if let Ok(mut c) = chats.lock() {
-                        c.insert(id, history.clone());
-                    }
-                    let emit = |event| {
-                        let _ = send(&tx, Update::Chat { id, event });
-                    };
-                    match crate::chat::run(&client, &settings, &mut history, &context, &emit).await {
-                        Ok(()) => {
-                            if let Ok(mut c) = chats.lock() {
-                                c.insert(id, history);
-                            }
-                            emit(crate::chat::Event::Done);
-                        }
-                        Err(message) => emit(crate::chat::Event::Error { message }),
-                    }
-                });
-                turns.insert(id, task.abort_handle());
-                turns.retain(|_, h| !h.is_finished());
-                continue;
-            }
-            Request::ChatStop { id } => {
-                if let Some(h) = turns.remove(&id) {
-                    h.abort();
-                    let _ = send(&tx, Update::Chat { id, event: crate::chat::Event::Done });
-                }
-                continue;
-            }
-            Request::ChatReset { id } => {
-                if let Some(h) = turns.remove(&id) {
-                    h.abort();
-                }
-                if let Ok(mut c) = chats.lock() {
-                    c.remove(&id);
-                }
-                continue;
-            }
-            _ => {}
-        }
         // Each request runs on its own task, so a slow chart download never
         // delays a key check, and the other way round.
         let (client, tx) = (client.clone(), tx.clone());
@@ -491,7 +413,6 @@ async fn serve_requests(mut rx: tmpsc::UnboundedReceiver<Request>, tx: mpsc::Sen
                 Request::Macro => Update::Macro(crate::econ::fetch(&client).await),
                 Request::Congress => Update::Congress(crate::congress::fetch(&client).await),
                 Request::BondYield => Update::BondYield(bonds::aaa(&client).await),
-                Request::Chat { .. } | Request::ChatStop { .. } | Request::ChatReset { .. } => return,
                 Request::Logo { symbol } => {
                     let logo = logos::cached(&client, &symbol).await;
                     Update::Logo { symbol, logo }

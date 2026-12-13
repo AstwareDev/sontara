@@ -40,13 +40,11 @@ pub enum View {
     Energy,
     Supply,
     News,
-    Kimi,
 }
 
 impl View {
     /// Crypto has no F key: `crypto BTC`, `book BTC all` and the palette open it.
-    pub const ALL: [View; 7] =
-        [View::Dash, View::Chart, View::Company, View::Energy, View::Supply, View::News, View::Kimi];
+    pub const ALL: [View; 6] = [View::Dash, View::Chart, View::Company, View::Energy, View::Supply, View::News];
 
     pub fn from_key(n: u8) -> Option<View> {
         View::ALL.get((n as usize).checked_sub(1)?).copied()
@@ -60,7 +58,6 @@ impl View {
             View::Energy => "Macro",
             View::Supply => "Supply",
             View::News => "News",
-            View::Kimi => "Kimi",
         }
     }
 }
@@ -84,8 +81,6 @@ pub enum Panel {
     /// Oil stocks and reserves on a map, with tanks. Takes the place of
     /// the ticker panels while it is open.
     Oil,
-    /// Chat with Kimi. Only ever shown on its own, like a window.
-    Chat,
 }
 
 impl Panel {
@@ -116,7 +111,6 @@ impl Panel {
             Panel::Supply => "supply",
             Panel::Company => "company",
             Panel::Oil => "oil",
-            Panel::Chat => "kimi",
         }
     }
 
@@ -131,7 +125,6 @@ impl Panel {
             "movers" | "mov" => Some(Panel::Movers),
             "supply" | "sc" | "chain" | "deps" => Some(Panel::Supply),
             "company" | "co" | "fin" | "financials" | "sales" | "revenue" | "fa" => Some(Panel::Company),
-            "kimi" | "chat" | "ai" | "analyst" => Some(Panel::Chat),
             "oil" | "spr" | "reserves" | "fuel" | "macro" | "eco" | "economy" | "congress" | "cong" | "capitol" => {
                 Some(Panel::Oil)
             }
@@ -184,8 +177,6 @@ pub struct App {
     pub input: String,
     pub typing: bool,
     pub show_help: bool,
-    /// The chat with Kimi, and the forecasts it drew on charts.
-    pub chat: crate::chat_view::ChatView,
     pub confirm_quit: bool,
     pub should_quit: bool,
     pub status: Status,
@@ -590,7 +581,6 @@ impl App {
             input: String::new(),
             typing: false,
             show_help: false,
-            chat: Default::default(),
             confirm_quit: false,
             should_quit: false,
             status: Status {
@@ -717,7 +707,6 @@ impl App {
             Update::Breakdown { symbol, result } => {
                 self.breakdowns.insert(symbol, Cached::new(loaded(result)));
             }
-            Update::Chat { id, event } => self.on_chat(id, event),
             Update::BondYield(result) => self.bond = Some(Cached::new(loaded(result))),
             Update::Oil(result) => {
                 // A failed refresh keeps the figures already on screen.
@@ -1114,7 +1103,6 @@ impl App {
     pub fn on_paste(&mut self, text: &str) {
         if let Some(form) = &mut self.keys_form {
             form.on_paste(text);
-        } else if self.chat_paste(text) {
         } else {
             if !self.typing {
                 self.start_typing("");
@@ -1157,9 +1145,6 @@ impl App {
         }
         if self.typing {
             self.on_typing_key(key);
-            return;
-        }
-        if self.solo == Some(Panel::Chat) && self.chat_key(key) {
             return;
         }
         if self.on_tab_key(key) {
@@ -1221,8 +1206,6 @@ impl App {
             View::Chart
         } else if self.solo == Some(Panel::News) {
             View::News
-        } else if self.solo == Some(Panel::Chat) {
-            View::Kimi
         } else if self.solo.is_some() {
             return None;
         } else {
@@ -1261,7 +1244,6 @@ impl App {
                 self.run(if crypto::is_crypto(&self.ticker) { "supply NVDA" } else { "supply" });
             }
             View::News => one_panel(self, Panel::News),
-            View::Kimi => one_panel(self, Panel::Chat),
         }
     }
 
@@ -1630,8 +1612,6 @@ impl App {
                     self.menu = Some(Menu { at: pos, items: palette::ticker_menu(&t), sel: 0 });
                 }
             }
-            MouseEventKind::ScrollDown if panel == Panel::Chat => self.chat_scroll(-3),
-            MouseEventKind::ScrollUp if panel == Panel::Chat => self.chat_scroll(3),
             MouseEventKind::ScrollDown if panel == Panel::Company => self.move_company(1),
             MouseEventKind::ScrollUp if panel == Panel::Company => self.move_company(-1),
             MouseEventKind::ScrollDown if panel == Panel::Oil => self.move_oil(1),
@@ -1782,7 +1762,6 @@ impl App {
                     "Saved. The SEC will see this email with each filing request; nobody else does.".into(),
                 );
             }
-            Command::Kimi(k) => self.kimi_command(k),
             Command::Help => self.show_help = true,
             Command::Quit => self.should_quit = true,
         }
@@ -2648,7 +2627,6 @@ fn panel_title(p: Panel) -> &'static str {
         Panel::Supply => "Supply chain",
         Panel::Company => "Company",
         Panel::Oil => "Macro",
-        Panel::Chat => "Kimi",
     }
 }
 

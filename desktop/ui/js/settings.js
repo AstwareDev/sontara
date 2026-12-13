@@ -47,28 +47,31 @@ const PROVIDERS = [
 
 const PAGES = [
   { id: "data", icon: "key", label: "Market data", sub: "Alpaca and Finnhub keys" },
-  { id: "ai", icon: "kimi", label: "Kimi", sub: "Gateway, model, web search" },
+  { id: "mcp", icon: "spark", label: "AI assistants", sub: "Connect Claude and others (MCP)" },
   { id: "sec", icon: "mail", label: "SEC filings", sub: "Your contact email" },
   { id: "about", icon: "shield", label: "Privacy and about", sub: "Where keys are kept" },
 ];
 
-const EFFORT_INFO = [
-  ["none", "No reasoning: quickest, for simple questions"],
-  ["low", "A little thinking: the default, good for most chat"],
-  ["high", "Thinks it through: slower, better analysis"],
-  ["max", "As much as it takes: slowest, hardest problems"],
-];
-
-const TAVILY_STEPS = [
-  ["Create a free account", "Sign up at tavily.com. The free plan needs no card and gives 1,000 searches a month."],
-  ["Open the dashboard", "After you sign in, go to app.tavily.com. Your API key is listed there."],
-  ["Copy the key", "It starts with <b>tvly-</b>. Press the copy button next to it."],
-  ["Paste it here", "Put it in the box below and press Save. Kimi can then search the web on its own."],
+// What an AI assistant needs to start Sontara's MCP server. The terminal app
+// (`sontara`) is the program that speaks MCP; the assistant starts it itself.
+const MCP_CLAUDE_CODE = "claude mcp add sontara -- sontara mcp";
+const MCP_JSON = JSON.stringify({ mcpServers: { sontara: { command: "sontara", args: ["mcp"] } } }, null, 2);
+const MCP_TOOLS = [
+  ["get_quote", "Live prices for up to 20 stocks or coins"],
+  ["get_chart_data", "Candles over 1 day to 5 years"],
+  ["analyze_chart", "Every chart theory, Graham's value, the last 40 candles"],
+  ["get_news", "Recent headlines for a ticker"],
+  ["get_company", "Profile, sales, profit, cash, ratings"],
+  ["get_graham_value", "Graham's value with every input shown"],
+  ["get_macro", "Growth, inflation, jobs by country"],
+  ["get_oil", "Fuel cover, reserves, stocks"],
+  ["get_movers", "Today's biggest gainers and losers"],
+  ["get_congress_trades", "Trades by members of Congress"],
+  ["get_portfolio", "Your watchlist and holdings, live"],
 ];
 
 export async function openSettings(firstRun = false, page = null) {
   if (document.querySelector(".overlay")) return;
-  const ai = await call("ai_settings").catch(() => null);
   const keys = await call("keys").catch(() => []);
   const byKey = Object.fromEntries(keys.map((k) => [k.key, k]));
   const problems = [...new Set(keys.map((k) => k.error).filter(Boolean))];
@@ -109,7 +112,7 @@ export async function openSettings(firstRun = false, page = null) {
     data: `<h3>Market data</h3>
       <p class="sx-lead">Crypto prices work right away. Add these two free accounts for live US stocks, news and company numbers. It takes about five minutes.</p>
       ${PROVIDERS.map(card).join("")}`,
-    ai: ai ? aiPage(ai) : `<h3>Kimi</h3><p class="sx-lead error-text">Couldn't read the settings.</p>`,
+    mcp: mcpPage(),
     sec: `<h3>SEC filings</h3>
       <p class="sx-lead">Company filings come straight from the SEC, which asks every program that reads them to say who is asking. There is no account and no key.</p>
       <section class="sx-card"><div class="sx-body">
@@ -168,50 +171,12 @@ export async function openSettings(firstRun = false, page = null) {
     };
   });
   ov.querySelectorAll(".sx-open").forEach((b) => (b.onclick = () => call("open_link", { url: b.dataset.url }).catch(toast)));
-  const aiVals = () => ({
-    url: ov.querySelector("#ai-url")?.value.trim() ?? "",
-    model: ov.querySelector("#ai-model")?.value.trim() ?? "",
-    effort: ov.querySelector("#ai-effort .on")?.dataset.v ?? "low",
-    bars: Math.max(3, Math.min(30, Number(ov.querySelector("#ai-bars")?.value) || 10)),
-    tavily: ov.querySelector("#ai-tavily")?.value.trim() ?? "",
+  ov.querySelectorAll("[data-copy]").forEach((b) => {
+    b.onclick = () => {
+      const text = ov.querySelector("#" + b.dataset.copy)?.textContent ?? "";
+      navigator.clipboard?.writeText(text).then(() => toast("Copied.", false), () => toast("Couldn't copy."));
+    };
   });
-  if (ai) {
-    const note = () => (ov.querySelector(".ai-eff-note").textContent = EFFORT_INFO.find(([k]) => k === aiVals().effort)?.[1] ?? "");
-    ov.querySelectorAll("#ai-effort button").forEach((b) => {
-      b.onclick = () => {
-        ov.querySelectorAll("#ai-effort button").forEach((x) => x.classList.toggle("on", x === b));
-        note();
-      };
-    });
-    note();
-    const out = ov.querySelector("#ai-result");
-    ov.querySelector("#ai-load").onclick = async () => {
-      out.textContent = "Asking the gateway…";
-      try {
-        const list = await call("ai_models", { url: aiVals().url });
-        ov.querySelector("#ai-models").innerHTML = list.map((m) => `<option value="${fmt.esc(m)}">`).join("");
-        out.innerHTML = `<span class="check-ok">${icon("check")} ${list.length} model${list.length === 1 ? "" : "s"}: pick one in the Model box</span>`;
-      } catch (e) {
-        out.innerHTML = `<span class="check-bad">${fmt.esc(e)}</span>`;
-      }
-    };
-    ov.querySelector("#ai-test").onclick = async () => {
-      const v = aiVals();
-      out.textContent = "Testing…";
-      try {
-        const model = await call("ai_test", { url: v.url, model: v.model, effort: v.effort });
-        out.innerHTML = `<span class="check-ok">${icon("check")} Kimi answered (${fmt.esc(model)})</span>`;
-      } catch (e) {
-        out.innerHTML = `<span class="check-bad">${fmt.esc(e)}</span>`;
-      }
-    };
-    ov.querySelector("#ai-reset").onclick = () => {
-      ov.querySelector("#ai-url").value = ai.default_url;
-      ov.querySelector("#ai-model").value = ai.default_model;
-      ov.querySelectorAll("#ai-effort button").forEach((x) => x.classList.toggle("on", x.dataset.v === ai.default_effort));
-      note();
-    };
-  }
   ov.querySelectorAll("[data-eye]").forEach((b) => {
     b.onclick = () => {
       const i = ov.querySelector("#" + b.dataset.eye);
@@ -239,11 +204,6 @@ export async function openSettings(firstRun = false, page = null) {
         state.secContact = contact;
       }
       result.textContent = "Saving and testing…";
-      if (ai) {
-        const a = aiVals();
-        await call("save_ai_settings", a);
-        pub("ai-settings-saved");
-      }
       await call("save_keys", { alpacaId: v("#k-aid"), alpacaSecret: v("#k-asec"), finnhub: v("#k-fh") });
       ov.querySelectorAll(".sx-input input").forEach((i) => ((i.value = ""), (i.type = "password")));
     } catch (e) {
@@ -252,47 +212,22 @@ export async function openSettings(firstRun = false, page = null) {
     }
   };
   if (page) ov.querySelector(`.sx-nav[data-page="${page}"]`)?.click();
-  (page === "ai" ? ov.querySelector("#ai-url") : ov.querySelector("#k-aid"))?.focus();
+  ov.querySelector("#k-aid")?.focus();
 }
 
 
-function aiPage(ai) {
-  const tav = ai.tavily_env
-    ? `<span class="pill ok">${icon("check")} Set by environment</span>`
-    : ai.tavily
-      ? `<span class="pill ok">${icon("check")} Saved <span class="num">${fmt.esc(ai.tavily)}</span></span>`
-      : `<span class="pill">Not set</span>`;
-  return `<h3>Kimi</h3>
-    <p class="sx-lead">Kimi is the assistant in the Kimi tab. It talks to an OpenAI-compatible gateway, and uses Sontara's data and the web as tools. Nothing it says is financial advice.</p>
-    <section class="sx-card" data-prov="ai">
-      <header class="sx-card-h"><span class="sx-badge kimi-badge">${icon("kimi")}</span>
-        <div class="sx-title"><b>Connection</b><span class="dim">Where Kimi runs and how hard it thinks</span></div></header>
-      <div class="sx-body">
-        <div class="sx-field"><label for="ai-url"><span>Gateway address</span></label>
-          <input class="input" id="ai-url" value="${fmt.esc(ai.url)}" placeholder="${fmt.esc(ai.default_url)}" spellcheck="false" autocomplete="off"></div>
-        <div class="sx-field"><label for="ai-model"><span>Model</span><button class="link-btn" id="ai-load" type="button">Load the gateway's list</button></label>
-          <input class="input" id="ai-model" list="ai-models" value="${fmt.esc(ai.model)}" placeholder="${fmt.esc(ai.default_model)}" spellcheck="false" autocomplete="off"><datalist id="ai-models"></datalist></div>
-        <div class="sx-field"><label><span>Effort</span><span class="dim ai-eff-note"></span></label>
-          <div class="seg" id="ai-effort" role="radiogroup">${EFFORT_INFO.map(([k, t]) => `<button type="button" role="radio" data-v="${k}" title="${fmt.esc(t)}" class="${k === ai.effort ? "on" : ""}">${k}</button>`).join("")}</div></div>
-        <div class="sx-field"><label for="ai-bars"><span>Candles in a forecast</span><span class="dim">3 to 30 days</span></label>
-          <input class="input" id="ai-bars" type="number" min="3" max="30" value="${ai.bars}" style="max-width:110px"></div>
-        <div class="sx-row"><button class="btn" id="ai-test" type="button">Test connection</button>
-          <button class="link-btn" id="ai-reset" type="button">Use the defaults</button><span id="ai-result" class="sx-result" aria-live="polite"></span></div>
-      </div>
-    </section>
-    <section class="sx-card" data-prov="tavily">
-      <header class="sx-card-h"><span class="sx-badge">${icon("search")}</span>
-        <div class="sx-title"><b>Web search · Tavily</b><span class="dim">Lets Kimi look up news and facts the app does not have</span></div>
-        <span class="chip off sx-cost">Free, 1,000 searches a month</span></header>
-      <div class="sx-body">
-        <button class="sx-guide-toggle" aria-expanded="${ai.tavily ? "false" : "true"}">${icon("help")} How to get this key<span class="sx-chev">${icon("chev")}</span></button>
-        <div class="sx-guide" ${ai.tavily ? "hidden" : ""}>
-          <ol class="sx-steps">${TAVILY_STEPS.map(([t, d], n) => `<li style="--n:${n}"><span class="sx-n">${n + 1}</span><div><b>${t}</b><p>${d}</p></div></li>`).join("")}</ol>
-          <button class="btn sx-open" data-url="https://app.tavily.com/sign-in">${icon("open")} Open Tavily</button>
-        </div>
-        <div class="sx-field"><label for="ai-tavily"><span>Tavily API key</span>${tav}</label>
-          <div class="sx-input"><input class="input" id="ai-tavily" type="password" placeholder="tvly-… (leave empty to keep the saved one)" autocomplete="off" spellcheck="false">
-            <button class="icon-btn sx-eye" data-eye="ai-tavily" title="Show or hide" tabindex="-1">${icon("eye")}</button></div></div>
-      </div>
-    </section>`;
+function mcpPage() {
+  const block = (id, text) => `<div class="sx-code"><pre id="${id}">${fmt.esc(text)}</pre>
+    <button class="btn" type="button" data-copy="${id}">Copy</button></div>`;
+  return `<h3>AI assistants</h3>
+    <p class="sx-lead">Sontara is an MCP server. Claude, Cursor and other assistants can read its data (prices, charts, news, company numbers, macro and oil figures, Congress trades, your watchlist) and answer with it. Every tool only reads; nothing can trade or change a setting.</p>
+    <section class="sx-card"><div class="sx-body">
+      <div class="sx-field"><label><span>Claude Code</span><span class="dim">one command, in a terminal</span></label>${block("mcp-cc", MCP_CLAUDE_CODE)}</div>
+      <div class="sx-field"><label><span>Claude Desktop, Cursor and others</span><span class="dim">add to the assistant's MCP settings</span></label>${block("mcp-json", MCP_JSON)}</div>
+      <p class="sx-note">The assistant starts <b>sontara mcp</b> itself, so there is nothing to keep running. It comes with the terminal app (<b>sontara</b>); give the full path as the command if it is not on your PATH. Keys saved on the Market data page are used too, and everything also works without them.</p>
+    </div></section>
+    <section class="sx-card"><div class="sx-body">
+      <div class="sx-field"><label><span>What it can do</span></label></div>
+      <ul class="sx-tools">${MCP_TOOLS.map(([n, d]) => `<li><code>${n}</code><span class="dim">${fmt.esc(d)}</span></li>`).join("")}</ul>
+    </div></section>`;
 }

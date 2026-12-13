@@ -447,7 +447,6 @@ fn panel_name(p: Panel) -> &'static str {
         Panel::Supply => "Supply chain",
         Panel::Company => "Company",
         Panel::Oil => "Macro",
-        Panel::Chat => "Kimi",
     }
 }
 
@@ -479,7 +478,6 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::title(app),
         Panel::Oil => oil_view::title(app),
         Panel::Book => book_view::title(app),
-        Panel::Chat => crate::chat_view::title(app),
         _ => Line::from(format!(" {} ", panel_name(p))),
     };
     // Panels are cards. The focused one's border fades in to violet; a
@@ -526,7 +524,6 @@ fn panel(f: &mut Frame, app: &mut App, t: &Theme, p: Panel, area: Rect) {
         Panel::Oil if app.oil.as_ref().is_some_and(|v| v.page.is_some()) => macro_view::draw(f, app, t, inner),
         Panel::Oil => oil_view::draw(f, app, t, inner),
         Panel::Book => book_view::draw(f, app, t, inner),
-        Panel::Chat => crate::chat_view::draw(f, app, t, inner),
     }
 }
 
@@ -838,7 +835,6 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     }
     // Darvas boxes and the 50/200 averages are daily (or weekly) tools.
     let daily = matches!(app.range, Range::Month6 | Range::Year1 | Range::Year5);
-    let range_is_daily = matches!(app.range, Range::Month1 | Range::Month6 | Range::Year1);
     let ma = app.study_on(Study::Averages) && daily;
     let boxes_on = app.study_on(Study::Boxes) && daily;
     let graham = app.study_on_graham().then(|| app.graham_value()).flatten();
@@ -846,7 +842,6 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     spans.extend(
         [
             legend(graham.is_some(), "  ┄ Graham", t.graham),
-            legend(app.forecast().is_some() && range_is_daily, "  ▯ Kimi's guess", t.accent),
             legend(ma, "  ━ 50", t.ma_fast),
             legend(ma, " ━ 200", t.ma_slow),
             legend(app.study_on(Study::Bands), "  ━ bands", t.band),
@@ -912,13 +907,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
             });
         }
     }
-    // The analyst's forecast follows the daily chart only.
-    let ghosts: Vec<Candle> = match (app.forecast(), range_is_daily) {
-        (Some(fc), true) => fc.candles.clone(),
-        _ => Vec::new(),
-    };
-    future = future.max(ghosts.len());
-    let future = future.min(n.max(ghosts.len()));
+    let future = future.min(n);
     let x_labels = [0, n / 2, n - 1].into_iter().map(|i| (i, time_label(candles[i].t, app.range))).collect();
     let data = candles::ChartData {
         candles,
@@ -928,7 +917,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         bands: bands.as_deref(),
         boxes: &boxes,
         projected: &projected,
-        ghosts: &ghosts,
+        ghosts: &[],
         marks: &marks,
         graham,
         future,
@@ -1240,7 +1229,7 @@ fn draw_help(f: &mut Frame, t: &Theme) {
         key("", "right-click for duplicate or its own window"),
         Line::raw(""),
         head("Keys"),
-        key("F1-F7", "Dash, Chart, Company, Macro, Supply, News, Kimi"),
+        key("F1-F6", "Dash, Chart, Company, Macro, Supply, News"),
         key("Ctrl+K  /", "Search everything: tickers, companies, views, tabs"),
         key("  in search", "Ctrl+S watchlist, → a ticker's actions, Shift+Tab category"),
         key("  NVDA AMD", "Several tickers: add all to the watchlist (+ adds, - removes)"),

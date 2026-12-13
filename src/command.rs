@@ -74,8 +74,6 @@ pub enum Command {
     Hold(Hold),
     /// The email sent to the SEC when reading filings.
     SecContact(String),
-    /// Kimi: the chat tab (and what to do in it).
-    Kimi(crate::chat_view::Kimi),
     Keys,
     Help,
     Quit,
@@ -192,12 +190,6 @@ pub const SPECS: &[Spec] = &[
     },
     Spec { name: "theme", alias: "", usage: "theme dark", about: "Switch colour theme (dark, light)" },
     Spec { name: "motion", alias: "", usage: "motion off", about: "Turn animations on or off" },
-    Spec {
-        name: "kimi",
-        alias: "ai",
-        usage: "kimi what moved NVDA today?",
-        about: "Chat with Kimi: it reads charts, news and data, searches the web and shows widgets (kimi forecast, kimi new, kimi settings, kimi off, kimi key tvly-…)",
-    },
     Spec { name: "keys", alias: "", usage: "keys", about: "Add or update API keys" },
     Spec { name: "help", alias: "?", usage: "help", about: "Show every command and key" },
     Spec { name: "quit", alias: "q", usage: "quit", about: "Leave Sontara" },
@@ -246,9 +238,6 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
     };
     let mut head = first.to_ascii_lowercase();
     // Other words people reach for.
-    if matches!(head.as_str(), "analyst" | "chat") {
-        head = "kimi".into();
-    }
     if matches!(head.as_str(), "fin" | "financials" | "sales" | "revenue" | "fa" | "earnings") {
         head = "company".into();
     }
@@ -374,30 +363,6 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Some(e) => Ok(Command::SecContact(e.to_string())),
             None => Err(ParseError("Try: sec you@example.com (the SEC asks programs to say who is asking)".into())),
         },
-        Some("kimi") => {
-            use crate::chat_view::Kimi;
-            let rest = line.trim_start().split_once(char::is_whitespace).map_or("", |(_, r)| r.trim());
-            let word = rest.to_ascii_lowercase();
-            Ok(Command::Kimi(match word.as_str() {
-                "" => Kimi::Open,
-                "new" | "reset" | "clear" => Kimi::New,
-                "settings" | "setup" | "config" => Kimi::Settings,
-                "off" | "hide" => Kimi::Off,
-                "forecast" | "predict" | "run" => Kimi::Ask(
-                    "Read the chart on screen with its news and theories, then forecast the next candles and show the forecast."
-                        .into(),
-                ),
-                _ if word.starts_with("key") => match args.get(1) {
-                    Some(k) => Kimi::Key(k.to_string()),
-                    None => {
-                        return Err(ParseError(
-                            "Try: kimi key tvly-… (a free key from tavily.com lets Kimi search the web)".into(),
-                        ));
-                    }
-                },
-                _ => Kimi::Ask(rest.to_string()),
-            }))
-        }
         Some("keys") => Ok(Command::Keys),
         Some("help") => Ok(Command::Help),
         Some("quit") => Ok(Command::Quit),

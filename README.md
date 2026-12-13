@@ -581,30 +581,49 @@ Data: [World Bank](https://data.worldbank.org) (CC BY 4.0),
 [Eurostat](https://ec.europa.eu/eurostat),
 [ArmStatBank](https://statbank.armstat.am).
 
-## Kimi: chat with an assistant that can use the app
+## MCP server: let an AI assistant use Sontara
 
-Press **F7** (or type `kimi`, or `kimi what moved NVDA today?`) for a chat tab
-with Kimi. It answers as a stream, and it is an agent: it can read the chart
-and the trading theories on screen, any ticker's candles, the news, company
-numbers, macro and oil figures, your watchlist and your portfolio, search the
-web, and then *show* what it found as widgets in the conversation: candle
-charts with its own lines, key figures, tables, bar graphs, headline lists and
-forecasts. Ask it to analyse something, compare countries, review your
-holdings, or "forecast the next candles"; a forecast is also drawn as ghost
-candles on that ticker's chart (`kimi off` removes them).
+`sontara mcp` runs Sontara as an [MCP](https://modelcontextprotocol.io) server
+over standard input and output. Claude, Cursor and other assistants start it
+themselves and can then call Sontara's data as tools, so you can ask them
+"what is NVDA doing and is it cheap by Graham's value?" and they answer with
+live numbers. Every tool only reads: nothing can trade, write a file or change
+a setting.
 
-- **Desktop**: the Kimi tab, with the same chat in a window of its own too.
-  Settings → Kimi has the gateway URL, the model (loaded from the gateway),
-  the reasoning effort (none, low, high, max), how many candles a forecast
-  draws, a connection test and the web search key.
-- **Terminal**: `kimi settings` or Ctrl+O in the chat. Enter sends, Esc stops
-  an answer, Ctrl+E shows or hides its reasoning, Ctrl+N starts over,
-  PgUp/PgDn scroll, `/` opens the command bar.
-- **Web search** is optional: a free [Tavily](https://tavily.com) key, pasted
-  into the settings (or `kimi key tvly-…`), is kept in the system keyring
-  (`TAVILY_API_KEY` works too).
-- It talks to any OpenAI-compatible gateway; the default is Kimi K3.1 at low
-  effort. Nothing it says is advice, and a forecast is a model's guess.
+Claude Code:
+
+```
+claude mcp add sontara -- sontara mcp
+```
+
+Claude Desktop, Cursor and others (the assistant's MCP settings file):
+
+```json
+{ "mcpServers": { "sontara": { "command": "sontara", "args": ["mcp"] } } }
+```
+
+Give the full path to `sontara` as the command if it is not on your PATH.
+`sontara mcp --help` prints this again. The desktop app's Settings has an
+**AI assistants** page with the same commands and a copy button.
+
+| Tool | What it gives |
+|---|---|
+| `get_quote` | Price, previous close and change today for up to 20 stocks or coins |
+| `get_chart_data` | Candles over 1 day to 5 years, with the change, high and low |
+| `analyze_chart` | A technical read of the daily chart: moves, 52-week range, Graham's value, every chart theory's reading, the last 40 candles. It states what the chart shows and predicts nothing |
+| `get_news` | Up to 15 recent headlines, with publisher and link |
+| `get_company` | Profile, market cap, P/E, quarterly sales and profit with growth, cash, debt, analyst ratings, next report date (stocks) |
+| `get_graham_value` | Graham's value per share with every input shown and how far the price is from it (stocks) |
+| `get_macro` | Growth, inflation, jobs, income, debt by country (World Bank, Eurostat, Armstat) |
+| `get_oil` | Days of fuel cover, strategic reserves, US stocks, the Amsterdam-Rotterdam-Antwerp hub |
+| `get_movers` | Today's top US gainers and losers |
+| `get_congress_trades` | Trades by members of Congress, filtered by ticker, member, buy or sell, and days back |
+| `get_portfolio` | Your watchlist and holdings with live prices, cost, value and profit |
+
+Keys saved with the `keys` command (Alpaca, Finnhub) are used when present, and
+`SONTARA_SEC_CONTACT` sets the email the SEC asks for; everything also works
+without them from the free sources. Quotes and charts can be delayed, so an
+assistant should say when a figure is not live. Nothing here is investment advice.
 
 ## Oil stocks and reserves
 
