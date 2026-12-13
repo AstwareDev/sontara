@@ -13,7 +13,7 @@
 //   Ctrl+Tab  Ctrl+PgUp/PgDn  Alt+← →     next or previous tab
 //   Ctrl+Shift+PgUp/PgDn  Alt+Shift+← →   move the tab
 //   1-8  9 (also Alt or Ctrl)             go to a tab, 9 is the last
-//   F1-F7                  the dock: Dashboard, Chart, Company, Energy, Supply, News, Kimi
+//   F1-F8                  the dock: Dashboard, Chart, Company, Energy, Supply, News, Kimi, Whales
 
 import { call, inApp } from "./api.js";
 import { go } from "./dock.js";
@@ -56,7 +56,7 @@ function onKey(e, solo) {
 
   // Keys for tabs work from anywhere, even a text box.
   if (!solo) {
-    if (/^F[1-7]$/.test(k) && !ctrl && !alt && !shift) return done(), go(k);
+    if (/^F[1-8]$/.test(k) && !ctrl && !alt && !shift) return done(), go(k);
     if (ctrl && shift && lower === "t") return done(), reopenTab();
     if (ctrl && lower === "t") return done(), ctrlT();
     if (ctrl && shift && k === "PageDown") return done(), shiftTab(1);
@@ -109,6 +109,7 @@ function onKey(e, solo) {
       if (f === "oil") return pub("oil-move", step);
       if (f === "macro") return pub("macro-move", step);
       if (f === "congress") return pub("congress-move", step);
+      if (f === "whales") return pub("whales-move", step);
       const list = ["news", "portfolio", "company", "movers"].includes(f) ? f : "watchlist";
       return moveCursor(list, step);
     }
@@ -117,12 +118,14 @@ function onKey(e, solo) {
       if (f === "oil") return done(), pub("oil-move", k === "PageUp" ? -8 : 8);
       if (f === "macro") return done(), pub("macro-move", k === "PageUp" ? -8 : 8);
       if (f === "congress") return done(), pub("congress-move", k === "PageUp" ? -8 : 8);
+      if (f === "whales") return done(), pub("whales-move", k === "PageUp" ? -8 : 8);
       const list = ["news", "portfolio", "company", "movers", "watchlist"].includes(f) ? f : null;
       if (list) done(), moveCursor(list, k === "PageUp" ? -8 : 8);
       return;
     }
     case "Enter": {
       if (f === "congress") return done(), pub("congress-enter");
+      if (f === "whales") return done(), pub("whales-enter");
       const list = ["news", "portfolio", "company", "movers", "watchlist"].includes(f) ? f : "watchlist";
       return done(), activate(list, e);
     }
@@ -138,6 +141,7 @@ function onKey(e, solo) {
       if (f === "oil") return done(), pub("oil-scope", step);
       if (f === "macro") return done(), pub("macro-page", step);
       if (f === "congress") return done(), pub("congress-page", step);
+      if (f === "whales") return done(), pub("whales-page", step);
       if (f === "news") return done(), pub("news-scope");
       return;
     }
@@ -230,7 +234,7 @@ const HELP = [
     ["Mouse", "Click a tab, drag it, drag it off the bar for its own window, middle-click closes, right-click for more"],
   ]],
   ["Keys", [
-    ["F1-F7", "The dock: Dashboard, Chart, Company, Energy, Supply, News, Kimi"],
+    ["F1-F8", "The dock: Dashboard, Chart, Company, Energy, Supply, News, Kimi, Whales"],
     ["Ctrl K  /", "Search everything: tickers, companies, views, tabs (or just start typing)"],
     ["Ctrl S  →", "In search: the ticker on or off the watchlist, or all its actions"],
     ["NVDA AMD", "In search: several tickers go on the watchlist at once (+ adds, - removes)"],

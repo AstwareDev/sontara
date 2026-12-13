@@ -1,9 +1,11 @@
 // The macro view, as in the terminal app: how economies are doing, country
 // by country.
 //
-//   Growth · Prices · Jobs · Income · Debt · Balance   the World Bank's yearly
-//                    figures for 36 economies: the world map shaded by the
-//                    figure, a ranked list, and a card for the picked country
+//   Growth · Prices · Jobs · Income · Debt · Balance   yearly figures for
+//                    about 190 economies (the World Bank for the backend's 36,
+//                    the IMF and World Bank for the rest, macro-extra.js): the
+//                    world map shaded by the figure, a ranked list, and a card
+//                    for the picked country
 //   Europe           consumer prices month by month in every European country
 //                    (Eurostat), beside the euro area's own series
 //   Armenia          Armstat's monthly prices and activity, and Armenia next
@@ -18,6 +20,7 @@ import * as fmt from "./format.js";
 import { setView, sub, toast } from "./store.js";
 import { el, empty, frame } from "./ui.js";
 import { fit, mix, parseWorld, projector } from "./oil.js";
+import { extraNations, mergeNations } from "./macro-extra.js";
 
 const esc = fmt.esc;
 const GAUGES = ["growth", "inflation", "jobs", "income", "debt", "balance"];
@@ -36,7 +39,7 @@ const ABOUT = {
   armenia: "Monthly prices and activity from Armstat, and the World Bank's yearly figures beside Armenia's neighbours.",
 };
 const NEIGHBOURS = ["AM", "GE", "AZ", "TR", "IR", "RU"];
-const CREDITS = "World Bank (CC BY 4.0) · Eurostat · ArmStatBank (National Statistical Committee of Armenia) · Flags: flag-icons (MIT)";
+const CREDITS = "World Bank (CC BY 4.0) · IMF World Economic Outlook · Eurostat · ArmStatBank (National Statistical Committee of Armenia) · Flags: flag-icons (MIT)";
 const GOOD = "#3acf85";
 const BAD = "#ff6b6b";
 const MID = "#80858f";
@@ -115,6 +118,12 @@ let world = null;
 let worldAsked = false;
 let report = null; // { ok } or { err }
 let askedAt = 0;
+let base = null; // what the backend sent
+let more = null; // every other country (macro-extra.js)
+const build = () => {
+  if (base) report = { ok: mergeNations(base, more) };
+  else if (more?.nations?.length) report = { ok: mergeNations({ nations: [], euro: [], places: [], armenia: [], problems: [] }, more) };
+};
 
 function need(repaint) {
   if (!worldAsked) {
@@ -124,9 +133,16 @@ function need(repaint) {
   const wait = report?.ok ? 3600e3 : 30e3;
   if (Date.now() - askedAt > wait) {
     askedAt = Date.now();
+    extraNations()
+      .then((m) => { more = m; build(); })
+      .catch(() => {})
+      .finally(repaint);
     call("economy")
-      .then((r) => (report = { ok: r }))
-      .catch((e) => (report = report?.ok ? report : { err: String(e?.message ?? e) }))
+      .then((r) => { base = r; build(); })
+      .catch((e) => {
+        build();
+        if (!report?.ok) report = { err: String(e?.message ?? e) };
+      })
       .finally(repaint);
   }
 }
@@ -278,8 +294,12 @@ export function macro(opts) {
       paintList(list, r, page, items, picked, pick);
     }
     paintSide(side, r, page, picked, setPage);
-    foot.innerHTML = r.problems.length ? `<span class="oil-warn">${esc(r.problems.join(" · "))}</span>` : `Data: ${esc(CREDITS)}.`;
+    const x = r.extra;
+    const warn = [...r.problems, ...(x?.problems || [])];
+    foot.innerHTML = `Data: ${esc(CREDITS)}.${x ? ` <span class="dim">${r.nations.length} countries: ${r.nations.length - x.added} from the backend, ${x.added} more from the IMF and World Bank, renewed daily.</span>` : ""}`
+      + (warn.length ? ` <span class="oil-warn" title="${esc(warn.join("\n"))}">${esc(warn[0])}${warn.length > 1 ? ` (+${warn.length - 1} more)` : ""}</span>` : "");
   };
+  sub("macro-extra", () => f.root.offsetParent && paint(true));
   new ResizeObserver(() => f.root.offsetParent && report?.ok && world && paint(true)).observe(mapBox);
   paint(true);
   return f.root;
