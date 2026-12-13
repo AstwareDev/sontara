@@ -32,7 +32,7 @@ const COINS = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK",
 // ------------------------------------------------------------------ helpers
 
 const looksLikeTicker = (w) => /^[A-Za-z0-9.\-/^=]{1,10}$/.test(w) && /[A-Za-z]/.test(w);
-const COMMAND_WORDS = new Set(["chart", "news", "watch", "company", "oil", "macro", "congress", "book", "exchanges", "tab", "window", "supply", "hold", "theme", "help", "close", "reopen"]);
+const COMMAND_WORDS = new Set(["chart", "news", "watch", "company", "oil", "macro", "congress", "whales", "whale", "book", "exchanges", "tab", "window", "supply", "hold", "theme", "help", "close", "reopen"]);
 
 /** "NVDA, amd tsm" → ["NVDA", "AMD", "TSM"], or null if any word isn't a ticker. */
 function tickerList(text) {
@@ -228,6 +228,28 @@ function crypto(text, cat) {
   return v;
 }
 
+/** One whales tab, on a page. */
+function openWhales(page) {
+  if (page) localStorage.setItem("sontara.whales.page", page);
+  const i = state.tabs.findIndex((t) => t.view === "whales");
+  if (i >= 0) switchTab(i);
+  else newTab("whales", state.symbol);
+  setTimeout(() => pub("whales-page", page || "whales"), 0);
+}
+
+function whaleItems() {
+  const g = "Views";
+  const c = (label, cap, words, page) => ({ group: g, cat: "views", icon: "whales", label, cap, words: `whales whale crypto smart money hyperliquid ${words}`, run: () => openWhales(page) });
+  return [
+    c("Crypto whales", "the biggest Hyperliquid accounts", "top rich big", "whales"),
+    c("Most profitable crypto traders", "ranked by profit: 24h, 7d, 30d, all time", "winners pnl best successful leaderboard", "winners"),
+    c("Whale bets", "what the biggest whales are long and short", "positions long short positioning", "bets"),
+    c("Big crypto transfers", "BTC and ETH whale moves in the last 24h", "whale alert transactions moves onchain", "moves"),
+    c("Bitcoin rich list", "the 100 largest BTC addresses", "richest addresses btc", "rich"),
+    c("Crypto treasuries", "companies and governments holding BTC and ETH", "treasury companies governments microstrategy", "treasuries"),
+  ];
+}
+
 function congressItems() {
   const g = "Views";
   const c = (label, cap, words, page) => ({ group: g, cat: "views", icon: "congress", label, cap, words: `congress senate house stock act politicians ${words}`, run: () => openCongress(page) });
@@ -235,6 +257,7 @@ function congressItems() {
     c("Congress trades", "stocks members of Congress buy and sell", "capitol insider pelosi", "trades"),
     c("Stocks Congress trades most", "ranked by how many members trade them", "tickers hot", "tickers"),
     c("Members of Congress who trade most", "ranked by estimated dollars", "members", "people"),
+    c("Trump trades", "what President Trump buys and sells, from his OGE 278-T reports", "trump president potus white house executive oge 278-t", "trump"),
   ];
 }
 
@@ -365,6 +388,11 @@ function topMatch(text, hits) {
     }
     case "news": return run(`News${arg ? " for " + arg : ""}`, () => openView("news", arg || state.symbol), "news");
     case "company": return run(`Company: ${arg || state.symbol}`, () => openView("company", arg || state.symbol), "company");
+    case "whales":
+    case "whale": {
+      const page = /profit|win|best|pnl|lead/i.test(t) ? "winners" : /bet|pos|long|short/i.test(t) ? "bets" : /move|trans|alert|tx/i.test(t) ? "moves" : /rich|btc/i.test(t) ? "rich" : /treas|compan|gov/i.test(t) ? "treasuries" : "whales";
+      return run(`Whales: ${page}`, () => openWhales(page), "whales");
+    }
     case "congress":
     case "cong": {
       const page = /stock|ticker|hot|top/i.test(t) ? "tickers" : /people|member|who/i.test(t) ? "people" : "trades";
@@ -443,7 +471,7 @@ function build(raw, cat, sub, hits) {
     groups.push(tick);
     groups.push(views());
   }
-  groups.push(tabs(), chart(), watchRows(raw.trim()), crypto(text, cat), congressItems(), energy(), panels(), settings());
+  groups.push(tabs(), chart(), watchRows(raw.trim()), crypto(text, cat), whaleItems(), congressItems(), energy(), panels(), settings());
   for (const g of groups) {
     const rows = g.filter((r) => cat === "all" || r.cat === cat);
     // Ticker rows from search are already matched (by name too).

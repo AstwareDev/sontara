@@ -14,6 +14,7 @@ export const DOCK = [
   { key: "F5", name: "Supply", view: "supply", icon: "supply", stock: true },
   { key: "F6", name: "News", view: "news", icon: "news" },
   { key: "F7", name: "Kimi", view: "chat", icon: "kimi" },
+  { key: "F8", name: "Whales", view: "whales", icon: "whales" },
 ];
 
 /** What the dock item for this tab is, if it has one. */
