@@ -35,15 +35,16 @@ const SUPPLY = { BTC: 21e6 };
 // ------------------------------------------------------------------ words
 
 const money = (v) => {
+  if (!Number.isFinite(v)) return "–";
   const a = Math.abs(v);
   const [n, u] = a >= 1e9 ? [a / 1e9, "b"] : a >= 1e6 ? [a / 1e6, "m"] : a >= 1e3 ? [a / 1e3, "k"] : [a, ""];
   const s = n >= 100 || !u ? n.toFixed(0) : n.toFixed(1);
   return `$${s}${u}`;
 };
-const signed = (v) => `${v < 0 ? "−" : "+"}${money(v)}`;
+const signed = (v) => (Number.isFinite(v) ? `${v < 0 ? "−" : "+"}${money(v)}` : "–");
 const tone = (v) => (v < 0 ? BAD : v > 0 ? GOOD : "var(--dim)");
-const pctOf = (v) => `${v < 0 ? "−" : "+"}${Math.abs(v * 100) >= 100 ? Math.abs(v * 100).toFixed(0) : Math.abs(v * 100).toFixed(1)}%`;
-const coins = (v, c) => `${v >= 1e6 ? (v / 1e6).toFixed(2) + "m" : v >= 1e4 ? (v / 1e3).toFixed(1) + "k" : Math.round(v).toLocaleString("en-US")} ${c}`;
+const pctOf = (v) => !Number.isFinite(v) ? "–" : `${v < 0 ? "−" : "+"}${Math.abs(v * 100) >= 100 ? Math.abs(v * 100).toFixed(0) : Math.abs(v * 100).toFixed(1)}%`;
+const coins = (v, c) => !Number.isFinite(v) ? "–" : `${v >= 1e6 ? (v / 1e6).toFixed(2) + "m" : v >= 1e4 ? (v / 1e3).toFixed(1) + "k" : Math.round(v).toLocaleString("en-US")} ${c}`;
 const short = (a) => (a && a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || "–");
 const who = (w) => KNOWN[w.addr] || w.name || short(w.addr);
 const ago = (ms) => {

@@ -27,7 +27,7 @@ const GOOD = "#3acf85";
 const BAD = "#ff6b6b";
 const LATE = "#f0b24b";
 const PARTY = { D: "#7088ff", R: "#f0a04b", I: "#80858f" };
-const SHOW = 400; // rows drawn at once on the long Trump list (more as you scroll)
+const SHOW = 400; // rows drawn at once on the long trade lists (more as you scroll)
 
 // ------------------------------------------------------------------ words
 
@@ -222,8 +222,8 @@ export function congress(opts) {
   const pick = (k) => { chosen[page] = k; paint(); };
   // Draw more of a long list as it nears the bottom.
   list.addEventListener("scroll", () => {
-    if (page !== "trump" || list.scrollTop + list.clientHeight < list.scrollHeight - 300) return;
-    const n = report?.ok ? trumpList(report.ok).length : 0;
+    if ((page !== "trump" && page !== "trades") || list.scrollTop + list.clientHeight < list.scrollHeight - 300) return;
+    const n = report?.ok ? keys(report.ok).length : 0;
     if (shown < n) { shown += SHOW; paint(); }
   });
 
@@ -299,7 +299,9 @@ export function congress(opts) {
 
   function paintTrades(r, ks) {
     const byId = new Map(r.trades.map((t) => [t.id, t]));
-    list.innerHTML = ks.map((id) => {
+    // Thousands of rows would make every key press repaint them all: draw a window, and more near the bottom.
+    const upto = Math.max(shown, ks.indexOf(chosen[page]) + 50);
+    list.innerHTML = ks.slice(0, upto).map((id) => {
       const t = byId.get(id);
       return `<div class="cg-row cg-trade${id === chosen[page] ? " on" : ""}" data-k="${esc(id)}">
         <span class="num dim">${esc(md(t.filed))}</span>
@@ -308,8 +310,9 @@ export function congress(opts) {
         <b class="cg-sym">${esc(t.ticker || "–")}</b>
         <span class="cg-asset dim">${esc(t.asset)}</span>
         <span class="num">${esc(range(t))}</span>
-        <span class="num" style="color:${late(t) ? LATE : "var(--dim)"}">${t.gap ?? "–"}d</span></div>`;
-    }).join("") || empty("No trades match.");
+        <span class="num" style="color:${late(t) ? LATE : "var(--dim)"}">${esc(t.gap ?? "–")}d</span></div>`;
+    }).join("") + (ks.length > upto ? `<div class="cg-more dim">${ks.length - upto} older trades below: keep scrolling</div>` : "")
+      || empty("No trades match.");
     bind();
   }
 
@@ -325,7 +328,7 @@ export function congress(opts) {
         <span class="cg-asset dim">${esc(t.asset)}</span>
         <span class="num">${esc(range(t))}</span>
         <span class="num dim" title="filed">${esc(md(t.filed))}</span>
-        <span class="num" style="color:${late(t) ? LATE : "var(--dim)"}">${t.gap ?? "–"}d</span></div>`;
+        <span class="num" style="color:${late(t) ? LATE : "var(--dim)"}">${esc(t.gap ?? "–")}d</span></div>`;
     }).join("") + (ks.length > upto ? `<div class="cg-more dim">${ks.length - upto} older trades below: keep scrolling</div>` : "")
       || empty(tFilter ? `Trump has no ${esc(tFilter)} trades in the last ${KEEP_DAYS} days.` : "No trades match.");
     bind();
@@ -392,7 +395,7 @@ export function congress(opts) {
           ${t.type ? `<div class="dim">${esc(t.type)}</div>` : ""}
           <div class="dim">held by: ${esc(t.owner)}</div>
           <div class="dim">traded ${esc(t.traded)} · filed ${esc(t.filed)}</div>
-          ${t.gap != null ? `<div style="color:${late(t) ? LATE : "var(--dim)"}">${late(t) ? `reported ${t.gap} days after: past the ${LIMIT}-day limit` : `reported ${t.gap} days after the trade`}</div>` : ""}
+          ${t.gap != null ? `<div style="color:${late(t) ? LATE : "var(--dim)"}">${late(t) ? `reported ${esc(t.gap)} days after: past the ${LIMIT}-day limit` : `reported ${esc(t.gap)} days after the trade`}</div>` : ""}
           ${t.url ? `<p><a href="#" class="cg-link">Open the OGE filing ↗</a></p>` : ""}
           ${t.ticker ? `<h4>Trump's ${esc(t.ticker)} trades</h4>${recentIn(r.trump, (x) => x.ticker === t.ticker && x.id !== t.id, 5, false, "traded") || '<div class="dim">no others</div>'}` : ""}
           ${others.length ? `<h4>Members of Congress trading ${esc(t.ticker)}</h4>${recent(r, (x) => x.ticker === t.ticker, 5, true)}` : ""}
@@ -410,7 +413,7 @@ export function congress(opts) {
         <div>${esc(range(t))} <span class="dim">(a disclosed range; the true size is unknown)</span></div>
         <div class="dim">held by: ${esc(t.owner)}</div>
         <div class="dim">traded ${esc(t.traded)} · filed ${esc(t.filed)}</div>
-        ${t.gap != null ? `<div style="color:${late(t) ? LATE : "var(--dim)"}">${late(t) ? `filed ${t.gap} days after: past the ${LIMIT}-day limit` : `filed ${t.gap} days after the trade`}</div>` : ""}
+        ${t.gap != null ? `<div style="color:${late(t) ? LATE : "var(--dim)"}">${late(t) ? `filed ${esc(t.gap)} days after: past the ${LIMIT}-day limit` : `filed ${esc(t.gap)} days after the trade`}</div>` : ""}
         ${t.url ? `<p><a href="#" class="cg-link">Open the official filing ↗</a></p>` : ""}
         <h4>${esc(t.name)}'s latest</h4>${recent(r, (x) => x.name === t.name, 5, false)}
         ${t.ticker ? `<h4>Others trading ${esc(t.ticker)}</h4>${recent(r, (x) => x.ticker === t.ticker && x.id !== t.id, 4, true)}` : ""}

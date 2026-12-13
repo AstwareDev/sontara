@@ -113,7 +113,9 @@ async function get(url, { body = null, trim = null } = {}) {
       proxy = false; // an older build: ask from the page instead
     }
   }
-  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  // A source that never answers must not leave the panel "busy" for good. The leaderboard is a big file.
+  const signal = AbortSignal.timeout(/stats-data\./.test(url) ? 180000 : 45000);
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal } : { signal });
   if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
   const j = await r.json();
   return trim ? trimBoard(j, trim) : j;
@@ -163,7 +165,7 @@ export async function loadPositions(addr) {
     entry: num(p.entryPx),
     liq: p.liquidationPx == null ? null : num(p.liquidationPx),
     upnl: num(p.unrealizedPnl),
-    lev: p.leverage?.value ?? null,
+    lev: Number(p.leverage?.value) || null,
     roe: num(p.returnOnEquity),
   })).filter((p) => p.size !== 0).sort((a, b) => b.value - a.value);
   data.positions[addr] = { at: Date.now(), equity: num(s.marginSummary?.accountValue), ps };
@@ -298,6 +300,7 @@ async function loadTransfers() {
   try {
     const j = await get(`${BC}/bitcoin/transactions?q=time(${since}..),output_total(${btcMin}..)&s=time(desc)&limit=100`);
     for (const t of j.data || []) {
+      if (!t?.hash) continue;
       out.push({ chain: "BTC", hash: t.hash, time: bcDate(t.time), amount: num(t.output_total) / 1e8, usd: num(t.output_total_usd), ins: t.input_count, outs: t.output_count, fee: num(t.fee_usd) });
     }
   } catch (e) {
@@ -307,6 +310,7 @@ async function loadTransfers() {
   try {
     const j = await get(`${BC}/ethereum/transactions?q=time(${since}..),value(${ethMin}..)&s=time(desc)&limit=100`);
     for (const t of j.data || []) {
+      if (!t?.hash) continue;
       out.push({ chain: "ETH", hash: t.hash, time: bcDate(t.time), amount: num(t.value) / 1e18, usd: num(t.value_usd), from: t.sender, to: t.recipient, failed: !!t.failed });
     }
   } catch (e) {
@@ -351,7 +355,8 @@ async function loadTreasuries() {
 // ---------------------------------------------------------------- refresh
 
 /** "full" renews everything; "live" transfers, prices and positions (and
- * the trade history when it is 3 hours old). */
+ * the trade history when it is 3 hours old); "retry" is "live" plus whichever
+ * daily source (leaderboard, rich list, treasuries) failed last time. */
 export async function refresh(kind = "full") {
   if (busy) return;
   busy = true;
@@ -367,14 +372,14 @@ export async function refresh(kind = "full") {
   };
   try {
     if (data.sample) Object.assign(data, blank());
-    if (kind === "full") await step("board", loadBoard);
+    // "retry" runs only the daily steps that failed, so a bad day costs little.
+    const redo = (name) => kind === "full" || (kind === "retry" && data.errs[name]);
+    if (redo("board")) await step("board", loadBoard);
     await step("prices", loadPrices);
     await step("positions", loadAllPositions);
     await step("transfers", loadTransfers);
-    if (kind === "full") {
-      await step("rich", loadRich);
-      await step("treasuries", loadTreasuries);
-    }
+    if (redo("rich")) await step("rich", loadRich);
+    if (redo("treasuries")) await step("treasuries", loadTreasuries);
     if (kind === "full" || kind === "history" || Date.now() - data.histAt > HIST_EVERY) await step("history", loadHistory);
     const now = Date.now();
     data.liveAt = now;
@@ -414,7 +419,7 @@ export function startWhales() {
     if (busy || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
     const stale = data.day !== today() || Date.now() - data.fullAt > DAY;
     if (stale) refresh("full");
-    else if (Date.now() - data.liveAt > LIVE_EVERY) refresh("live");
+    else if (Date.now() - data.liveAt > LIVE_EVERY) refresh(data.errs.board || data.errs.rich || data.errs.treasuries ? "retry" : "live");
   };
   setTimeout(tick, 5000);
   setInterval(tick, CHECK_EVERY);
