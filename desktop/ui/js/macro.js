@@ -3,7 +3,7 @@
 //
 //   Growth · Prices · Jobs · Income · Debt · Balance   yearly figures for
 //                    about 190 economies (the World Bank for the backend's 36,
-//                    the IMF and World Bank for the rest, macro-extra.js): the
+//                    the World Bank for the rest, macro-extra.js): the
 //                    world map shaded by the figure, a ranked list, and a card
 //                    for the picked country
 //   Europe           consumer prices month by month in every European country
@@ -39,7 +39,7 @@ const ABOUT = {
   armenia: "Monthly prices and activity from Armstat, and the World Bank's yearly figures beside Armenia's neighbours.",
 };
 const NEIGHBOURS = ["AM", "GE", "AZ", "TR", "IR", "RU"];
-const CREDITS = "World Bank (CC BY 4.0) · IMF World Economic Outlook · Eurostat · ArmStatBank (National Statistical Committee of Armenia) · Flags: flag-icons (MIT)";
+const CREDITS = "World Bank (CC BY 4.0) · Eurostat · ArmStatBank (National Statistical Committee of Armenia) · Flags: flag-icons (MIT)";
 const GOOD = "#3acf85";
 const BAD = "#ff6b6b";
 const MID = "#80858f";
@@ -296,7 +296,7 @@ export function macro(opts) {
     paintSide(side, r, page, picked, setPage);
     const x = r.extra;
     const warn = [...r.problems, ...(x?.problems || [])];
-    foot.innerHTML = `Data: ${esc(CREDITS)}.${x ? ` <span class="dim">${r.nations.length} countries: ${r.nations.length - x.added} from the backend, ${x.added} more from the IMF and World Bank, renewed daily.</span>` : ""}`
+    foot.innerHTML = `Data: ${esc(CREDITS)}.${x ? ` <span class="dim">${r.nations.length} countries: ${r.nations.length - x.added} from the backend, ${x.added} more from the World Bank, renewed daily.</span>` : ""}`
       + (warn.length ? ` <span class="oil-warn" title="${esc(warn.join("\n"))}">${esc(warn[0])}${warn.length > 1 ? ` (+${warn.length - 1} more)` : ""}</span>` : "");
   };
   sub("macro-extra", () => f.root.offsetParent && paint(true));

@@ -44,13 +44,20 @@ const kindOf = (t) => (/purch|buy|^p$/i.test(t) ? "buy" : /sale|sell|^s/i.test(t
 const BRACKETS = [[1001, 15000], [15001, 50000], [50001, 100000], [100001, 250000], [250001, 500000], [500001, 1e6], [1000001, 5e6], [5000001, 25e6], [25000001, 50e6], [50000001, null]];
 const bracket = (v) => BRACKETS.find(([lo, hi]) => v >= lo && (hi == null || v <= hi)) || [v, null];
 const gapDays = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / DAY) : null);
+// A day count from a source: a real number, or the gap between two dates. Never text,
+// because it is written into the page.
+const daysOf = (v, a, b) => (v != null && v !== "" && Number.isFinite(Number(v)) ? Math.round(Number(v)) : gapDays(a, b));
 const tickerOf = (s) => {
   const t = String(s || "").trim().toUpperCase();
   return /^[A-Z][A-Z0-9.\-]{0,6}$/.test(t) && !/^(N\/?A|NONE|US)$/.test(t) ? t : null;
 };
-const isTrump = (t) => t.filer_id === "oge_donald_trump" || (/\btrump\b/i.test(t.filer_name || "") && /president/i.test(t.office || ""));
+// His own filer id, or his exact name under a president's office: not "Donald Trump Jr".
+const isTrump = (t) =>
+  t.filer_id === "oge_donald_trump" ||
+  (/^donald\s+(j\.?\s+)?trump$/i.test(clean(t.filer_name)) && /president/i.test(t.office || ""));
 
 function fromKadoa(t) {
+  if (!t || typeof t !== "object" || t.id == null) return null; // a row with no id cannot be kept
   const exec = t.branch === "executive";
   if (exec ? !isTrump(t) : t.branch && t.branch !== "congress") return null;
   const kind = kindOf(t.transaction_type || "");
@@ -72,7 +79,7 @@ function fromKadoa(t) {
     high: t.amount_range_high == null ? null : Number(t.amount_range_high),
     traded: iso(t.transaction_date),
     filed: iso(t.filing_date),
-    gap: t.days_to_file ?? gapDays(t.transaction_date, t.filing_date),
+    gap: daysOf(t.days_to_file, t.transaction_date, t.filing_date),
     url: t.doc_url || null,
     form: t.filing_type || (exec ? "278-T" : "PTR"),
     src: "Congress Trading Monitor",
@@ -80,10 +87,12 @@ function fromKadoa(t) {
 }
 
 function fromCapitol(t) {
+  if (!t || typeof t !== "object" || t._txId == null) return null;
   const kind = kindOf(t.txType || "");
   if (!kind) return null;
   const p = t.politician || {};
-  const [lo, hi] = t.sizeRangeLow != null ? [t.sizeRangeLow, t.sizeRangeHigh ?? null] : bracket(Number(t.value) || 0);
+  // `sizeRangeLow/High` count shares, not dollars; `value` is the middle of the filed bracket.
+  const [lo, hi] = bracket(Number(t.value) || 0);
   const tick = t.asset?.assetTicker ? tickerOf(String(t.asset.assetTicker).split(":")[0]) : null;
   return {
     id: "ct-" + t._txId,
@@ -101,7 +110,7 @@ function fromCapitol(t) {
     high: hi == null ? null : Number(hi),
     traded: iso(t.txDate),
     filed: iso(t.pubDate || t.filingDate),
-    gap: t.reportingGap ?? gapDays(t.txDate, t.pubDate),
+    gap: daysOf(t.reportingGap, t.txDate, t.pubDate),
     url: t.filingURL || null,
     form: "PTR",
     src: "Capitol Trades",
@@ -111,7 +120,7 @@ function fromCapitol(t) {
 // ---------------------------------------------------------------- fetch
 
 async function json(url) {
-  const r = await fetch(url, { cache: "no-store" });
+  const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
   return r.json();
 }
@@ -121,6 +130,7 @@ const rowsOf = (all) => (Array.isArray(all) ? all : all?.trades || []);
 function oldest(rows) {
   const o = {};
   for (const t of rows) {
+    if (!t || typeof t !== "object") continue;
     const b = t.branch || "congress";
     const f = iso(t.filing_date);
     if (f && (!o[b] || f < o[b])) o[b] = f;
@@ -241,11 +251,14 @@ async function refresh() {
   const sources = {};
   const fresh = [];
 
-  // The cache older versions kept in localStorage: move it into the archive once.
+  // The cache older versions kept in localStorage: move it into the archive once,
+  // and forget it only after the archive has it.
+  let migrated = false;
   try {
     const old = JSON.parse(localStorage.getItem(OLD_KEY) || "null");
-    if (old?.trades?.length) fresh.push(...old.trades.map((t) => ({ who: "congress", ...t })));
-    localStorage.removeItem(OLD_KEY);
+    const rows = (old?.trades || []).filter((t) => t && typeof t === "object" && t.id != null);
+    if (rows.length) fresh.push(...rows.map((t) => ({ who: "congress", ...t, gap: daysOf(t.gap) })));
+    migrated = old != null;
   } catch {
     // nothing to move
   }
@@ -283,6 +296,7 @@ async function refresh() {
   const drop = have.filter((t) => !keep(t)).map((t) => t.id);
   const add = fresh.filter(keep);
   await putTrades(add, drop);
+  if (migrated) localStorage.removeItem(OLD_KEY);
   const ok = k.status === "fulfilled" || c.status === "fulfilled";
   const next = { ...meta, day: ok ? today() : meta.day || "", at: Date.now(), sources: ok ? sources : meta.sources || {}, problems };
   await setMeta(next);

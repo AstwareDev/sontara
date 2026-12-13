@@ -2,29 +2,27 @@
 //
 // The Rust side (call "economy") reads the World Bank for 36 large
 // economies, so the rest of the map stayed grey. Here, from the page and
-// once a day, Sontara also reads:
+// once a day, Sontara also reads the World Bank Indicators API: the same six
+// figures for every economy it has, free, no key.
 //
-//   IMF World Economic Outlook (DataMapper API)   all six figures for about
-//       190 economies, free, no key: the main source for the others
-//   World Bank Indicators API                     the same six figures, free,
-//       no key: fills whatever the IMF lacks
+// (The IMF's DataMapper would add little and cannot be read from a web view:
+// it sends no CORS header, so the browser blocks every request to it.)
 //
 // The backend's 36 stay as they are; the others are added beside them.
 
 import { pub } from "./store.js";
 
 const KEY = "sontara.macro.extra.v1";
-const IMF = "https://www.imf.org/external/datamapper/api/v2/";
 const WB = "https://api.worldbank.org/v2/country/all/indicator/";
 const YEARS = 10;
-// gauge: [IMF code, World Bank code, label, unit]
+// gauge: [World Bank code, label, unit]
 export const GAUGE_SRC = {
-  growth: ["NGDP_RPCH", "NY.GDP.MKTP.KD.ZG", "Growth", "%"],
-  inflation: ["PCPIPCH", "FP.CPI.TOTL.ZG", "Inflation", "%"],
-  jobs: ["LUR", "SL.UEM.TOTL.ZS", "Unemployment", "%"],
-  income: ["NGDPDPC", "NY.GDP.PCAP.CD", "Income per person", "US$"],
-  debt: ["GGXWDG_NGDP", "GC.DOD.TOTL.GD.ZS", "Public debt", "% of GDP"],
-  balance: ["BCA_NGDPD", "BN.CAB.XOKA.GD.ZS", "Current account", "% of GDP"],
+  growth: ["NY.GDP.MKTP.KD.ZG", "Growth", "%"],
+  inflation: ["FP.CPI.TOTL.ZG", "Inflation", "%"],
+  jobs: ["SL.UEM.TOTL.ZS", "Unemployment", "%"],
+  income: ["NY.GDP.PCAP.CD", "Income per person", "US$"],
+  debt: ["GC.DOD.TOTL.GD.ZS", "Public debt", "% of GDP"],
+  balance: ["BN.CAB.XOKA.GD.ZS", "Current account", "% of GDP"],
 };
 
 // ISO 3166 alpha-3 : alpha-2 : short name (plus the IMF's own codes for Kosovo and Palestine).
@@ -34,33 +32,20 @@ const NAMES = new Map([...ISO.values()].map(({ a2, n }) => [a2, n]));
 const today = () => new Date().toLocaleDateString("en-CA");
 
 async function json(url) {
-  const r = await fetch(url);
+  const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
   return r.json();
-}
-
-/** IMF: { values: { CODE: { ISO3: { "2024": v } } } }, projections cut off. */
-async function fromImf(code, first, lastYear) {
-  const periods = Array.from({ length: lastYear - first + 1 }, (_, i) => first + i).join(",");
-  const j = await json(`${IMF}${code}?periods=${periods}`);
-  const out = new Map();
-  for (const [a3, byYear] of Object.entries(j?.values?.[code] || {})) {
-    const c = ISO.get(a3);
-    if (!c || !byYear) continue;
-    const pts = Object.entries(byYear).map(([y, v]) => ({ period: y, value: Number(v) })).filter((p) => +p.period <= lastYear && Number.isFinite(p.value)).sort((a, b) => a.period.localeCompare(b.period));
-    if (pts.length) out.set(c.a2, pts);
-  }
-  return out;
 }
 
 /** World Bank: [meta, [{ country: { id: "AM" }, date: "2024", value }]]. */
 async function fromWorldBank(code, first, lastYear) {
   const j = await json(`${WB}${code}?format=json&per_page=20000&date=${first}:${lastYear}`);
   const out = new Map();
-  for (const row of j?.[1] || []) {
-    const a2 = row.country?.id;
-    if (!NAMES.has(a2) || row.value == null) continue;
-    (out.get(a2) || out.set(a2, []).get(a2)).push({ period: String(row.date), value: Number(row.value) });
+  for (const row of Array.isArray(j?.[1]) ? j[1] : []) {
+    const a2 = row?.country?.id;
+    const value = row?.value == null || row.value === "" ? NaN : Number(row.value);
+    if (!NAMES.has(a2) || !Number.isFinite(value)) continue;
+    (out.get(a2) || out.set(a2, []).get(a2)).push({ period: String(row.date), value });
   }
   for (const pts of out.values()) pts.sort((a, b) => a.period.localeCompare(b.period));
   return out;
@@ -80,25 +65,24 @@ export function extraNations() {
   if (cached && cached.day === today()) return Promise.resolve(cached);
   if (busy) return busy;
   busy = (async () => {
-    const lastYear = new Date().getFullYear() - 1; // the IMF's later years are forecasts
+    const lastYear = new Date().getFullYear() - 1;
     const first = lastYear - YEARS + 1;
     const byCountry = new Map();
     const problems = [];
-    const sources = { IMF: 0, "World Bank": 0 };
-    for (const [g, [imf, wb, label, unit]] of Object.entries(GAUGE_SRC)) {
-      const [a, b] = await Promise.allSettled([fromImf(imf, first, lastYear), fromWorldBank(wb, first, lastYear)]);
-      if (a.status === "rejected") problems.push(`IMF ${label}: ${a.reason?.message ?? a.reason}`);
-      if (b.status === "rejected") problems.push(`World Bank ${label}: ${b.reason?.message ?? b.reason}`);
-      const im = a.status === "fulfilled" ? a.value : new Map();
-      const wbm = b.status === "fulfilled" ? b.value : new Map();
-      for (const a2 of new Set([...im.keys(), ...wbm.keys()])) {
-        const fromI = im.get(a2);
-        const pts = fromI?.length ? fromI : wbm.get(a2);
-        if (!pts?.length) continue;
-        const source = fromI?.length ? "IMF" : "World Bank";
-        sources[source]++;
+    const sources = { "World Bank": 0 };
+    for (const [g, [wb, label, unit]] of Object.entries(GAUGE_SRC)) {
+      let wbm;
+      try {
+        wbm = await fromWorldBank(wb, first, lastYear);
+      } catch (e) {
+        problems.push(`World Bank ${label}: ${e?.message ?? e}`);
+        continue;
+      }
+      for (const [a2, pts] of wbm) {
+        if (!pts.length) continue;
+        sources["World Bank"]++;
         const n = byCountry.get(a2) || { code: a2, name: NAMES.get(a2) || a2, series: [] };
-        n.series.push([g, { label, unit, source, points: pts }]);
+        n.series.push([g, { label, unit, source: "World Bank", points: pts }]);
         byCountry.set(a2, n);
       }
     }
