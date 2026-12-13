@@ -13,7 +13,7 @@
 //   Ctrl+Tab  Ctrl+PgUp/PgDn  Alt+← →     next or previous tab
 //   Ctrl+Shift+PgUp/PgDn  Alt+Shift+← →   move the tab
 //   1-8  9 (also Alt or Ctrl)             go to a tab, 9 is the last
-//   F1-F8                  the dock: Dashboard, Chart, Company, Energy, Supply, News, Kimi, Whales
+//   F1-F7                  the dock: Dashboard, Chart, Company, Energy, Supply, News, Whales
 
 import { call, inApp } from "./api.js";
 import { go } from "./dock.js";
@@ -56,7 +56,7 @@ function onKey(e, solo) {
 
   // Keys for tabs work from anywhere, even a text box.
   if (!solo) {
-    if (/^F[1-8]$/.test(k) && !ctrl && !alt && !shift) return done(), go(k);
+    if (/^F[1-7]$/.test(k) && !ctrl && !alt && !shift) return done(), go(k);
     if (ctrl && shift && lower === "t") return done(), reopenTab();
     if (ctrl && lower === "t") return done(), ctrlT();
     if (ctrl && shift && k === "PageDown") return done(), shiftTab(1);
@@ -234,7 +234,7 @@ const HELP = [
     ["Mouse", "Click a tab, drag it, drag it off the bar for its own window, middle-click closes, right-click for more"],
   ]],
   ["Keys", [
-    ["F1-F8", "The dock: Dashboard, Chart, Company, Energy, Supply, News, Kimi, Whales"],
+    ["F1-F7", "The dock: Dashboard, Chart, Company, Energy, Supply, News, Whales"],
     ["Ctrl K  /", "Search everything: tickers, companies, views, tabs (or just start typing)"],
     ["Ctrl S  →", "In search: the ticker on or off the watchlist, or all its actions"],
     ["NVDA AMD", "In search: several tickers go on the watchlist at once (+ adds, - removes)"],

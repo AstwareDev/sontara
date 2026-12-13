@@ -6,7 +6,6 @@
 mod anim;
 mod app;
 mod candles;
-mod chat_view;
 mod command;
 mod graphics;
 mod keys_form;
@@ -38,6 +37,11 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--version" || a == "-V") {
         println!("sontara {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+
+    // `sontara mcp`: an MCP server on stdin and stdout, for AI assistants.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return mcp(std::env::args().nth(2).as_deref());
     }
 
     if std::env::args().any(|a| a == "--check-feeds") {
@@ -190,6 +194,9 @@ Usage: sontara [PANEL] [TICKER]
                         or congress (sontara congress NVDA: stocks, people, or a ticker)
   sontara setup         add a Sontara icon that opens WezTerm straight into Sontara
                         (--kiosk on the device: restart if it quits, start at login)
+  sontara mcp           run as an MCP server (stdio) so an AI assistant can use Sontara's data:
+                        prices, charts, news, company numbers, macro, oil, Congress trades, portfolio
+                        (sontara mcp --help shows how to add it to Claude and others)
   sontara --check-feeds test the data sources and API keys, then exit
   sontara --check-exchanges [BTC]
                         test every crypto exchange's book, trades and prices, then exit
@@ -203,6 +210,38 @@ Usage: sontara [PANEL] [TICKER]
 Inside Sontara, Ctrl+T opens a new tab and `tab news TSLA` opens a panel in one;
 `window news` opens a panel in a new terminal window instead.
 ";
+
+const MCP_HELP: &str = "sontara mcp: Sontara as an MCP server (Model Context Protocol, over stdio).
+
+An AI assistant starts this program itself and talks to it through standard
+input and output, so you don't run it by hand. Every tool only reads data:
+
+  get_quote  get_chart_data  analyze_chart  get_news  get_company
+  get_graham_value  get_macro  get_oil  get_movers  get_congress_trades
+  get_portfolio
+
+Claude Code:
+  claude mcp add sontara -- sontara mcp
+
+Claude Desktop, Cursor and others (add to the client's MCP settings file):
+  {\"mcpServers\": {\"sontara\": {\"command\": \"sontara\", \"args\": [\"mcp\"]}}}
+
+Give the full path to sontara as the command if it is not on your PATH.
+API keys saved with the `keys` command (Alpaca, Finnhub) are used when present;
+everything also works without them from free sources.
+";
+
+/// `sontara mcp`: serves MCP until the assistant closes the connection.
+/// Standard output carries the protocol only, so problems go to standard error.
+fn mcp(arg: Option<&str>) -> Result<()> {
+    if matches!(arg, Some("--help" | "-h" | "help")) {
+        print!("{MCP_HELP}");
+        return Ok(());
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    rt.block_on(sontara_core::mcp::serve_stdio())?;
+    Ok(())
+}
 
 /// `sontara --check-oil`: asks every oil source once and prints what came back.
 fn check_oil() -> Result<()> {
@@ -503,7 +542,6 @@ fn check_feeds() -> Result<()> {
                 | data::Update::Macro(_)
                 | data::Update::Congress(_)
                 | data::Update::BondYield(_)
-                | data::Update::Chat { .. }
                 | data::Update::Logo { .. },
             ) => {}
             Ok(data::Update::Book { symbol, book, source }) => {
@@ -2420,92 +2458,5 @@ mod tests {
         assert_eq!(app.ticker, "MSFT");
         app.run("nws aapl");
         assert!(app.status.is_error && app.status.text.contains("news"));
-    }
-
-    #[test]
-    fn kimi_chat_streams_asks_and_shows_widgets() {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent};
-        use sontara_core::chat::{Bar, Event, Metric, Widget};
-        let mut app = App::new(Config::default());
-        app.run("kimi");
-        assert_eq!(app.solo, Some(app::Panel::Chat));
-        let s = render(120, 36, &mut app);
-        assert!(s.contains("Ask Kimi"), "{s}");
-
-        // Typing goes to the chat, Enter sends it to the hub.
-        for c in "what moved NVDA?".chars() {
-            app.on_key(KeyEvent::from(KeyCode::Char(c)));
-        }
-        app.on_key(KeyEvent::from(KeyCode::Enter));
-        assert!(app.outbox.iter().any(|r| matches!(r, data::Request::Chat { text, .. } if text == "what moved NVDA?")));
-        assert!(app.chat.busy);
-
-        // The answer streams in, with a tool step and widgets.
-        fn ev(app: &mut App, e: Event) {
-            app.on_update(data::Update::Chat { id: 1, event: e });
-        }
-        ev(
-            &mut app,
-            Event::ToolStart { call: "1".into(), name: "get_news".into(), label: "Reading NVDA headlines".into() },
-        );
-        ev(&mut app, Event::ToolDone { call: "1".into(), ok: true, note: "8 stories".into() });
-        ev(
-            &mut app,
-            Event::Widget {
-                call: "2".into(),
-                widget: Widget::Metrics {
-                    title: "NVDA today".into(),
-                    items: vec![
-                        Metric {
-                            label: "Price".into(),
-                            value: "$912.10".into(),
-                            tone: "up".into(),
-                            note: "+2.4%".into(),
-                        },
-                        Metric {
-                            label: "Volume".into(),
-                            value: "48.2M".into(),
-                            tone: String::new(),
-                            note: String::new(),
-                        },
-                    ],
-                },
-            },
-        );
-        ev(
-            &mut app,
-            Event::Widget {
-                call: "3".into(),
-                widget: Widget::Bars {
-                    title: "Reserves".into(),
-                    unit: "Mb".into(),
-                    items: vec![
-                        Bar { label: "Germany".into(), value: 120.0, note: String::new() },
-                        Bar { label: "France".into(), value: 80.0, note: "down".into() },
-                    ],
-                },
-            },
-        );
-        ev(
-            &mut app,
-            Event::Text { delta: "NVDA rose on **strong demand**.\n\n- Data centre sales\n- New chips".into() },
-        );
-        let s = render_named("kimi_chat_midway", 120, 36, &mut app);
-        println!("{s}");
-        assert!(s.contains("Reading NVDA headlines") && s.contains("what moved NVDA?"), "{s}");
-        assert!(s.contains("$912.10") && s.contains("Germany") && s.contains("strong demand"), "{s}");
-        ev(&mut app, Event::Done);
-        assert!(!app.chat.busy);
-
-        // Settings open as a form and Esc leaves the chat.
-        app.run("kimi settings");
-        let s = render(120, 36, &mut app);
-        assert!(s.contains("Kimi settings") && s.contains("Reasoning effort"), "{s}");
-        app.on_key(KeyEvent::from(KeyCode::Esc));
-        app.on_key(KeyEvent::from(KeyCode::Esc));
-        assert_eq!(app.solo, None);
-        // Small windows still draw.
-        app.run("kimi");
-        assert!(render(80, 24, &mut app).contains("Kimi"));
     }
 }

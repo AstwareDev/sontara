@@ -8,7 +8,6 @@ import { Chart } from "./chart.js";
 import * as fmt from "./format.js";
 import { icon } from "./icons.js";
 import { fillLogos, logo, logoHtml } from "./logo.js";
-import { askKimi, chat } from "./chat.js";
 import { company } from "./company.js";
 import { markCursor } from "./nav.js";
 import { news } from "./news.js";
@@ -190,22 +189,6 @@ export function chart(opts) {
     pub("chart");
   };
   studies.appendChild(gChip);
-  // Kimi: opens the chat tab and asks it to analyse this ticker. A forecast it
-  // draws comes back here as ghost candles, with a chip to clear them.
-  const aiBtn = el(`<button class="chip kimi-chip" title="Ask Kimi to analyse this chart and forecast the next candles">${icon("kimi")} Kimi</button>`);
-  aiBtn.onclick = () => {
-    const s = state.symbol;
-    if (s) askKimi(`Analyze ${s} (chart theories, news, anything worth searching) and forecast the next candles. Show the chart and the forecast.`);
-  };
-  const ghostChip = el(`<button class="chip off ghost-chip" title="Remove Kimi's forecast from the chart" hidden>Forecast ×</button>`);
-  ghostChip.onclick = () => {
-    state.analyst.delete(state.symbol);
-    pub("chart");
-  };
-  studies.append(aiBtn, ghostChip);
-  const paintGhost = () => (ghostChip.hidden = !state.analyst.get(state.symbol)?.ok);
-  sub("chart", painter(paintGhost));
-  sub("symbol", painter(paintGhost));
   const style = el(`<button class="icon-btn" title="Candles or line"></button>`);
   style.onclick = () => {
     state.chartStyle = state.chartStyle === "candles" ? "line" : "candles";
@@ -249,7 +232,6 @@ export function chart(opts) {
     co.style.display = s && !isCrypto(s) ? "" : "none";
     gChip.style.display = s && !isCrypto(s) ? "" : "none";
     gChip.classList.toggle("off", !state.grahamLine);
-    aiBtn.style.display = s ? "" : "none";
     const key = s + "|" + state.range;
     const entry = state.charts.get(key);
     if (!s) {
@@ -275,9 +257,7 @@ export function chart(opts) {
     }
     note.textContent = entry.data.source;
     shownKey = key;
-    // The forecast is in daily bars, so it only sits on daily charts.
-    const ghosts = ["1m", "6m", "1y"].includes(state.range) ? state.analyst.get(s)?.ok?.candles || [] : [];
-    c.set(entry.data, { style: state.chartStyle, studies: new Set(state.studies), range: state.range, graham, ghosts });
+    c.set(entry.data, { style: state.chartStyle, studies: new Set(state.studies), range: state.range, graham });
   };
   const p = painter(paint);
   sub("chart", p);
@@ -629,6 +609,6 @@ export function portfolio(opts) {
   return f.root;
 }
 
-export const PANELS = { watchlist, chart, book, trades, news, stats, company, movers, portfolio, oil, macro, congress, whales, supply, chat };
+export const PANELS = { watchlist, chart, book, trades, news, stats, company, movers, portfolio, oil, macro, congress, whales, supply };
 
 export { inApp };
