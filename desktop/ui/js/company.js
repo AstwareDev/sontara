@@ -30,11 +30,11 @@ const QUARTERS = 12;
 
 const COL = {
   // The brand's categorical series, in their fixed order.
-  s1: "#6f86ff",
-  s2: "#e57a35",
-  s3: "#a57cf2",
-  up: "#3acf85",
-  down: "#ff6b6b",
+  s1: "#5a6dff",
+  s2: "#c8893a",
+  s3: "#8b97ff",
+  up: "#34996a",
+  down: "#a64a4a",
   grey: "#80858f",
 };
 

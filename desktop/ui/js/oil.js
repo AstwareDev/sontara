@@ -17,14 +17,14 @@ import { setView, state, sub, toast } from "./store.js";
 import { el, empty, frame } from "./ui.js";
 
 const LEVEL = {
-  safe: "#3acf85",
-  watch: "#e8b04a",
-  warning: "#f08a4b",
-  critical: "#ff6b6b",
+  safe: "#2f8a5f",
+  watch: "#c8893a",
+  warning: "#b8663a",
+  critical: "#a64a4a",
   unknown: "#80858f",
 };
 const LEVEL_NAME = { safe: "safe", watch: "watch", warning: "warning", critical: "critical", unknown: "not reported" };
-const SIGNAL = "#7088ff";
+const SIGNAL = "#5a6dff";
 // Each world map has its own colour, as in the terminal.
 const SCOPE_COLOR = { europe: SIGNAL, reserves: SIGNAL, stocks: "#e8b04a", ground: "#e57a35" };
 const SCOPES = ["europe", "reserves", "stocks", "ground"];
@@ -450,20 +450,16 @@ function tankSvg(id, fill, line, col, on) {
   const oil = fill > 0
     ? `<g clip-path="url(#c${id})"><g class="t-oil">
         <path class="t-wave back" d="${wave(2.2, level - 1)}" fill="${mix(col, "#000000", 0.35)}"/>
-        <path class="t-wave" d="${wave(1.8, level)}" fill="url(#g${id})"/>
-        <path class="t-shine" d="M${x + w * 0.2},${level + 6} L${x + w * 0.2},${bot}" />
+        <path class="t-wave" d="${wave(1.8, level)}" fill="${col}"/>
       </g></g>`
     : "";
   return `<svg viewBox="0 0 ${W} ${H}" class="tank${on ? " on" : ""}" style="--c:${col};--p:${P}px">
     <defs>
-      <linearGradient id="g${id}" x1="0" x2="1"><stop offset="0" stop-color="${col}" stop-opacity=".6"/><stop offset=".38" stop-color="${col}"/><stop offset="1" stop-color="${col}" stop-opacity=".5"/></linearGradient>
-      <linearGradient id="s${id}" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity=".02"/><stop offset=".3" stop-color="#fff" stop-opacity=".09"/><stop offset="1" stop-color="#fff" stop-opacity=".01"/></linearGradient>
       <clipPath id="c${id}"><path d="${shell(top, bot)}"/></clipPath>
     </defs>
     <path class="t-shell" d="${shell(top, bot)}"/>
     ${oil}
     ${lineY != null ? `<line class="t-ref" x1="${x + 3}" x2="${x + w - 3}" y1="${lineY}" y2="${lineY}"/>` : ""}
-    <path class="t-glass" d="${shell(top, bot)}" fill="url(#s${id})"/>
     <ellipse class="t-lid" cx="${x + w / 2}" cy="${top}" rx="${w / 2}" ry="${ry}"/>
   </svg>`;
 }
@@ -524,8 +520,7 @@ function spark(points, col = SIGNAL, scale = 1, w = 300, h = 70) {
   const xy = vals.map((v, i) => [(i / (vals.length - 1)) * w, h - 4 - ((v - lo) / span) * (h - 8)]);
   const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
   return `<svg class="oil-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
-    <path d="${line}L${w},${h}L0,${h}Z" fill="url(#${id})"/><path class="oil-spark-line" d="${line}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
+    <path d="${line}L${w},${h}L0,${h}Z" fill="${col}" fill-opacity=".12"/><path class="oil-spark-line" d="${line}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
     <div class="oil-axis num"><span>${esc(points[0][0].slice(0, 4))}</span><span>${amount(lo)}–${amount(hi)} M bbl</span><span>${esc(points[points.length - 1][0])}</span></div>`;
 }
 

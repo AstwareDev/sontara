@@ -24,6 +24,7 @@ pub mod keycheck;
 pub mod logos;
 pub mod movers;
 pub mod news;
+pub mod proxy;
 pub mod stocks;
 pub mod supply;
 pub mod venues;

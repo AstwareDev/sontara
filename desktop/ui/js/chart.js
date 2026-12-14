@@ -15,30 +15,37 @@
 // expected-range cone). All of them are guides, not forecasts.
 
 import * as fmt from "./format.js";
+import { icon } from "./icons.js";
+import { Drawings } from "./draw.js";
 
 const C = {
-  grid: "#14171d",
+  grid: "#15181e",
   axis: "#80858f",
   text: "#a6aab2",
   up: "#3acf85",
   down: "#ff6b6b",
-  volUp: "rgba(58, 207, 133, 0.28)",
-  volDown: "rgba(255, 107, 107, 0.28)",
-  signal: "#7088ff",
-  boxFill: "rgba(112, 136, 255, 0.07)",
-  boxLine: "rgba(112, 136, 255, 0.55)",
-  maFast: "#6f86ff",
-  maSlow: "#e57a35",
+  volUp: "rgba(47, 138, 95, 0.45)",
+  volDown: "rgba(166, 74, 74, 0.45)",
+  signal: "#5a6dff",
+  boxFill: "rgba(90, 109, 255, 0.06)",
+  boxLine: "rgba(90, 109, 255, 0.55)",
+  maFast: "#8b97ff",
+  maSlow: "#8a8f99",
   band: "rgba(140, 146, 160, 0.45)",
   bandFill: "rgba(110, 120, 150, 0.06)",
   cross: "rgba(238, 236, 231, 0.35)",
   label: "#161920",
-  graham: "#7088ff",
-  grahamFill: "rgba(112, 136, 255, 0.06)",
-  fib: "#e2b660",
+  graham: "#5a6dff",
+  grahamFill: "rgba(90, 109, 255, 0.06)",
+  fib: "#c8893a",
   channel: "#c4c6ce",
-  cone: "#8692be",
+  cone: "#8a8f99",
   future: "rgba(128, 133, 143, 0.06)",
+  ema: "#c8893a",
+  vwap: "#8b97ff",
+  rsi: "#5a6dff",
+  upFill: "#2f8a5f",
+  downFill: "#a64a4a",
 };
 
 /** A theory mark's colour. */
@@ -55,8 +62,15 @@ const TIME_H = 22;
 const MONO = '11px "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace';
 
 export class Chart {
-  constructor(host) {
+  constructor(outer) {
+    // The drawing toolbar sits left of the plot, which gets the rest.
+    this.outer = outer;
+    outer.classList.add("has-tools");
+    const host = document.createElement("div");
+    host.className = "chart-plot";
+    outer.appendChild(host);
     this.host = host;
+    this.ui = loadUi();
     this.canvas = document.createElement("canvas");
     host.appendChild(this.canvas);
     this.legend = document.createElement("div");
@@ -73,7 +87,94 @@ export class Chart {
     this.axisW = 66;
     this.ro = new ResizeObserver(() => this.draw());
     this.ro.observe(host);
+    this.dr = new Drawings(this);
+    this.buildExtras();
     this.bind();
+    this.dr.refreshBar();
+  }
+
+  /** Scale, indicator and snapshot buttons under the drawing tools. */
+  buildExtras() {
+    const bar = this.dr.bar;
+    const mk = (id, title, svg, fn) => {
+      const b = document.createElement("button");
+      b.className = "ct-btn";
+      b.dataset.id = id;
+      b.title = title;
+      b.innerHTML = svg;
+      b.onclick = fn;
+      return b;
+    };
+    bar.appendChild(Object.assign(document.createElement("i"), { className: "ct-sep" }));
+    this.logBtn = mk("log", "Logarithmic price scale", icon("d_log"), () => {
+      this.ui.log = !this.ui.log;
+      this.saveUi();
+    });
+    const ind = mk("ind", "Indicators: EMA 20, VWAP, RSI", icon("d_ind"), (e) => {
+      e.stopPropagation();
+      this.indMenu.hidden = !this.indMenu.hidden;
+    });
+    this.indMenu = document.createElement("div");
+    this.indMenu.className = "ct-menu";
+    this.indMenu.hidden = true;
+    this.indMenu.addEventListener("mousedown", (e) => e.stopPropagation());
+    for (const [k, name, about] of [
+      ["ema", "EMA 20", "Exponential average of 20 bars"],
+      ["vwap", "VWAP", "Volume-weighted price, per day (1d and 5d)"],
+      ["rsi", "RSI 14", "Momentum from 0 to 100, in its own pane"],
+    ]) {
+      const r = document.createElement("button");
+      r.className = "theory-row";
+      r.dataset.k = k;
+      r.innerHTML = `<span class="tick"></span><span><b>${name}</b><em>${about}</em></span>`;
+      r.onclick = () => {
+        this.ui[k] = !this.ui[k];
+        this.saveUi();
+      };
+      this.indMenu.appendChild(r);
+    }
+    document.addEventListener("click", (e) => {
+      if (!this.indMenu.contains(e.target)) this.indMenu.hidden = true;
+    });
+    const cam = mk("cam", "Copy the chart as a picture", icon("d_cam"), () => this.snap(cam));
+    bar.append(this.logBtn, ind, cam);
+    this.outer.appendChild(this.indMenu);
+    this.indBtn = ind;
+    this.syncUi();
+  }
+
+  saveUi() {
+    try {
+      localStorage.setItem("sontara.chart.ui", JSON.stringify(this.ui));
+    } catch {}
+    this.syncUi();
+    this.draw();
+  }
+
+  syncUi() {
+    this.logBtn.classList.toggle("on", !!this.ui.log);
+    const n = ["ema", "vwap", "rsi"].filter((k) => this.ui[k]).length;
+    this.indBtn.classList.toggle("on", n > 0);
+    this.indMenu.querySelectorAll(".theory-row").forEach((r) => r.classList.toggle("on", !!this.ui[r.dataset.k]));
+  }
+
+  /** The chart as a PNG: on the clipboard, or saved when that is refused. */
+  snap(btn) {
+    this.canvas.toBlob(async (blob) => {
+      if (!blob) return;
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        btn.title = "Copied";
+      } catch {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${this.data?.symbol || "chart"}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }
+      btn.classList.add("flash");
+      setTimeout(() => btn.classList.remove("flash"), 700);
+    });
   }
 
   destroy() {
@@ -86,6 +187,7 @@ export class Chart {
     const keepView = same && this.view && this.data.candles.length === data.candles.length;
     const before = this.data ? this.future() : 0;
     this.data = data;
+    this.dr.load(data ? data.symbol : null);
     this.opts = { ...this.opts, ...opts };
     if (!keepView || this.future() !== before) this.reset();
     this.draw();
@@ -129,9 +231,21 @@ export class Chart {
   bind() {
     const cv = this.canvas;
     let drag = null;
+    const xy = (e) => {
+      const r = cv.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
     cv.addEventListener("mousemove", (e) => {
       const r = cv.getBoundingClientRect();
       this.hover = { x: e.clientX - r.left, y: e.clientY - r.top };
+      if (this.data && this.dr.move(e, this.hover.x, this.hover.y)) {
+        this.draw();
+        return;
+      }
+      if (this.data && this.dr.map && !drag) {
+        const over = this.dr.tool === "cursor" && !this.dr.hidden && this.hover.x < this.dr.map.pw && this.dr.hitTest(this.hover.x, this.hover.y);
+        cv.style.cursor = over ? "pointer" : "crosshair";
+      }
       if (drag && this.view) {
         const per = (this.view[1] - this.view[0]) / Math.max(1, this.plotW());
         const dx = (e.clientX - drag.x) * per;
@@ -149,13 +263,41 @@ export class Chart {
       this.draw();
     });
     cv.addEventListener("mousedown", (e) => {
-      if (e.button === 0) drag = { x: e.clientX, view: this.view?.slice() };
+      if (e.button !== 0) return;
+      const [x, y] = xy(e);
+      if (this.data && x < this.plotW() && y < this.host.clientHeight - TIME_H && this.dr.down(e, x, y)) {
+        e.preventDefault();
+        return;
+      }
+      drag = { x: e.clientX, view: this.view?.slice() };
     });
-    window.addEventListener("mouseup", () => (drag = null));
-    cv.addEventListener("dblclick", () => {
+    window.addEventListener("mouseup", (e) => {
+      drag = null;
+      if (this.data && (this.dr.drag || this.dr.creating)) {
+        const [x, y] = xy(e);
+        this.dr.up(e, x, y);
+        this.draw();
+      }
+    });
+    cv.addEventListener("dblclick", (e) => {
+      const [x, y] = xy(e);
+      if (this.dr.tool !== "cursor" || this.dr.creating || (this.dr.map && this.dr.hitTest(x, y))) return;
       this.reset();
       this.draw();
     });
+    cv.addEventListener("mouseenter", () => (this.inside = true));
+    this.outer.addEventListener("mouseenter", () => (this.inside = true));
+    this.outer.addEventListener("mouseleave", () => (this.inside = false));
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (this.inside && this.data && this.dr.key(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true,
+    );
     cv.addEventListener(
       "wheel",
       (e) => {
@@ -219,7 +361,8 @@ export class Chart {
     const pw = W - AXIS_W;
     const top = 30;
     const volH = Math.max(36, Math.round((H - TIME_H) * 0.16));
-    const priceBottom = H - TIME_H - volH - 8;
+    const rsiH = this.ui.rsi ? 66 : 0;
+    const priceBottom = H - TIME_H - volH - 8 - (rsiH ? rsiH + 12 : 0);
     const [vf, vt] = this.view;
     const step = pw / (vt - vf);
     const xOf = (i) => (i - vf + 0.5) * step;
@@ -291,13 +434,25 @@ export class Chart {
     const pad = (hi - lo) * 0.06;
     lo -= pad;
     hi += pad;
-    const yOf = (p) => top + ((hi - p) / (hi - lo)) * (priceBottom - top);
-    const pOf = (y) => hi - ((y - top) / (priceBottom - top)) * (hi - lo);
+    // A log scale spaces equal percentages equally; it needs a positive floor.
+    const lg = this.ui.log && lo > 0;
+    const llo = lg ? Math.log(lo) : 0;
+    const lhi = lg ? Math.log(hi) : 0;
+    const yOf = lg
+      ? (p) => top + ((lhi - Math.log(Math.max(p, 1e-9))) / (lhi - llo)) * (priceBottom - top)
+      : (p) => top + ((hi - p) / (hi - lo)) * (priceBottom - top);
+    const pOf = lg
+      ? (y) => Math.exp(lhi - ((y - top) / (priceBottom - top)) * (lhi - llo))
+      : (y) => hi - ((y - top) / (priceBottom - top)) * (hi - lo);
+    const barSecs = this.barSecs();
+    const xOfT = (t) => xOf(idxOfT(cs, t, barSecs));
+    const tOfX = (x) => tOfIdx(cs, vf + x / step - 0.5, barSecs);
+    this.map = { pw, top, bottom: priceBottom, step, vf, lo, hi, xOfI: xOf, iOfX: (x) => vf + x / step - 0.5, yOfP: yOf, pOfY: pOf, xOfT, tOfX };
 
     // Grid and price labels.
     g.font = MONO;
     g.textBaseline = "middle";
-    const ticks = niceTicks(lo, hi, Math.max(3, Math.floor((priceBottom - top) / 56)));
+    const ticks = (lg ? logTicks : niceTicks)(lo, hi, Math.max(3, Math.floor((priceBottom - top) / 56)));
     g.strokeStyle = C.grid;
     g.lineWidth = 1;
     g.fillStyle = C.axis;
@@ -520,15 +675,12 @@ export class Chart {
 
     // Price.
     if (this.opts.style === "line") {
-      const grad = g.createLinearGradient(0, top, 0, priceBottom);
-      grad.addColorStop(0, "rgba(112, 136, 255, 0.22)");
-      grad.addColorStop(1, "rgba(112, 136, 255, 0)");
       g.beginPath();
       for (let i = i0; i < i1; i++) (i === i0 ? g.moveTo : g.lineTo).call(g, xOf(i), yOf(cs[i].c));
       g.lineTo(xOf(i1 - 1), priceBottom);
       g.lineTo(xOf(i0), priceBottom);
       g.closePath();
-      g.fillStyle = grad;
+      g.fillStyle = "rgba(90, 109, 255, 0.08)";
       g.fill();
       g.beginPath();
       for (let i = i0; i < i1; i++) (i === i0 ? g.moveTo : g.lineTo).call(g, xOf(i), yOf(cs[i].c));
@@ -541,7 +693,7 @@ export class Chart {
       for (let i = i0; i < i1; i++) {
         const c = cs[i];
         const up = c.c >= c.o;
-        const col = up ? C.up : C.down;
+        const col = up ? C.upFill : C.downFill;
         const x = Math.round(xOf(i)) + 0.5;
         g.strokeStyle = col;
         g.lineWidth = 1;
@@ -575,6 +727,27 @@ export class Chart {
         g.stroke();
       }
     }
+    // EMA 20 and the day's VWAP.
+    const line = (arr, col, w = 1.3, dash) => {
+      g.beginPath();
+      let started = false;
+      for (let i = i0; i < i1; i++) {
+        if (arr[i] == null) {
+          started = false;
+          continue;
+        }
+        started ? g.lineTo(xOf(i), yOf(arr[i])) : g.moveTo(xOf(i), yOf(arr[i]));
+        started = true;
+      }
+      g.strokeStyle = col;
+      g.lineWidth = w;
+      g.setLineDash(dash || []);
+      g.stroke();
+      g.setLineDash([]);
+    };
+    if (this.ui.ema) line(this.series("ema", cs, () => emaOf(cs, 20)), C.ema);
+    if (this.ui.vwap && intraday(d.range)) line(this.series("vwap", cs, () => vwapOf(cs)), C.vwap, 1.3, [5, 3]);
+
     // Graham's value: a dashed blue line, with the zone under it (where
     // the price would be at or below the value) washed faintly blue.
     let grahamY = null;
@@ -602,7 +775,7 @@ export class Chart {
         for (const c of crosses) {
           if (c.at < i0 || c.at >= i1) continue;
           const x = xOf(c.at);
-          g.fillStyle = "#0b0d12";
+          g.fillStyle = "#0a0b0e";
           g.beginPath();
           g.arc(x, y, 5, 0, Math.PI * 2);
           g.fill();
@@ -619,7 +792,10 @@ export class Chart {
         }
       }
     }
+    this.dr.paint(g, this.map);
     g.restore();
+    this.dr.axisTags(g, (y, text, bg, fg) => tag(g, pw, y, text, bg, fg));
+    if (rsiH) this.paintRsi(g, cs, i0, i1, xOf, pw, priceBottom + 12, rsiH);
 
     if (grahamY != null) {
       const label = fmt.price(gv);
@@ -642,7 +818,7 @@ export class Chart {
       g.stroke();
       g.setLineDash([]);
       g.globalAlpha = 1;
-      tag(g, pw, ly, fmt.price(last.c), lastUp ? C.up : C.down, "#060709");
+      tag(g, pw, ly, fmt.price(last.c), lastUp ? "#2f8a5f" : "#a64a4a", "#eeece7");
     }
 
     // Crosshair and the legend for the bar under it.
@@ -661,12 +837,12 @@ export class Chart {
       g.lineTo(pw, y);
       g.stroke();
       g.setLineDash([]);
-      if (hv.y <= priceBottom) tag(g, pw, y, fmt.price(pOf(hv.y)), "#2a2f3b", "#eeece7");
+      if (hv.y <= priceBottom) tag(g, pw, y, fmt.price(pOf(hv.y)), "#252932", "#eeece7");
       const tl = stamp(cs[hi_].t, d.range, true);
       g.font = MONO;
       const tw = g.measureText(tl).width + 12;
       const tx = Math.min(pw - tw, Math.max(0, x - tw / 2));
-      g.fillStyle = "#2a2f3b";
+      g.fillStyle = "#252932";
       g.fillRect(tx, H - TIME_H + 2, tw, TIME_H - 4);
       g.fillStyle = "#eeece7";
       g.textBaseline = "middle";
@@ -675,8 +851,77 @@ export class Chart {
     this.renderLegend(cs[n - 1], n - 1);
     const proj = hv && hv.x > nowX && (this.projHit || []).find((p) => hv.x >= p.x0 && hv.x <= p.x1 && hv.y >= p.y0 && hv.y <= p.y1);
     if (proj) this.renderProjTip(proj, hv, pw, H);
-    else if (hv && hv.x < pw && hv.y < H - TIME_H) this.renderTip(hi_, xOf(hi_), hv, pw, H);
+    else if (hv && hv.x < pw && hv.y < H - TIME_H && !this.dr.busy()) this.renderTip(hi_, xOf(hi_), hv, pw, H);
     else this.tip.style.display = "none";
+  }
+
+  /** Cached indicator series, rebuilt when the candles change. */
+  series(key, cs, make) {
+    const k = key + cs.length + ":" + (cs[0]?.t || 0) + ":" + (cs[cs.length - 1]?.c ?? 0);
+    this.cache = this.cache || {};
+    if (!this.cache[key] || this.cache[key].k !== k) this.cache[key] = { k, v: make() };
+    return this.cache[key].v;
+  }
+
+  /** Seconds between two bars, so drawings can reach past the last one. */
+  barSecs() {
+    const cs = this.data.candles;
+    const gaps = [];
+    for (let i = Math.max(1, cs.length - 40); i < cs.length; i++) gaps.push(cs[i].t - cs[i - 1].t);
+    gaps.sort((a, b) => a - b);
+    return gaps[gaps.length >> 1] || 86400;
+  }
+
+  /** RSI 14 in a pane under the price: 30 and 70 marked. */
+  paintRsi(g, cs, i0, i1, xOf, pw, y0, h) {
+    const rsi = this.series("rsi", cs, () => rsiOf(cs, 14));
+    const y = (v) => y0 + h - (v / 100) * h;
+    g.save();
+    g.beginPath();
+    g.rect(0, y0 - 2, pw + this.axisW, h + 4);
+    g.clip();
+    g.fillStyle = "rgba(90, 109, 255, 0.04)";
+    g.fillRect(0, y(70), pw, y(30) - y(70));
+    g.strokeStyle = C.grid;
+    g.lineWidth = 1;
+    g.strokeRect(0.5, y0 + 0.5, pw - 1, h - 1);
+    g.setLineDash([3, 4]);
+    g.strokeStyle = "rgba(128, 133, 143, 0.5)";
+    for (const v of [30, 70]) {
+      g.beginPath();
+      g.moveTo(0, Math.round(y(v)) + 0.5);
+      g.lineTo(pw, Math.round(y(v)) + 0.5);
+      g.stroke();
+    }
+    g.setLineDash([]);
+    g.beginPath();
+    let on = false;
+    for (let i = i0; i < i1; i++) {
+      if (rsi[i] == null) continue;
+      on ? g.lineTo(xOf(i), y(rsi[i])) : g.moveTo(xOf(i), y(rsi[i]));
+      on = true;
+    }
+    g.strokeStyle = C.rsi;
+    g.lineWidth = 1.4;
+    g.stroke();
+    g.font = MONO;
+    g.fillStyle = C.axis;
+    g.textBaseline = "middle";
+    for (const v of [30, 70]) g.fillText(String(v), pw + 8, y(v));
+    const hv = this.hover;
+    const last = hv && hv.x < pw ? Math.max(i0, Math.min(i1 - 1, Math.round(this.view[0] + hv.x / ((this.view[1] - this.view[0]) ? pw / (this.view[1] - this.view[0]) : 1) - 0.5))) : i1 - 1;
+    const v = rsi[last];
+    g.font = '500 11px "Instrument Sans", system-ui, sans-serif';
+    g.fillStyle = C.axis;
+    g.textBaseline = "top";
+    g.fillText("RSI 14", 8, y0 + 4);
+    if (v != null) {
+      const lw = g.measureText("RSI 14").width;
+      g.font = MONO;
+      g.fillStyle = C.text;
+      g.fillText(v.toFixed(1), 16 + lw, y0 + 4);
+    }
+    g.restore();
   }
 
   /** The hovered candle's numbers, in a card beside it. */
@@ -795,8 +1040,8 @@ function edgeTag(g, pw, y, text) {
   g.font = MONO;
   const w = g.measureText(text).width + 14;
   const x = pw - w - 6;
-  g.fillStyle = "rgba(112, 136, 255, 0.16)";
-  g.strokeStyle = "rgba(112, 136, 255, 0.6)";
+  g.fillStyle = "rgba(90, 109, 255, 0.16)";
+  g.strokeStyle = "rgba(90, 109, 255, 0.6)";
   g.lineWidth = 1;
   g.beginPath();
   g.roundRect(x + 0.5, y + 0.5, w, 18, 4);
@@ -834,4 +1079,104 @@ function timeTicks(cs, i0, i1, range, want) {
   const out = [];
   for (let i = i0 + Math.floor(every / 2); i < i1; i += every) out.push({ i, text: stamp(cs[i].t, range) });
   return out;
+}
+
+// ------------------------------------------------------------ chart maths
+
+function loadUi() {
+  try {
+    return { log: false, ema: false, vwap: false, rsi: false, ...JSON.parse(localStorage.getItem("sontara.chart.ui") || "{}") };
+  } catch {
+    return { log: false, ema: false, vwap: false, rsi: false };
+  }
+}
+
+/** Fractional bar index of a time; beyond either end it is extrapolated. */
+function idxOfT(cs, t, dt) {
+  const n = cs.length;
+  if (t <= cs[0].t) return (t - cs[0].t) / dt;
+  if (t >= cs[n - 1].t) return n - 1 + (t - cs[n - 1].t) / dt;
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    cs[mid].t <= t ? (lo = mid) : (hi = mid);
+  }
+  return lo + (t - cs[lo].t) / (cs[hi].t - cs[lo].t || 1);
+}
+
+function tOfIdx(cs, i, dt) {
+  const n = cs.length;
+  if (i <= 0) return Math.round(cs[0].t + i * dt);
+  if (i >= n - 1) return Math.round(cs[n - 1].t + (i - (n - 1)) * dt);
+  const a = Math.floor(i);
+  return Math.round(cs[a].t + (i - a) * (cs[a + 1].t - cs[a].t));
+}
+
+function emaOf(cs, n) {
+  const k = 2 / (n + 1);
+  const out = new Array(cs.length).fill(null);
+  let e = null;
+  cs.forEach((c, i) => {
+    e = e == null ? c.c : c.c * k + e * (1 - k);
+    if (i >= n - 1) out[i] = e;
+  });
+  return out;
+}
+
+/** VWAP that starts over each day. */
+function vwapOf(cs) {
+  const out = new Array(cs.length).fill(null);
+  let day = "";
+  let pv = 0;
+  let v = 0;
+  cs.forEach((c, i) => {
+    const d = new Date(c.t * 1000).toDateString();
+    if (d !== day) {
+      day = d;
+      pv = 0;
+      v = 0;
+    }
+    const tp = (c.h + c.l + c.c) / 3;
+    pv += tp * (c.v || 0);
+    v += c.v || 0;
+    out[i] = v > 0 ? pv / v : null;
+  });
+  return out;
+}
+
+/** Wilder's RSI. */
+function rsiOf(cs, n) {
+  const out = new Array(cs.length).fill(null);
+  if (cs.length <= n) return out;
+  let up = 0;
+  let dn = 0;
+  for (let i = 1; i <= n; i++) {
+    const d = cs[i].c - cs[i - 1].c;
+    d >= 0 ? (up += d) : (dn -= d);
+  }
+  up /= n;
+  dn /= n;
+  out[n] = dn === 0 ? (up === 0 ? 50 : 100) : 100 - 100 / (1 + up / dn);
+  for (let i = n + 1; i < cs.length; i++) {
+    const d = cs[i].c - cs[i - 1].c;
+    up = (up * (n - 1) + Math.max(0, d)) / n;
+    dn = (dn * (n - 1) + Math.max(0, -d)) / n;
+    out[i] = dn === 0 ? (up === 0 ? 50 : 100) : 100 - 100 / (1 + up / dn);
+  }
+  return out;
+}
+
+/** Axis ticks for a log scale: 1, 2, 5 times a power of ten, thinned to fit. */
+function logTicks(lo, hi, count) {
+  const out = [];
+  const a = Math.floor(Math.log10(lo));
+  const b = Math.ceil(Math.log10(hi));
+  for (let e = a; e <= b; e++) for (const m of [1, 2, 2.5, 5]) {
+    const v = m * Math.pow(10, e);
+    if (v >= lo && v <= hi) out.push(v);
+  }
+  if (out.length < 3) return niceTicks(lo, hi, count);
+  const keep = Math.max(1, Math.ceil(out.length / count));
+  return out.filter((_, i) => i % keep === 0);
 }
