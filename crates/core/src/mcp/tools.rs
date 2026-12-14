@@ -26,6 +26,7 @@ static ECON: Mutex<Option<(Instant, econ::Report)>> = Mutex::new(None);
 static OIL: Mutex<Option<(Instant, oil::Report)>> = Mutex::new(None);
 static CONGRESS: Mutex<Option<(Instant, congress::Report)>> = Mutex::new(None);
 
+mod chain;
 mod lookup;
 mod politics;
 
@@ -69,6 +70,11 @@ pub const NAMES: &[&str] = &[
     "get_supply_chain",
     "get_member_profile",
     "get_trump_trades",
+    "get_whales",
+    "get_big_transfers",
+    "get_btc_richlist",
+    "get_crypto_treasuries",
+    "investigate_btc_address",
 ];
 
 fn tool(name: &str, title: &str, about: &str, props: Value, required: &[&str]) -> Value {
@@ -181,6 +187,7 @@ It states what the chart shows and does not predict. Start here for any analysis
     ];
     list.extend(lookup::definitions());
     list.extend(politics::definitions());
+    list.extend(chain::definitions());
     list
 }
 
@@ -310,6 +317,11 @@ impl Env {
             "get_supply_chain" => self.supply_chain(a).await,
             "get_member_profile" => self.member_profile(a).await,
             "get_trump_trades" => self.trump_trades(a).await,
+            "get_whales" => self.whales(a).await,
+            "get_big_transfers" => self.big_transfers(a).await,
+            "get_btc_richlist" => self.richlist(a).await,
+            "get_crypto_treasuries" => self.treasuries(a).await,
+            "investigate_btc_address" => self.investigate(a).await,
             other => Err(format!("there is no tool called {other}")),
         }
     }

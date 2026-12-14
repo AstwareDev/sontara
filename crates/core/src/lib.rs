@@ -25,5 +25,6 @@ pub mod studies;
 pub mod supply;
 pub mod theories;
 pub mod valuation;
+pub mod whales;
 
 pub use range::Range;

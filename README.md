@@ -623,6 +623,11 @@ Give the full path to `sontara` as the command if it is not on your PATH.
 | `get_supply_chain` | A company's suppliers and customers: what flows, how critical, how sure Sontara is, the source, and the chain several steps out (`deep` also reads its annual report) |
 | `get_member_profile` | One member of Congress in depth: dollars bought and sold, what they probably hold, late filings and recent trades |
 | `get_trump_trades` | President Trump's OGE 278-T stock trades, with totals and the stocks he trades most |
+| `get_whales` | The biggest and most profitable Hyperliquid traders, what they are long and short now, and how that changed over days |
+| `get_big_transfers` | Bitcoin and Ether transfers of 500 BTC / 5,000 ETH or more in the last day (Blockchair) |
+| `get_btc_richlist` | The largest Bitcoin addresses, with names where the owner is publicly documented |
+| `get_crypto_treasuries` | Companies and governments holding Bitcoin and Ether, with what they paid and their share of supply |
+| `investigate_btc_address` | Who might own a Bitcoin address: a verdict with confidence, the evidence, counterparties and monthly flow; says when only part of the history was read |
 
 Keys saved with the `keys` command (Alpaca, Finnhub) are used when present, and
 `SONTARA_SEC_CONTACT` sets the email the SEC asks for; everything also works

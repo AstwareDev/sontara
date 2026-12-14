@@ -31,8 +31,10 @@ const INSTRUCTIONS: &str = "Sontara market data. Every tool only reads. Quotes a
 sources and can be delayed, so say when a figure is not live. Start with get_quote for prices, analyze_chart for a \
 technical read of a ticker, get_company and get_graham_value for fundamentals, and get_news for headlines. \
 When you do not know a ticker, call search_symbol first instead of guessing. get_supply_chain maps a company's \
-suppliers and customers; get_member_profile and get_trump_trades show what politicians trade. Tools also return \
-their facts as structured data next to the text. This is information, not investment advice.";
+suppliers and customers; get_member_profile and get_trump_trades show what politicians trade; get_whales, \
+get_big_transfers, get_btc_richlist, get_crypto_treasuries and investigate_btc_address cover crypto whales and the \
+Bitcoin chain (an address verdict is an inference, never proof). Tools also return their facts as structured data \
+next to the text. This is information, not investment advice.";
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
