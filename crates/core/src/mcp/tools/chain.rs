@@ -45,7 +45,7 @@ or history (how their total long and short changed hour by hour over `days`, and
             "get_big_transfers",
             "Big crypto transfers",
             "The biggest Bitcoin (500 BTC or more) and Ether (5,000 ETH or more) transfers of the last day, newest first, with dollar value and transaction hash. \
-Comes from Blockchair, which limits how often one address may ask: if it says so, try again later.",
+Comes from Blockchair, which limits how often one address may ask (a key in SONTARA_BLOCKCHAIR_KEY lifts that). When it blocks the caller, Ether transfers are read from a public Ethereum node for the last hour or two; Bitcoin ones need Blockchair, so the answer then says so.",
             json!({
                 "chain": {"type": "string", "enum": ["both", "BTC", "ETH"], "default": "both"},
                 "hours": {"type": "integer", "minimum": 1, "maximum": 24, "default": 24},
@@ -496,6 +496,9 @@ fn transfers_answer(t: onchain::Transfers, hours: i64, min_usd: f64, limit: usiz
     if min_usd > 0.0 {
         s.push_str(&format!(" worth {} or more", usd(min_usd)));
     }
+    if !t.notes.is_empty() {
+        s.push_str(" (the note below says how far back each chain was read)");
+    }
     s.push_str(", newest first:\n");
     for x in items.iter().take(limit) {
         let worth = if x.usd > 0.0 { format!(" ({})", usd(x.usd)) } else { String::new() };
@@ -509,12 +512,15 @@ fn transfers_answer(t: onchain::Transfers, hours: i64, min_usd: f64, limit: usiz
     if items.len() > limit {
         s.push_str(&format!("… and {} more (raise `limit`)\n", items.len() - limit));
     }
+    for n in &t.notes {
+        s.push_str(&format!("\nNote: {n}.\n"));
+    }
     if !t.complete {
         s.push_str(&format!("\nIncomplete: {}.\n", t.errors.join("; ")));
     }
-    s.push_str("\nSource: Blockchair. A big transfer is not always a sale: much of it is exchanges and custodians moving their own coins.\n");
+    s.push_str("\nSource: Blockchair (or a public Ethereum node when the note above says so). A big transfer is not always a sale: much of it is exchanges and custodians moving their own coins.\n");
     let data = json!({
-        "hours": hours, "complete": t.complete, "errors": t.errors,
+        "hours": hours, "complete": t.complete, "errors": t.errors, "notes": t.notes,
         "transfers": items.iter().take(limit).map(|x| json!({"chain": x.chain, "hash": x.hash, "time": day(x.time_ms), "amount": x.amount,
             "usd": x.usd, "from": x.from, "to": x.to, "inputs": x.inputs, "outputs": x.outputs})).collect::<Vec<_>>(),
     });
@@ -762,6 +768,7 @@ mod tests {
                 },
             ],
             errors: vec!["ETH: Blockchair is limiting this address (HTTP 430); try again later".into()],
+            notes: vec![],
             complete: false,
         };
         let a = transfers_answer(t.clone(), 24, 50_000_000.0, 10);

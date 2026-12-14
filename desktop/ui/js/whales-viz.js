@@ -9,7 +9,7 @@ import { esc } from "./format.js";
 const money = (v) => {
   const a = Math.abs(v);
   const [n, u] = a >= 999.5e6 ? [a / 1e9, "b"] : a >= 999.5e3 ? [a / 1e6, "m"] : a >= 1e3 ? [a / 1e3, "k"] : [a, ""];
-  return `$${n >= 100 || !u ? n.toFixed(0) : n.toFixed(1)}${u}`;
+  return `$${n >= 99.95 || !u ? n.toFixed(0) : n.toFixed(1)}${u}`;
 };
 
 /** Squarified treemap. items: [{ v, label, sub, color, key }]. */
@@ -86,9 +86,14 @@ export function treemap(items, w, h, { gap = 2 } = {}) {
 
 const fit = (s, n) => (String(s).length > n ? String(s).slice(0, Math.max(1, n - 1)) + "…" : String(s));
 
-/** Packed bubbles. items: [{ v, label, color, key, sub }]. */
+/**
+ * Packed bubbles. items: [{ v, label, color, key, sub }]. At most 70 are tried
+ * and the ones that do not fit are left out, so the svg says how many were
+ * drawn (data-shown) out of how many there were (data-total).
+ */
 export function bubbles(items, w, h) {
-  const list = items.filter((i) => i.v > 0).sort((a, b) => b.v - a.v).slice(0, 70);
+  const all = items.filter((i) => i.v > 0).sort((a, b) => b.v - a.v);
+  const list = all.slice(0, 70);
   if (!list.length) return "";
   const max = list[0].v;
   const R = Math.min(h / 2.6, 70);
@@ -116,7 +121,7 @@ export function bubbles(items, w, h) {
         `<g class="bb-c" data-k="${esc(p.key || "")}"><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${p.color}"/>${p.r > 20 ? `<text x="${p.x.toFixed(1)}" y="${(p.y + 3.5).toFixed(1)}" text-anchor="middle" class="bb-l">${esc(fit(p.label, Math.floor(p.r / 3)))}</text>` : ""}<title>${esc(p.label)}${p.sub ? " · " + esc(p.sub) : ""}</title></g>`,
     )
     .join("");
-  return `<svg class="wh-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img">${circ}</svg>`;
+  return `<svg class="wh-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" data-shown="${placed.length}" data-total="${all.length}">${circ}</svg>`;
 }
 
 /** Share held by the richest 1, 10, 50, 100: a stepped bar for each. */

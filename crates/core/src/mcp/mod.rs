@@ -10,6 +10,7 @@
 //!
 //! The tools (see [`tools`]) read market data and never change anything.
 
+pub mod extras;
 pub mod tools;
 
 use std::sync::Arc;
@@ -33,7 +34,8 @@ technical read of a ticker, get_company and get_graham_value for fundamentals, a
 When you do not know a ticker, call search_symbol first instead of guessing. get_supply_chain maps a company's \
 suppliers and customers; get_member_profile and get_trump_trades show what politicians trade; get_whales, \
 get_big_transfers, get_btc_richlist, get_crypto_treasuries and investigate_btc_address cover crypto whales and the \
-Bitcoin chain (an address verdict is an inference, never proof). Tools also return their facts as structured data \
+Bitcoin chain (an address verdict is an inference, never proof); compare_macro correlates two economic measures across \
+countries. Tools also return their facts as structured data \
 next to the text. This is information, not investment advice.";
 
 const PARSE_ERROR: i64 = -32700;
@@ -135,7 +137,11 @@ impl Server {
                 let version = SUPPORTED.iter().find(|v| **v == asked).copied().unwrap_or(SUPPORTED[0]);
                 Ok(json!({
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": false}},
+                    "capabilities": {
+                        "tools": {"listChanged": false},
+                        "resources": {"subscribe": false, "listChanged": false},
+                        "prompts": {"listChanged": false}
+                    },
                     "serverInfo": {"name": "sontara", "title": "Sontara", "version": env!("CARGO_PKG_VERSION")},
                     "instructions": INSTRUCTIONS
                 }))
@@ -143,6 +149,20 @@ impl Server {
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({"tools": tools::definitions()})),
             "tools/call" => self.call(params).await,
+            "resources/list" => Ok(json!({"resources": extras::resources()})),
+            "resources/templates/list" => Ok(json!({"resourceTemplates": extras::templates()})),
+            "resources/read" => {
+                let uri =
+                    params["uri"].as_str().ok_or((INVALID_PARAMS, "Invalid params: `uri` is required".to_string()))?;
+                extras::read(&self.env, uri).await
+            }
+            "prompts/list" => Ok(json!({"prompts": extras::prompts()})),
+            "prompts/get" => {
+                let name = params["name"]
+                    .as_str()
+                    .ok_or((INVALID_PARAMS, "Invalid params: `name` is required".to_string()))?;
+                extras::prompt(name, &params["arguments"])
+            }
             other => Err((METHOD_NOT_FOUND, format!("Method not found: {other}"))),
         }
     }
@@ -261,6 +281,31 @@ mod tests {
         assert_eq!(names, tools::NAMES);
     }
 
+    #[tokio::test]
+    async fn resources_and_prompts_are_offered() {
+        let init =
+            ask(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).await;
+        assert!(init["result"]["capabilities"]["resources"].is_object());
+        assert!(init["result"]["capabilities"]["prompts"].is_object());
+        let r = ask(r#"{"jsonrpc":"2.0","id":2,"method":"resources/list"}"#).await;
+        assert!(r["result"]["resources"].as_array().unwrap().iter().any(|x| x["uri"] == "sontara://guide"));
+        let t = ask(r#"{"jsonrpc":"2.0","id":3,"method":"resources/templates/list"}"#).await;
+        assert_eq!(t["result"]["resourceTemplates"][0]["uriTemplate"], "sontara://analysis/{symbol}");
+        let g = ask(r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"sontara://guide"}}"#).await;
+        assert!(g["result"]["contents"][0]["text"].as_str().unwrap().contains("investment advice"));
+        let missing =
+            ask(r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"sontara://nope"}}"#).await;
+        assert_eq!(missing["error"]["code"], -32002);
+        let noparam = ask(r#"{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{}}"#).await;
+        assert_eq!(noparam["error"]["code"], -32602);
+        let p = ask(r#"{"jsonrpc":"2.0","id":7,"method":"prompts/list"}"#).await;
+        assert!(p["result"]["prompts"].as_array().unwrap().len() >= 8);
+        let got = ask(r#"{"jsonrpc":"2.0","id":8,"method":"prompts/get","params":{"name":"analyze_stock","arguments":{"symbol":"NVDA"}}}"#).await;
+        assert!(got["result"]["messages"][0]["content"]["text"].as_str().unwrap().contains("NVDA"));
+        let bad = ask(r#"{"jsonrpc":"2.0","id":9,"method":"prompts/get","params":{"name":"analyze_stock"}}"#).await;
+        assert_eq!(bad["error"]["code"], -32602);
+    }
+
     #[test]
     fn the_readme_documents_every_tool() {
         let readme = include_str!("../../../../README.md");
@@ -278,7 +323,7 @@ mod tests {
 
     #[tokio::test]
     async fn protocol_errors_have_the_right_codes() {
-        let r = ask(r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#).await;
+        let r = ask(r#"{"jsonrpc":"2.0","id":1,"method":"completion/complete"}"#).await;
         assert_eq!(r["error"]["code"], METHOD_NOT_FOUND);
         let r = ask("{not json").await;
         assert_eq!(r["error"]["code"], PARSE_ERROR);

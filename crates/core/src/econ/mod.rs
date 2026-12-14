@@ -21,6 +21,7 @@
 //! is caught and reported rather than guessed.
 
 mod armstat;
+pub mod compare;
 mod sample;
 pub mod stat;
 

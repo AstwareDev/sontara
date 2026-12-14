@@ -26,6 +26,7 @@ static ECON: Mutex<Option<(Instant, econ::Report)>> = Mutex::new(None);
 static OIL: Mutex<Option<(Instant, oil::Report)>> = Mutex::new(None);
 static CONGRESS: Mutex<Option<(Instant, congress::Report)>> = Mutex::new(None);
 
+mod analysis;
 mod chain;
 mod lookup;
 mod politics;
@@ -75,6 +76,7 @@ pub const NAMES: &[&str] = &[
     "get_btc_richlist",
     "get_crypto_treasuries",
     "investigate_btc_address",
+    "compare_macro",
 ];
 
 fn tool(name: &str, title: &str, about: &str, props: Value, required: &[&str]) -> Value {
@@ -115,7 +117,7 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "get_chart_data",
             "Price candles",
-            "Price candles for one ticker over a range: the change, high and low, and up to 40 latest bars (time, open, high, low, close, volume).",
+            "Price candles for one ticker over a range: the change, high and low, the chart's EMA 20/50/200 and RSI 14 (plus VWAP for intraday ranges) at the last bar, and up to 40 latest bars (time, open, high, low, close, volume).",
             json!({"symbol": symbol, "range": range}),
             &["symbol"],
         ),
@@ -123,7 +125,7 @@ pub fn definitions() -> Vec<Value> {
             "analyze_chart",
             "Chart analysis",
             "A technical read of one ticker's daily chart: moves over 5 days to a year, the 52-week range, Graham's value (stocks), \
-the readings of every chart theory (Darvas boxes and their projections, moving averages, Bollinger, Ichimoku, Fibonacci, Dow, Weinstein, support and resistance) and the last 40 daily candles. \
+EMA 20/50/200 and RSI 14 (and which way RSI is turning), the readings of every chart theory (Darvas boxes and their projections, moving averages, Bollinger, Ichimoku, Fibonacci, Dow, Weinstein, support and resistance) and the last 40 daily candles. \
 It states what the chart shows and does not predict. Start here for any analysis.",
             json!({"symbol": symbol}),
             &["symbol"],
@@ -188,6 +190,7 @@ It states what the chart shows and does not predict. Start here for any analysis
     list.extend(lookup::definitions());
     list.extend(politics::definitions());
     list.extend(chain::definitions());
+    list.extend(analysis::definitions());
     list
 }
 
@@ -302,9 +305,9 @@ impl Env {
     /// a sentence the assistant can act on.
     pub async fn run(&self, name: &str, a: &Value) -> Result<Answer, String> {
         match name {
-            "get_quote" => self.quote(a).await.map(Answer::from),
-            "get_chart_data" => self.chart_data(a).await.map(Answer::from),
-            "analyze_chart" => self.analyze(a).await.map(Answer::from),
+            "get_quote" => self.quote(a).await,
+            "get_chart_data" => self.chart_data(a).await,
+            "analyze_chart" => self.analyze(a).await,
             "get_news" => self.news(a).await.map(Answer::from),
             "get_company" => self.company(a).await.map(Answer::from),
             "get_graham_value" => self.graham_value(a).await.map(Answer::from),
@@ -322,6 +325,7 @@ impl Env {
             "get_btc_richlist" => self.richlist(a).await,
             "get_crypto_treasuries" => self.treasuries(a).await,
             "investigate_btc_address" => self.investigate(a).await,
+            "compare_macro" => self.compare_macro(a).await,
             other => Err(format!("there is no tool called {other}")),
         }
     }
@@ -343,27 +347,36 @@ impl Env {
 
     // ------------------------------------------------------------- tools
 
-    async fn quote(&self, a: &Value) -> Result<String, String> {
+    async fn quote(&self, a: &Value) -> Result<Answer, String> {
         let list = symbols_of(a)?;
         let answers = futures_util::future::join_all(list.iter().map(|s| self.price_of(s))).await;
         let mut t = String::from("Symbol: price (change today), previous close\n");
         let mut found = 0;
+        let mut rows: Vec<Value> = Vec::new();
         for (s, r) in list.iter().zip(answers) {
             match r {
                 Ok(Some((price, prev))) => {
                     found += 1;
-                    let change = if prev > 0.0 { pct((price / prev - 1.0) * 100.0) } else { "n/a".into() };
+                    let change_pct = (prev > 0.0).then(|| (price / prev - 1.0) * 100.0);
+                    let change = change_pct.map_or_else(|| "n/a".to_string(), pct);
                     t.push_str(&format!(
                         "{s}: {} ({change}), previous close {}\n",
                         analyst::fmt(price),
                         analyst::fmt(prev)
                     ));
+                    rows.push(json!({"symbol": s, "price": price, "previous_close": prev, "change_pct": change_pct}));
                 }
-                Ok(None) => t.push_str(&format!("{s}: not found\n")),
-                Err(e) => t.push_str(&format!("{s}: unavailable ({e})\n")),
+                Ok(None) => {
+                    t.push_str(&format!("{s}: not found\n"));
+                    rows.push(json!({"symbol": s, "error": "not found"}));
+                }
+                Err(e) => {
+                    t.push_str(&format!("{s}: unavailable ({e})\n"));
+                    rows.push(json!({"symbol": s, "error": e}));
+                }
             }
         }
-        if found == 0 { Err(format!("no quotes came back:\n{t}")) } else { Ok(t) }
+        if found == 0 { Err(format!("no quotes came back:\n{t}")) } else { Ok(Answer::new(t, json!({"quotes": rows}))) }
     }
 
     async fn news(&self, a: &Value) -> Result<String, String> {
@@ -460,7 +473,7 @@ impl Env {
         Ok(t)
     }
 
-    async fn analyze(&self, a: &Value) -> Result<String, String> {
+    async fn analyze(&self, a: &Value) -> Result<Answer, String> {
         let sym = symbol_of(a)?;
         let c = self.daily(&sym).await?;
         if c.len() < 30 {
@@ -475,7 +488,7 @@ impl Env {
         } else {
             None
         };
-        Ok(analyst::dossier(&sym, &c, graham, note.as_deref()))
+        Ok(Answer::new(analyst::dossier(&sym, &c, graham, note.as_deref()), analyst::summary(&sym, &c, graham)))
     }
 
     async fn congress(&self, a: &Value) -> Result<String, String> {
@@ -612,7 +625,7 @@ impl Env {
         Ok(t)
     }
 
-    async fn chart_data(&self, a: &Value) -> Result<String, String> {
+    async fn chart_data(&self, a: &Value) -> Result<Answer, String> {
         let sym = symbol_of(a)?;
         let range = range_of(a)?;
         let c = self.history(&sym, range).await?;
@@ -632,8 +645,23 @@ impl Env {
             analyst::fmt(hi),
             analyst::fmt(lo),
         );
+        // The chart's EMA, VWAP (intraday only: it starts over each day) and RSI, at the last bar.
+        let ind = analyst::indicators(&c);
+        let line = ind.text(last.c);
+        if !line.is_empty() {
+            t.push_str(&format!("Indicators at the last bar: {line}"));
+            if let Some(v) = ind.vwap_today.filter(|_| intraday) {
+                t.push_str(&format!(
+                    "; VWAP today {} (price {:+.1}% from it)",
+                    analyst::fmt(v),
+                    (last.c / v - 1.0) * 100.0
+                ));
+            }
+            t.push_str(".\n");
+        }
         t.push_str("Latest bars (time open high low close volume):\n");
-        for x in thin(&c, 40) {
+        let bars = thin(&c, 40);
+        for x in &bars {
             t.push_str(&format!(
                 "{} {} {} {} {} {}\n",
                 when(x.t, intraday),
@@ -644,7 +672,15 @@ impl Env {
                 analyst::short(x.v)
             ));
         }
-        Ok(t)
+        let data = json!({
+            "symbol": sym, "range": range.label(), "bars": c.len(),
+            "first_open": first.o, "last_close": last.c, "change_pct": (last.c / first.o - 1.0) * 100.0,
+            "high": hi, "low": lo,
+            "indicators": {"ema20": ind.ema20, "ema50": ind.ema50, "ema200": ind.ema200, "rsi14": ind.rsi14,
+                "vwap_today": ind.vwap_today.filter(|_| intraday)},
+            "candles": bars.iter().map(|x| json!({"time": when(x.t, intraday), "open": x.o, "high": x.h, "low": x.l, "close": x.c, "volume": x.v})).collect::<Vec<_>>(),
+        });
+        Ok(Answer::new(t, data))
     }
 
     async fn company(&self, a: &Value) -> Result<String, String> {
@@ -761,7 +797,8 @@ impl Env {
         Ok(t)
     }
 
-    async fn macro_data(&self, a: &Value) -> Result<String, String> {
+    /// The macro figures, kept an hour.
+    async fn econ_report(&self) -> Result<econ::Report, String> {
         let cached = ECON.lock().ok().and_then(|g| g.clone()).filter(|(at, _)| at.elapsed() < FRESH);
         let report = match cached {
             Some((_, r)) => r,
@@ -776,8 +813,12 @@ impl Env {
         if report.is_empty() {
             return Err(format!("the economy sources answered with nothing ({})", report.problems.join("; ")));
         }
-        let text = macro_text(&report, a["country"].as_str());
-        Ok(text)
+        Ok(report)
+    }
+
+    async fn macro_data(&self, a: &Value) -> Result<String, String> {
+        let report = self.econ_report().await?;
+        Ok(macro_text(&report, a["country"].as_str()))
     }
 
     async fn oil(&self) -> Result<String, String> {

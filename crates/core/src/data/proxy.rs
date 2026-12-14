@@ -14,6 +14,7 @@ pub const HOSTS: &[&str] = &[
     "api.blockchair.com",
     "api.coingecko.com",
     "mempool.space",
+    "ethereum-rpc.publicnode.com",
     "blockstream.info",
     "www.walletexplorer.com",
     "api.worldbank.org",

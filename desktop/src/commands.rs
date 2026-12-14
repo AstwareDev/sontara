@@ -104,6 +104,12 @@ pub fn mcp_tools() -> Vec<(String, String)> {
     sontara_core::mcp::tools::summaries()
 }
 
+/// The ready-made requests `sontara mcp` offers an assistant: title and one line each.
+#[tauri::command]
+pub fn mcp_prompts() -> Vec<(String, String)> {
+    sontara_core::mcp::extras::prompt_summaries()
+}
+
 /// What this window shows. The hub follows the union of all windows.
 #[tauri::command]
 pub fn set_wants(window: Window, shared: State<'_, Shared>, mut wants: Wants) {

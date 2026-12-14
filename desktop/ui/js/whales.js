@@ -39,8 +39,9 @@ const SUPPLY = { BTC: 21e6 };
 const money = (v) => {
   if (!Number.isFinite(v)) return "–";
   const a = Math.abs(v);
-  const [n, u] = a >= 1e9 ? [a / 1e9, "b"] : a >= 1e6 ? [a / 1e6, "m"] : a >= 1e3 ? [a / 1e3, "k"] : [a, ""];
-  const s = n >= 100 || !u ? n.toFixed(0) : n.toFixed(1);
+  // Just under a unit rounds up to it: $999,900 is $1.0m, never $1000k.
+  const [n, u] = a >= 999.5e6 ? [a / 1e9, "b"] : a >= 999.5e3 ? [a / 1e6, "m"] : a >= 999.5 ? [a / 1e3, "k"] : [a, ""];
+  const s = n >= 99.95 || !u ? n.toFixed(0) : n.toFixed(1);
   return `$${s}${u}`;
 };
 const signed = (v) => (Number.isFinite(v) ? `${v < 0 ? "−" : "+"}${money(v)}` : "–");
@@ -256,7 +257,10 @@ export function whales(opts) {
   function drawViz(root, svg, note) {
     const box = root.querySelector(".wh-viz");
     if (!box) return;
-    box.innerHTML = svg ? `${svg}<div class="wh-viz-note dim">${esc(note)}</div>` : "";
+    // A picture that leaves accounts out says how many (bubbles: data-shown of data-total).
+    const cut = /data-shown="(\d+)" data-total="(\d+)"/.exec(svg || "");
+    const left = cut && +cut[1] < +cut[2] ? ` Showing the ${cut[1]} biggest of ${cut[2]}: the rest did not fit.` : "";
+    box.innerHTML = svg ? `${svg}<div class="wh-viz-note dim">${esc(note + left)}</div>` : "";
     box.querySelectorAll("[data-k]").forEach((g) => {
       if (!g.dataset.k) return;
       g.style.cursor = "pointer";

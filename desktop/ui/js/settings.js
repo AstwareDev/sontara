@@ -61,6 +61,7 @@ export async function openSettings(firstRun = false, page = null) {
   if (document.querySelector(".overlay")) return;
   const keys = await call("keys").catch(() => []);
   const tools = await call("mcp_tools").catch(() => []);
+  const prompts = await call("mcp_prompts").catch(() => []);
   const byKey = Object.fromEntries(keys.map((k) => [k.key, k]));
   const problems = [...new Set(keys.map((k) => k.error).filter(Boolean))];
 
@@ -100,7 +101,7 @@ export async function openSettings(firstRun = false, page = null) {
     data: `<h3>Market data</h3>
       <p class="sx-lead">Crypto prices work right away. Add these two free accounts for live US stocks, news and company numbers. It takes about five minutes.</p>
       ${PROVIDERS.map(card).join("")}`,
-    mcp: mcpPage(tools),
+    mcp: mcpPage(tools, prompts),
     sec: `<h3>SEC filings</h3>
       <p class="sx-lead">Company filings come straight from the SEC, which asks every program that reads them to say who is asking. There is no account and no key.</p>
       <section class="sx-card"><div class="sx-body">
@@ -204,11 +205,11 @@ export async function openSettings(firstRun = false, page = null) {
 }
 
 
-function mcpPage(tools) {
+function mcpPage(tools, prompts) {
   const block = (id, text) => `<div class="sx-code"><pre id="${id}">${fmt.esc(text)}</pre>
     <button class="btn" type="button" data-copy="${id}">Copy</button></div>`;
   return `<h3>AI assistants</h3>
-    <p class="sx-lead">Sontara is an MCP server. Claude, Cursor and other assistants can read its data (prices, charts, news, company numbers, macro and oil figures, Congress trades, your watchlist) and answer with it. Every tool only reads; nothing can trade or change a setting.</p>
+    <p class="sx-lead">Sontara is an MCP server. Claude, Cursor and other assistants can read its data (prices, charts, news, company numbers, supply chains, macro and oil figures, Congress and presidential trades, crypto whales and the Bitcoin chain, your watchlist) and answer with it. Every tool only reads; nothing can trade or change a setting.</p>
     <section class="sx-card"><div class="sx-body">
       <div class="sx-field"><label><span>Claude Code</span><span class="dim">one command, in a terminal</span></label>${block("mcp-cc", MCP_CLAUDE_CODE)}</div>
       <div class="sx-field"><label><span>Claude Desktop, Cursor and others</span><span class="dim">add to the assistant's MCP settings</span></label>${block("mcp-json", MCP_JSON)}</div>
@@ -217,5 +218,9 @@ function mcpPage(tools) {
     <section class="sx-card"><div class="sx-body">
       <div class="sx-field"><label><span>What it can do</span></label></div>
       <ul class="sx-tools">${tools.map(([n, d]) => `<li><code>${n}</code><span class="dim">${fmt.esc(d)}</span></li>`).join("")}</ul>
-    </div></section>`;
+    </div></section>
+    ${prompts.length ? `<section class="sx-card"><div class="sx-body">
+      <div class="sx-field"><label><span>Ready-made requests</span><span class="dim">pick one in the assistant's prompt menu</span></label></div>
+      <ul class="sx-tools">${prompts.map(([n, d]) => `<li><b>${fmt.esc(n)}</b><span class="dim">${fmt.esc(d)}</span></li>`).join("")}</ul>
+    </div></section>` : ""}`;
 }
