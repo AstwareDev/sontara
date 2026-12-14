@@ -857,7 +857,7 @@ export class Chart {
 
   /** Cached indicator series, rebuilt when the candles change. */
   series(key, cs, make) {
-    const k = key + cs.length + ":" + (cs[0]?.t || 0);
+    const k = key + cs.length + ":" + (cs[0]?.t || 0) + ":" + (cs[cs.length - 1]?.c ?? 0);
     this.cache = this.cache || {};
     if (!this.cache[key] || this.cache[key].k !== k) this.cache[key] = { k, v: make() };
     return this.cache[key].v;
@@ -1151,12 +1151,12 @@ function rsiOf(cs, n) {
   }
   up /= n;
   dn /= n;
-  out[n] = dn === 0 ? 100 : 100 - 100 / (1 + up / dn);
+  out[n] = dn === 0 ? (up === 0 ? 50 : 100) : 100 - 100 / (1 + up / dn);
   for (let i = n + 1; i < cs.length; i++) {
     const d = cs[i].c - cs[i - 1].c;
     up = (up * (n - 1) + Math.max(0, d)) / n;
     dn = (dn * (n - 1) + Math.max(0, -d)) / n;
-    out[i] = dn === 0 ? 100 : 100 - 100 / (1 + up / dn);
+    out[i] = dn === 0 ? (up === 0 ? 50 : 100) : 100 - 100 / (1 + up / dn);
   }
   return out;
 }
