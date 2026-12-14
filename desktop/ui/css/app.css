@@ -1442,3 +1442,27 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .mp-row { display: grid; grid-template-columns: 82px 48px 64px minmax(0, 1fr) 120px 44px; gap: 10px; align-items: baseline; padding: 4px 6px; font-size: 12px; border-radius: 6px; }
 .mp-row:hover { background: var(--raised); }
 @container (max-width: 900px) { .mp { grid-template-columns: minmax(0, 1fr); } .mp-kpis { display: none; } }
+
+/* ------------------------------------------------------------- macro: compare */
+.mac-body[data-page="compare"] { grid-template-rows: auto 0 minmax(0, 1fr) auto; }
+.mac-cbar { display: flex; align-items: center; gap: 10px; padding: 4px 10px 8px; font-size: 12px; flex-wrap: wrap; }
+.mac-sel { background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 3px 8px; font: 12px var(--sans); outline: none; }
+.mac-sel:focus { border-color: var(--signal-line); }
+.mac-scatter { display: block; margin: 0 auto; }
+.sc-g { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 4; }
+.sc-m { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 5 4; }
+.sc-t { font: 10.5px var(--mono); fill: var(--dim); }
+.sc-ax { font: 11px var(--sans); fill: var(--subtitle); }
+.sc-n { font: 11px var(--sans); fill: var(--subtitle); pointer-events: none; paint-order: stroke; stroke: var(--window); stroke-width: 3px; }
+.sc-n.on { fill: var(--text); font-weight: 600; }
+.sc-d { cursor: pointer; }
+.sc-d:hover circle { stroke: #fff; fill-opacity: 1; }
+.mac-heat { padding: 0 10px 10px; font-size: 12px; }
+.mac-hrow { display: grid; grid-template-columns: minmax(150px, 1.3fr) repeat(6, minmax(72px, 1fr)); gap: 3px; align-items: center; padding: 2px 4px; border-radius: 8px; cursor: pointer; }
+.mac-hrow.on { box-shadow: inset 2px 0 0 var(--signal); background: var(--raised); }
+.mac-hrow.head { position: sticky; top: 0; background: var(--card); z-index: 2; cursor: default; padding-bottom: 6px; }
+.mac-hrow.head > span { color: var(--dim); font-size: 11px; }
+.mac-hh { background: none; border: 0; color: var(--dim); font: 11px var(--sans); text-align: right; cursor: pointer; padding: 0 6px; }
+.mac-hh:hover, .mac-hh.on { color: var(--text); }
+.mac-hc { text-align: right; padding: 5px 8px; border-radius: 6px; font-size: 11.5px; }
+.mac-hc.empty { color: var(--faint); background: transparent; }
