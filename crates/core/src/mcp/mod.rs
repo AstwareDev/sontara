@@ -29,8 +29,10 @@ const MAX_TEXT: usize = 100_000;
 
 const INSTRUCTIONS: &str = "Sontara market data. Every tool only reads. Quotes and charts come from free public \
 sources and can be delayed, so say when a figure is not live. Start with get_quote for prices, analyze_chart for a \
-technical read of a ticker, get_company and get_graham_value for fundamentals, and get_news for headlines. This is \
-information, not investment advice.";
+technical read of a ticker, get_company and get_graham_value for fundamentals, and get_news for headlines. \
+When you do not know a ticker, call search_symbol first instead of guessing. get_supply_chain maps a company's \
+suppliers and customers; get_member_profile and get_trump_trades show what politicians trade. Tools also return \
+their facts as structured data next to the text. This is information, not investment advice.";
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -155,12 +157,17 @@ impl Server {
         };
         // A failing tool is a normal answer the assistant can read and act on,
         // not a protocol error.
-        let (text, is_error) = match tokio::time::timeout(CALL_LIMIT, self.env.run(name, &args)).await {
-            Ok(Ok(text)) => (text, false),
-            Ok(Err(e)) => (format!("Error: {e}"), true),
-            Err(_) => (format!("Error: {name} took longer than {} seconds", CALL_LIMIT.as_secs()), true),
+        let (text, data, is_error) = match tokio::time::timeout(CALL_LIMIT, self.env.run(name, &args)).await {
+            Ok(Ok(a)) => (a.text, a.data, false),
+            Ok(Err(e)) => (format!("Error: {e}"), None, true),
+            Err(_) => (format!("Error: {name} took longer than {} seconds", CALL_LIMIT.as_secs()), None, true),
         };
-        Ok(json!({"content": [{"type": "text", "text": clip(text, MAX_TEXT)}], "isError": is_error}))
+        let mut result = json!({"content": [{"type": "text", "text": clip(text, MAX_TEXT)}], "isError": is_error});
+        // The same facts as data, unless they would flood the client: the text is always there.
+        if let Some(d) = data.filter(|d| d.to_string().len() <= MAX_TEXT) {
+            result["structuredContent"] = d;
+        }
+        Ok(result)
     }
 }
 
@@ -250,6 +257,21 @@ mod tests {
         let names: Vec<&str> =
             r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, tools::NAMES);
+    }
+
+    #[test]
+    fn the_readme_documents_every_tool() {
+        let readme = include_str!("../../../../README.md");
+        for name in tools::NAMES {
+            assert!(readme.contains(&format!("| `{name}` |")), "README.md has no table row for {name}");
+        }
+    }
+
+    #[test]
+    fn the_settings_page_lists_what_the_server_lists() {
+        let s = tools::summaries();
+        assert_eq!(s.len(), tools::NAMES.len());
+        assert!(s.iter().all(|(n, d)| tools::NAMES.contains(&n.as_str()) && !d.is_empty() && !d.ends_with('.')));
     }
 
     #[tokio::test]

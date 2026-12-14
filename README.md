@@ -619,6 +619,10 @@ Give the full path to `sontara` as the command if it is not on your PATH.
 | `get_movers` | Today's top US gainers and losers |
 | `get_congress_trades` | Trades by members of Congress, filtered by ticker, member, buy or sell, and days back |
 | `get_portfolio` | Your watchlist and holdings with live prices, cost, value and profit |
+| `search_symbol` | Finds the ticker for a company, fund, coin, currency or metal name, so an assistant never has to guess one |
+| `get_supply_chain` | A company's suppliers and customers: what flows, how critical, how sure Sontara is, the source, and the chain several steps out (`deep` also reads its annual report) |
+| `get_member_profile` | One member of Congress in depth: dollars bought and sold, what they probably hold, late filings and recent trades |
+| `get_trump_trades` | President Trump's OGE 278-T stock trades, with totals and the stocks he trades most |
 
 Keys saved with the `keys` command (Alpaca, Finnhub) are used when present, and
 `SONTARA_SEC_CONTACT` sets the email the SEC asks for; everything also works

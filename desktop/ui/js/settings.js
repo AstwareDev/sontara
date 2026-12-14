@@ -56,23 +56,11 @@ const PAGES = [
 // (`sontara`) is the program that speaks MCP; the assistant starts it itself.
 const MCP_CLAUDE_CODE = "claude mcp add sontara -- sontara mcp";
 const MCP_JSON = JSON.stringify({ mcpServers: { sontara: { command: "sontara", args: ["mcp"] } } }, null, 2);
-const MCP_TOOLS = [
-  ["get_quote", "Live prices for up to 20 stocks, coins, currency pairs or metals"],
-  ["get_chart_data", "Candles over 1 day to 5 years"],
-  ["analyze_chart", "Every chart theory, Graham's value, the last 40 candles"],
-  ["get_news", "Recent headlines for a ticker"],
-  ["get_company", "Profile, sales, profit, cash, ratings"],
-  ["get_graham_value", "Graham's value with every input shown"],
-  ["get_macro", "Growth, inflation, jobs by country"],
-  ["get_oil", "Fuel cover, reserves, stocks"],
-  ["get_movers", "Today's biggest gainers and losers"],
-  ["get_congress_trades", "Trades by members of Congress"],
-  ["get_portfolio", "Your watchlist and holdings, live"],
-];
 
 export async function openSettings(firstRun = false, page = null) {
   if (document.querySelector(".overlay")) return;
   const keys = await call("keys").catch(() => []);
+  const tools = await call("mcp_tools").catch(() => []);
   const byKey = Object.fromEntries(keys.map((k) => [k.key, k]));
   const problems = [...new Set(keys.map((k) => k.error).filter(Boolean))];
 
@@ -112,7 +100,7 @@ export async function openSettings(firstRun = false, page = null) {
     data: `<h3>Market data</h3>
       <p class="sx-lead">Crypto prices work right away. Add these two free accounts for live US stocks, news and company numbers. It takes about five minutes.</p>
       ${PROVIDERS.map(card).join("")}`,
-    mcp: mcpPage(),
+    mcp: mcpPage(tools),
     sec: `<h3>SEC filings</h3>
       <p class="sx-lead">Company filings come straight from the SEC, which asks every program that reads them to say who is asking. There is no account and no key.</p>
       <section class="sx-card"><div class="sx-body">
@@ -216,7 +204,7 @@ export async function openSettings(firstRun = false, page = null) {
 }
 
 
-function mcpPage() {
+function mcpPage(tools) {
   const block = (id, text) => `<div class="sx-code"><pre id="${id}">${fmt.esc(text)}</pre>
     <button class="btn" type="button" data-copy="${id}">Copy</button></div>`;
   return `<h3>AI assistants</h3>
@@ -228,6 +216,6 @@ function mcpPage() {
     </div></section>
     <section class="sx-card"><div class="sx-body">
       <div class="sx-field"><label><span>What it can do</span></label></div>
-      <ul class="sx-tools">${MCP_TOOLS.map(([n, d]) => `<li><code>${n}</code><span class="dim">${fmt.esc(d)}</span></li>`).join("")}</ul>
+      <ul class="sx-tools">${tools.map(([n, d]) => `<li><code>${n}</code><span class="dim">${fmt.esc(d)}</span></li>`).join("")}</ul>
     </div></section>`;
 }

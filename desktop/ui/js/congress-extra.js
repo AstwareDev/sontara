@@ -54,7 +54,7 @@ const tickerOf = (s) => {
 // His own filer id, or his exact name under a president's office: not "Donald Trump Jr".
 const isTrump = (t) =>
   t.filer_id === "oge_donald_trump" ||
-  (/^donald\s+(j\.?\s+)?trump$/i.test(clean(t.filer_name)) && /president/i.test(t.office || ""));
+  (/^donald\s+(j\.?\s+)?trump$/i.test(clean(t.filer_name)) && /^\s*president/i.test(t.office || ""));
 
 function fromKadoa(t) {
   if (!t || typeof t !== "object" || t.id == null) return null; // a row with no id cannot be kept

@@ -257,6 +257,8 @@ export const demo = {
       case "watch_add_many": watchlist = [...watchlist, ...a.symbols.map((s) => s.toUpperCase()).filter((s) => !watchlist.includes(s))]; return watchlist;
       case "watch_remove_many": watchlist = watchlist.filter((s) => !a.symbols.includes(s)); return watchlist;
       case "watch_move": { const l = watchlist.filter((s) => s !== a.symbol); l.splice(a.to, 0, a.symbol); watchlist = l; return watchlist; }
+      case "mcp_tools":
+        return [["get_quote", "Latest price, previous close and change today for up to 20 tickers"], ["analyze_chart", "A technical read of one ticker's daily chart"], ["search_symbol", "Finds tickers from a company, coin, currency or metal name"], ["get_supply_chain", "A company's suppliers and customers"]];
       case "keys":
         return [
           { key: "AlpacaId", label: "Alpaca Key ID", hint: "app.alpaca.markets, Paper Trading, API Keys panel", masked: "PK3F…Q2XA", origin: "keyring", error: null },
