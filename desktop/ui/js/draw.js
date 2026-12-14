@@ -371,7 +371,7 @@ export class Drawings {
     const sel = this.get(this.sel);
     if (sel && !sel.lock) {
       const g = this.geom(sel);
-      const h = g.handles.findIndex((q) => Math.hypot(q.x - x, q.y - y) <= 8);
+      const h = g.noHandleDrag ? -1 : g.handles.findIndex((q) => Math.hypot(q.x - x, q.y - y) <= 8);
       if (h >= 0) {
         this.snapshot();
         this.drag = { kind: "handle", id: sel.id, h };

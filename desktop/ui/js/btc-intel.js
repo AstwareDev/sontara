@@ -71,7 +71,13 @@ async function pages(addr, max = 3) {
   const out = [];
   let last = "";
   for (let i = 0; i < max; i++) {
-    const part = await get(`${MS}/address/${addr}/txs${last ? "/chain/" + last : ""}`);
+    let part;
+    try {
+      part = await get(`${MS}/address/${addr}/txs${last ? "/chain/" + last : ""}`);
+    } catch (e) {
+      if (!out.length) throw e;
+      return { txs: out, complete: false }; // keep what was read
+    }
     out.push(...part);
     if (part.length < 25) return { txs: out, complete: true };
     last = part[part.length - 1].txid;
@@ -144,9 +150,11 @@ export async function investigate(addr, onStep = () => {}) {
     }
     if (got) {
       recvs++;
+      // What each sender paid to this address: its share of the inputs.
+      const totalIn = ins.reduce((a, v) => a + (v.prevout?.value || 0), 0) || 1;
       for (const v of ins) {
         const a = v.prevout?.scriptpubkey_address;
-        if (a && a !== addr) bump(cp, a, "in", v.prevout.value);
+        if (a && a !== addr) bump(cp, a, "in", (got * (v.prevout?.value || 0)) / totalIn);
       }
     }
   }
@@ -223,9 +231,9 @@ export async function investigate(addr, onStep = () => {}) {
     score.exchange += 45;
     ev.push({ w: 2, t: `${cs.tx_count.toLocaleString("en-US")} transactions on one address: far beyond personal use.` });
   }
-  if (balance >= 100 && (!lastSend || years(lastSend) > 2) && sends <= 3) {
+  if (balance >= 100 && (lastSend ? years(lastSend) > 2 : complete || cs.tx_count > txs.length) && sends <= 3) {
     score.holder += 60;
-    ev.push({ w: 2, t: `Holds ${fmtBtc(balance)} and ${lastSend ? "has not spent since " + new Date(lastSend).getFullYear() : "has never spent"}: a long-term holder or cold storage.` });
+    ev.push({ w: 2, t: `Holds ${fmtBtc(balance)} and ${lastSend ? "has not spent since " + new Date(lastSend).getFullYear() : complete ? "has never spent" : "did not spend in the " + txs.length + " latest transactions"}: a long-term holder or cold storage.` });
   }
   if (type.name.startsWith("Script hash") && balance >= 1000) {
     score.custody += 40;

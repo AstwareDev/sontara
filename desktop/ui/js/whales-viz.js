@@ -7,7 +7,7 @@ import { esc } from "./format.js";
 
 const money = (v) => {
   const a = Math.abs(v);
-  const [n, u] = a >= 1e9 ? [a / 1e9, "b"] : a >= 1e6 ? [a / 1e6, "m"] : a >= 1e3 ? [a / 1e3, "k"] : [a, ""];
+  const [n, u] = a >= 999.5e6 ? [a / 1e9, "b"] : a >= 999.5e3 ? [a / 1e6, "m"] : a >= 1e3 ? [a / 1e3, "k"] : [a, ""];
   return `$${n >= 100 || !u ? n.toFixed(0) : n.toFixed(1)}${u}`;
 };
 

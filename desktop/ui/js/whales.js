@@ -287,16 +287,19 @@ export function whales(opts) {
       inv.res = inv.cache.get(addr);
       return paint();
     }
+    const mine = (inv.seq = (inv.seq || 0) + 1);
     inv.busy = true;
     inv.step = "Starting";
     inv.res = null;
     paint();
     try {
-      const r = await investigate(addr, (t) => { inv.step = t; if (page === "investigate") paintInvestigate(); });
+      const r = await investigate(addr, (t) => { if (mine === inv.seq) { inv.step = t; if (page === "investigate") paintInvestigate(); } });
       inv.cache.set(addr, r);
+      if (mine !== inv.seq) return; // a newer lookup took over
       inv.res = r;
       localStorage.setItem("sontara.whales.invs", JSON.stringify([addr, ...recent().filter((x) => x !== addr)].slice(0, 8)));
     } catch (e) {
+      if (mine !== inv.seq) return;
       inv.err = String(e?.message ?? e);
     }
     inv.busy = false;
