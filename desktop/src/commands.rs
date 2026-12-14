@@ -98,6 +98,12 @@ fn crypto_names() -> Vec<(String, &'static str)> {
     sontara_core::names::COINS.into_iter().filter_map(|c| crypto::name(c).map(|n| (c.to_string(), n))).collect()
 }
 
+/// The tools `sontara mcp` offers an AI assistant: name and one line each.
+#[tauri::command]
+pub fn mcp_tools() -> Vec<(String, String)> {
+    sontara_core::mcp::tools::summaries()
+}
+
 /// What this window shows. The hub follows the union of all windows.
 #[tauri::command]
 pub fn set_wants(window: Window, shared: State<'_, Shared>, mut wants: Wants) {

@@ -18,8 +18,10 @@
 //! other sources (House Clerk and Senate eFD pages, Stockcircle, Quiver's
 //! paid API) are not read here.
 
+mod people;
 mod sample;
 
+pub use people::{Archive, Holding, Member, TRUMP, fetch_archive, find_member, holdings};
 pub use sample::sample;
 
 use serde::Serialize;
@@ -55,7 +57,7 @@ impl Kind {
         }
     }
 
-    fn parse(raw: &str) -> Option<Kind> {
+    pub(super) fn parse(raw: &str) -> Option<Kind> {
         let t = raw.trim().to_lowercase();
         let base = t.split('(').next().unwrap_or("").trim();
         if base == "p" || base.starts_with("purchase") || base.starts_with("buy") {
@@ -125,16 +127,18 @@ impl Trade {
 /// A dollar figure in a few characters: "$15k", "$2.5m".
 pub fn money(v: f64) -> String {
     let a = v.abs();
-    let (n, unit) = if a >= 1e9 {
+    // Just under a unit rounds up to it: $999,900 is $1.0m, never $1000k.
+    let (n, unit) = if a >= 999.5e6 {
         (a / 1e9, "b")
-    } else if a >= 1e6 {
+    } else if a >= 999.5e3 {
         (a / 1e6, "m")
-    } else if a >= 1e3 {
+    } else if a >= 999.5 {
         (a / 1e3, "k")
     } else {
         (a, "")
     };
-    let s = if n >= 100.0 || n.fract() < 0.05 || unit.is_empty() { format!("{n:.0}") } else { format!("{n:.1}") };
+    let whole = unit.is_empty() || n >= 99.95 || (n >= 1.0 && (n - n.round()).abs() < 0.05);
+    let s = if whole { format!("{n:.0}") } else { format!("{n:.1}") };
     format!("${s}{unit}")
 }
 
@@ -609,5 +613,15 @@ mod tests {
         assert_eq!(money(15_000.0), "$15k");
         assert_eq!(money(2_500_000.0), "$2.5m");
         assert_eq!(money(950.0), "$950");
+    }
+
+    #[test]
+    fn money_never_prints_a_thousand_of_a_unit() {
+        assert_eq!(money(999_900.0), "$1.0m");
+        assert_eq!(money(999_499.0), "$999k");
+        assert_eq!(money(999_600_000.0), "$1.0b");
+        assert_eq!(money(99_970.0), "$100k");
+        assert_eq!(money(1_000_000.0), "$1m");
+        assert_eq!(money(999.7), "$1.0k");
     }
 }

@@ -26,11 +26,34 @@ static ECON: Mutex<Option<(Instant, econ::Report)>> = Mutex::new(None);
 static OIL: Mutex<Option<(Instant, oil::Report)>> = Mutex::new(None);
 static CONGRESS: Mutex<Option<(Instant, congress::Report)>> = Mutex::new(None);
 
+mod lookup;
+mod politics;
+
+/// What a tool answers: the text an assistant reads, and the same facts as
+/// structured data for clients that can use it (`structuredContent`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub data: Option<Value>,
+}
+
+impl Answer {
+    pub fn new(text: impl Into<String>, data: Value) -> Self {
+        Self { text: text.into(), data: Some(data) }
+    }
+}
+
+impl From<String> for Answer {
+    fn from(text: String) -> Self {
+        Self { text, data: None }
+    }
+}
+
 /// How many symbols one `get_quote` call may ask for.
 const MAX_SYMBOLS: usize = 20;
 
 /// The names of every tool, in the order they are listed.
-pub const NAMES: [&str; 11] = [
+pub const NAMES: &[&str] = &[
     "get_quote",
     "get_chart_data",
     "analyze_chart",
@@ -42,6 +65,10 @@ pub const NAMES: [&str; 11] = [
     "get_movers",
     "get_congress_trades",
     "get_portfolio",
+    "search_symbol",
+    "get_supply_chain",
+    "get_member_profile",
+    "get_trump_trades",
 ];
 
 fn tool(name: &str, title: &str, about: &str, props: Value, required: &[&str]) -> Value {
@@ -70,7 +97,7 @@ pub fn definitions() -> Vec<Value> {
     let symbol = json!({"type": "string", "description": "Ticker, e.g. AAPL, NVDA, BTC, ETH; a currency pair such as EURUSD or USDJPY; or a metal: XAU (gold), XAG (silver), XPT (platinum), XPD (palladium), HG=F (copper).", "minLength": 1, "maxLength": 16});
     let range = json!({"type": "string", "enum": ["1d", "5d", "1m", "6m", "1y", "5y"], "default": "6m",
         "description": "How far back: 1 day, 5 days, 1 month, 6 months, 1 year or 5 years."});
-    vec![
+    let mut list = vec![
         tool(
             "get_quote",
             "Live quotes",
@@ -134,7 +161,7 @@ It states what the chart shows and does not predict. Start here for any analysis
         tool(
             "get_congress_trades",
             "Congress trades",
-            "Stock trades reported by members of the US Congress (and, when the source has them, the President), newest first. Filter by ticker, member name, buy or sell, and how many days back.",
+            "Stock trades reported by members of the US Congress, newest first (the latest page of filings). Filter by ticker, member name, buy or sell, and how many days back. For one member's profile use get_member_profile; for the President use get_trump_trades.",
             json!({
                 "ticker": {"type": "string", "description": "Only this stock, e.g. NVDA."},
                 "member": {"type": "string", "description": "Part of a member's name, e.g. \"Pelosi\"."},
@@ -151,7 +178,23 @@ It states what the chart shows and does not predict. Start here for any analysis
             json!({}),
             &[],
         ),
-    ]
+    ];
+    list.extend(lookup::definitions());
+    list.extend(politics::definitions());
+    list
+}
+
+/// Each tool's name and a one-line description, for apps that list what the
+/// server can do (the desktop Settings page).
+pub fn summaries() -> Vec<(String, String)> {
+    definitions()
+        .iter()
+        .map(|d| {
+            let about = d["description"].as_str().unwrap_or_default();
+            let first = about.split_once(". ").map_or(about, |(a, _)| a).trim_end_matches('.');
+            (d["name"].as_str().unwrap_or_default().to_string(), first.to_string())
+        })
+        .collect()
 }
 
 /// Whether `s` can be a ticker: letters, digits and `.-^=`, at most 16.
@@ -250,19 +293,23 @@ impl Env {
 
     /// Runs tool `name`. The text is what the assistant reads; an error is
     /// a sentence the assistant can act on.
-    pub async fn run(&self, name: &str, a: &Value) -> Result<String, String> {
+    pub async fn run(&self, name: &str, a: &Value) -> Result<Answer, String> {
         match name {
-            "get_quote" => self.quote(a).await,
-            "get_chart_data" => self.chart_data(a).await,
-            "analyze_chart" => self.analyze(a).await,
-            "get_news" => self.news(a).await,
-            "get_company" => self.company(a).await,
-            "get_graham_value" => self.graham_value(a).await,
-            "get_macro" => self.macro_data(a).await,
-            "get_oil" => self.oil().await,
-            "get_movers" => self.movers().await,
-            "get_congress_trades" => self.congress(a).await,
-            "get_portfolio" => self.portfolio().await,
+            "get_quote" => self.quote(a).await.map(Answer::from),
+            "get_chart_data" => self.chart_data(a).await.map(Answer::from),
+            "analyze_chart" => self.analyze(a).await.map(Answer::from),
+            "get_news" => self.news(a).await.map(Answer::from),
+            "get_company" => self.company(a).await.map(Answer::from),
+            "get_graham_value" => self.graham_value(a).await.map(Answer::from),
+            "get_macro" => self.macro_data(a).await.map(Answer::from),
+            "get_oil" => self.oil().await.map(Answer::from),
+            "get_movers" => self.movers().await.map(Answer::from),
+            "get_congress_trades" => self.congress(a).await.map(Answer::from),
+            "get_portfolio" => self.portfolio().await.map(Answer::from),
+            "search_symbol" => self.search_symbol(a).await,
+            "get_supply_chain" => self.supply_chain(a).await,
+            "get_member_profile" => self.member_profile(a).await,
+            "get_trump_trades" => self.trump_trades(a).await,
             other => Err(format!("there is no tool called {other}")),
         }
     }
@@ -985,7 +1032,7 @@ mod tests {
         let defs = definitions();
         assert_eq!(defs.len(), NAMES.len());
         for (d, name) in defs.iter().zip(NAMES) {
-            assert_eq!(d["name"], name);
+            assert_eq!(d["name"], *name);
             assert!(!d["description"].as_str().unwrap().is_empty());
             assert_eq!(d["inputSchema"]["type"], "object");
             assert_eq!(d["annotations"]["readOnlyHint"], true);
