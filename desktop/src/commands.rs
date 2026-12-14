@@ -520,7 +520,14 @@ pub fn search(shared: State<'_, Shared>, query: String) -> Vec<Hit> {
 /// Reads one of the data sources the Whales view uses (see
 /// `sontara_core::data::proxy` for the hosts that are allowed).
 #[tauri::command]
-pub async fn whales_fetch(shared: State<'_, Shared>, url: String, body: Option<String>, _trim: Option<u32>) -> Res<String> {
+pub async fn whales_fetch(
+    shared: State<'_, Shared>,
+    url: String,
+    body: Option<String>,
+    trim: Option<u32>,
+) -> Res<String> {
+    // The page trims the leaderboard itself; the argument is only accepted.
+    let _ = trim;
     sontara_core::data::proxy::fetch(&shared.client, &url, body.as_deref()).await
 }
 

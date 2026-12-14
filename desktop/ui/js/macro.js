@@ -24,8 +24,8 @@ import { extraNations, mergeNations } from "./macro-extra.js";
 
 const esc = fmt.esc;
 const GAUGES = ["growth", "inflation", "jobs", "income", "debt", "balance"];
-const PAGES = [...GAUGES, "europe", "armenia"];
-const NAME = { growth: "Growth", inflation: "Prices", jobs: "Jobs", income: "Income", debt: "Debt", balance: "Balance", europe: "Europe", armenia: "Armenia" };
+const PAGES = [...GAUGES, "compare", "europe", "armenia"];
+const NAME = { growth: "Growth", inflation: "Prices", jobs: "Jobs", income: "Income", debt: "Debt", balance: "Balance", compare: "Compare", europe: "Europe", armenia: "Armenia" };
 const LONG = { growth: "Growth", inflation: "Inflation", jobs: "Unemployment", income: "Income per person", debt: "Public debt", balance: "Current account" };
 const UNIT = { growth: "%", inflation: "%", jobs: "%", income: "US$", debt: "% of GDP", balance: "% of GDP" };
 const ABOUT = {
@@ -35,6 +35,7 @@ const ABOUT = {
   income: "What the economy produces per person, in current US dollars.",
   debt: "What the central government owes, as a share of a year's output.",
   balance: "What a country earns from the world minus what it pays out. Below zero, it borrows from abroad.",
+  compare: "Put two figures side by side: every country is a dot. Or see all six figures for every country in one grid.",
   europe: "How much more consumer prices cost than a year ago, in every European country (Eurostat HICP).",
   armenia: "Monthly prices and activity from Armstat, and the World Bank's yearly figures beside Armenia's neighbours.",
 };
@@ -153,11 +154,12 @@ const place = (r, code) => r.places.find((p) => p.code === code);
 const latest = (r, g, code) => last(getSeries(nation(r, code), g))?.value ?? null;
 
 function ranked(r, page) {
+  if (page === "compare") page = "income";
   if (page === "europe") return r.places.filter((p) => last(p.series)).sort((a, b) => last(b.series).value - last(a.series).value || a.code.localeCompare(b.code)).map((p) => p.code);
   if (page === "armenia") return NEIGHBOURS.filter((c) => nation(r, c));
   return r.nations.filter((n) => getSeries(n, page)).sort((a, b) => latest(r, page, b.code) - latest(r, page, a.code) || a.code.localeCompare(b.code)).map((n) => n.code);
 }
-const figureOf = (r, page, code) => (page === "europe" ? last(place(r, code)?.series)?.value ?? null : latest(r, page, code));
+const figureOf = (r, page, code) => ((page = page === "compare" ? "income" : page), page === "europe" ? last(place(r, code)?.series)?.value ?? null : latest(r, page, code));
 const spreadOf = (r, page) => ranked(r, page).map((c) => figureOf(r, page, c)).filter((v) => v != null);
 const seriesOf = (r, page, code) => (page === "europe" ? place(r, code)?.series : getSeries(nation(r, code), page));
 const nameOf = (r, code) => nation(r, code)?.name || place(r, code)?.name || world?.find((s) => s.code === code)?.name || code;
@@ -284,7 +286,10 @@ export function macro(opts) {
     const picked = chosen[page];
     picks.set(page, picked);
     paintHead(head, r, page);
-    if (page === "armenia") {
+    if (page === "compare") {
+      mapBox.style.display = "none";
+      paintCompare(list, r, picked, pick, () => paint(false));
+    } else if (page === "armenia") {
       mapBox.style.display = "none";
       paintArmenia(list, r, picked, pick);
     } else {
@@ -423,6 +428,126 @@ function paintSide(side, r, page, picked, setPage) {
   }
   side.innerHTML = html;
   side.querySelectorAll(".mac-g").forEach((b) => (b.onclick = () => setPage(b.dataset.g)));
+}
+
+
+// --------------------------------------------------------------- compare
+
+const cmp = {
+  mode: localStorage.getItem("sontara.macro.cmp") || "scatter",
+  x: localStorage.getItem("sontara.macro.cmp.x") || "income",
+  y: localStorage.getItem("sontara.macro.cmp.y") || "growth",
+  sort: localStorage.getItem("sontara.macro.cmp.sort") || "income",
+};
+const saveCmp = () => {
+  localStorage.setItem("sontara.macro.cmp", cmp.mode);
+  localStorage.setItem("sontara.macro.cmp.x", cmp.x);
+  localStorage.setItem("sontara.macro.cmp.y", cmp.y);
+  localStorage.setItem("sontara.macro.cmp.sort", cmp.sort);
+};
+
+function paintCompare(host, r, picked, pick, again) {
+  const sel = (id, v) => `<select class="mac-sel" data-id="${id}">${GAUGES.map((g) => `<option value="${g}"${g === v ? " selected" : ""}>${LONG[g]}</option>`).join("")}</select>`;
+  const bar = `<div class="mac-cbar"><span class="wh-seg"><button data-m="scatter" class="${cmp.mode === "scatter" ? "on" : ""}">Scatter</button><button data-m="heat" class="${cmp.mode === "heat" ? "on" : ""}">Heatmap</button></span>
+    ${cmp.mode === "scatter" ? `<span class="dim">vertical</span>${sel("y", cmp.y)}<span class="dim">horizontal</span>${sel("x", cmp.x)}<span class="dim mac-cnote"></span>` : `<span class="dim">Colour shows how each country ranks among all of them on that figure. Click a heading to sort.</span>`}</div>`;
+  host.innerHTML = bar + `<div class="mac-cbody"></div>`;
+  const body = host.querySelector(".mac-cbody");
+  host.querySelectorAll(".wh-seg button").forEach((b) => (b.onclick = () => { cmp.mode = b.dataset.m; saveCmp(); again(); }));
+  host.querySelectorAll(".mac-sel").forEach((s) => (s.onchange = () => { cmp[s.dataset.id] = s.value; saveCmp(); again(); }));
+  if (cmp.mode === "heat") return paintHeat(body, r, picked, pick, again);
+
+  const rows = r.nations.map((n) => ({ code: n.code, name: n.name, x: latest(r, cmp.x, n.code), y: latest(r, cmp.y, n.code) })).filter((d) => d.x != null && d.y != null);
+  const W = Math.max(480, host.clientWidth - 28);
+  const H = Math.max(300, (host.clientHeight || 560) - 64);
+  const M = { l: 50, r: 18, t: 14, b: 38 };
+  const logX = cmp.x === "income";
+  const logY = cmp.y === "income";
+  const tf = (v, lg) => (lg ? Math.log10(Math.max(v, 1)) : v);
+  const xs = rows.map((d) => tf(d.x, logX));
+  const ys = rows.map((d) => tf(d.y, logY));
+  const ext = (a) => {
+    const lo = Math.min(...a);
+    const hi = Math.max(...a);
+    const pad = (hi - lo) * 0.06 || 1;
+    return [lo - pad, hi + pad];
+  };
+  if (!rows.length) { body.innerHTML = `<div class="dim" style="padding:30px">No country has both figures.</div>`; return; }
+  const [x0, x1] = ext(xs);
+  const [y0, y1] = ext(ys);
+  const X = (v) => M.l + ((tf(v, logX) - x0) / (x1 - x0)) * (W - M.l - M.r);
+  const Y = (v) => H - M.b - ((tf(v, logY) - y0) / (y1 - y0)) * (H - M.t - M.b);
+  const mx = median(rows.map((d) => d.x));
+  const my = median(rows.map((d) => d.y));
+  const ticks = (lo, hi, lg, unit) => {
+    if (lg) { const out = []; for (let e = Math.ceil(lo); e <= Math.floor(hi); e++) out.push(Math.pow(10, e)); return out; }
+    const span = hi - lo;
+    const step = [1, 2, 5, 10, 20, 50].find((s) => span / s <= 7) || 100;
+    const out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v);
+    return out;
+  };
+  const fmtT = (v, g) => (g === "income" ? (v >= 1000 ? `$${v / 1000}k` : `$${v}`) : `${v}%`);
+  const gx = ticks(x0, x1, logX).map((v) => { const px = M.l + ((tf(v, logX) - x0) / (x1 - x0)) * (W - M.l - M.r); return `<line x1="${px}" x2="${px}" y1="${M.t}" y2="${H - M.b}" class="sc-g"/><text x="${px}" y="${H - M.b + 16}" text-anchor="middle" class="sc-t">${fmtT(v, cmp.x)}</text>`; }).join("");
+  const gy = ticks(y0, y1, logY).map((v) => { const py = H - M.b - ((tf(v, logY) - y0) / (y1 - y0)) * (H - M.t - M.b); return `<line y1="${py}" y2="${py}" x1="${M.l}" x2="${W - M.r}" class="sc-g"/><text x="${M.l - 8}" y="${py + 3.5}" text-anchor="end" class="sc-t">${fmtT(v, cmp.y)}</text>`; }).join("");
+  // Dots: coloured by the vertical figure's own good/bad scale.
+  const yAll = rows.map((d) => d.y);
+  const dots = rows.map((d) => {
+    const on = d.code === picked;
+    const col = tone(cmp.y, d.y, yAll);
+    return `<g class="sc-d${on ? " on" : ""}" data-code="${d.code}"><circle cx="${X(d.x).toFixed(1)}" cy="${Y(d.y).toFixed(1)}" r="${on ? 8 : 5.2}" fill="${col}" fill-opacity="${on ? 1 : 0.72}" stroke="${on ? "#fff" : col}" stroke-width="${on ? 2 : 1}"/><title>${esc(d.name)}: ${show(d.x, UNIT[cmp.x] === "US$" ? "US$" : "%")} · ${show(d.y, UNIT[cmp.y] === "US$" ? "US$" : "%")}</title></g>`;
+  }).join("");
+  // Name the ones that stand out, and the picked one.
+  const byDist = [...rows].sort((a, b) => Math.hypot((X(b.x) - X(mx)) / W, (Y(b.y) - Y(my)) / H) - Math.hypot((X(a.x) - X(mx)) / W, (Y(a.y) - Y(my)) / H));
+  const named = new Set([...byDist.slice(0, 11).map((d) => d.code), picked]);
+  const taken = [];
+  const labels = rows.filter((d) => named.has(d.code)).map((d) => {
+    const lx = X(d.x) + 9;
+    const ly = Y(d.y) + 3.5;
+    if (d.code !== picked && taken.some(([a, b]) => Math.abs(a - lx) < 70 && Math.abs(b - ly) < 12)) return "";
+    taken.push([lx, ly]);
+    return `<text x="${Math.min(lx, W - M.r - 70)}" y="${ly}" class="sc-n${d.code === picked ? " on" : ""}">${esc(d.name)}</text>`;
+  }).join("");
+  body.innerHTML = `<svg class="mac-scatter" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+    ${gx}${gy}<line x1="${X(mx)}" x2="${X(mx)}" y1="${M.t}" y2="${H - M.b}" class="sc-m"/><line y1="${Y(my)}" y2="${Y(my)}" x1="${M.l}" x2="${W - M.r}" class="sc-m"/>
+    <text x="${W - M.r - 4}" y="${Y(my) - 6}" text-anchor="end" class="sc-t">median ${show(my, UNIT[cmp.y] === "US$" ? "US$" : "%")}</text>
+    <text x="${(M.l + W - M.r) / 2}" y="${H - 4}" text-anchor="middle" class="sc-ax">${esc(LONG[cmp.x])}${logX ? " (log scale)" : ""}</text>
+    <text transform="translate(12 ${(M.t + H - M.b) / 2}) rotate(-90)" text-anchor="middle" class="sc-ax">${esc(LONG[cmp.y])}${logY ? " (log scale)" : ""}</text>
+    ${dots}${labels}</svg>`;
+  const note = host.querySelector(".mac-cnote");
+  if (note) note.textContent = `${rows.length} countries`;
+  body.querySelectorAll(".sc-d").forEach((g) => (g.onclick = () => pick(g.dataset.code)));
+}
+
+function paintHeat(body, r, picked, pick, again) {
+  const cols = GAUGES;
+  const nat = r.nations.filter((n) => cols.filter((g) => getSeries(n, g)).length >= 4);
+  const spreads = Object.fromEntries(cols.map((g) => [g, spreadOf(r, g)]));
+  const val = (n, g) => last(getSeries(n, g))?.value ?? null;
+  const dir = { jobs: 1, debt: 1, inflation: 1 };
+  const sorted = nat.slice().sort((a, b) => {
+    const A = val(a, cmp.sort);
+    const B = val(b, cmp.sort);
+    return (B ?? -Infinity) - (A ?? -Infinity) || a.name.localeCompare(b.name);
+  }).slice(0, 70);
+  const head = `<div class="mac-hrow head"><span>Country</span>${cols.map((g) => `<button class="mac-hh${g === cmp.sort ? " on" : ""}" data-g="${g}">${LONG[g]}${g === cmp.sort ? " ↓" : ""}</button>`).join("")}</div>`;
+  body.innerHTML = `<div class="mac-heat">${head}${sorted.map((n) => `<div class="mac-hrow${n.code === picked ? " on" : ""}" data-code="${n.code}"><span class="mac-name">${flag(n.code)}${esc(n.name)}</span>${cols.map((g) => {
+    const v = val(n, g);
+    if (v == null) return `<span class="mac-hc empty">–</span>`;
+    const c = tone(g, v, spreads[g]);
+    return `<span class="mac-hc num" style="background:${hexA(c, 0.34)};color:${c}">${show(v, UNIT[g] === "US$" ? "US$" : "%")}</span>`;
+  }).join("")}</div>`).join("")}</div>`;
+  void dir;
+  body.querySelectorAll(".mac-hh").forEach((b) => (b.onclick = () => { cmp.sort = b.dataset.g; saveCmp(); again(); }));
+  body.querySelectorAll(".mac-hrow[data-code]").forEach((row) => (row.onclick = () => pick(row.dataset.code)));
+}
+
+/** "#rrggbb" or "rgb(...)" with an alpha. */
+function hexA(c, a) {
+  if (c.startsWith("#")) {
+    const n = parseInt(c.slice(1), 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  }
+  return c.replace(/^rgb\(/, "rgba(").replace(/\)$/, `, ${a})`);
 }
 
 // --------------------------------------------------------------- Armenia
