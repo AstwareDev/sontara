@@ -158,7 +158,66 @@ pub fn rsi(candles: &[Candle]) -> Option<f64> {
         gain = (gain * (RSI_LEN - 1) as f64 + d.max(0.0)) / RSI_LEN as f64;
         loss = (loss * (RSI_LEN - 1) as f64 + (-d).max(0.0)) / RSI_LEN as f64;
     }
-    Some(if loss == 0.0 { 100.0 } else { 100.0 - 100.0 / (1.0 + gain / loss) })
+    Some(rsi_value(gain, loss))
+}
+
+/// RSI from the average gain and loss: 100 when it only rose, 50 when nothing moved at all.
+fn rsi_value(gain: f64, loss: f64) -> f64 {
+    if loss == 0.0 { if gain == 0.0 { 50.0 } else { 100.0 } } else { 100.0 - 100.0 / (1.0 + gain / loss) }
+}
+
+/// Wilder's RSI at every bar (None until `n` bars have passed).
+pub fn rsi_series(candles: &[Candle], n: usize) -> Vec<Option<f64>> {
+    let mut out = vec![None; candles.len()];
+    if n == 0 || candles.len() <= n {
+        return out;
+    }
+    let change = |i: usize| candles[i].c - candles[i - 1].c;
+    let (mut gain, mut loss) =
+        (1..=n).fold((0.0, 0.0), |(g, l), i| (g + change(i).max(0.0), l + (-change(i)).max(0.0)));
+    gain /= n as f64;
+    loss /= n as f64;
+    out[n] = Some(rsi_value(gain, loss));
+    for (i, slot) in out.iter_mut().enumerate().skip(n + 1) {
+        gain = (gain * (n - 1) as f64 + change(i).max(0.0)) / n as f64;
+        loss = (loss * (n - 1) as f64 + (-change(i)).max(0.0)) / n as f64;
+        *slot = Some(rsi_value(gain, loss));
+    }
+    out
+}
+
+/// The exponential moving average of the closes at every bar, as the chart draws it
+/// (seeded with the first close; None for the first `n - 1` bars).
+pub fn ema(candles: &[Candle], n: usize) -> Vec<Option<f64>> {
+    let k = 2.0 / (n as f64 + 1.0);
+    let mut e: Option<f64> = None;
+    candles
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let v = e.map_or(c.c, |p| c.c * k + p * (1.0 - k));
+            e = Some(v);
+            (i + 1 >= n).then_some(v)
+        })
+        .collect()
+}
+
+/// The volume-weighted average price, starting over each (UTC) day: the usual
+/// intraday VWAP. None until a bar with volume has traded that day.
+pub fn vwap(candles: &[Candle]) -> Vec<Option<f64>> {
+    let (mut day, mut pv, mut v) = (i64::MIN, 0.0, 0.0);
+    candles
+        .iter()
+        .map(|c| {
+            if c.t.div_euclid(86_400) != day {
+                day = c.t.div_euclid(86_400);
+                (pv, v) = (0.0, 0.0);
+            }
+            pv += (c.h + c.l + c.c) / 3.0 * c.v;
+            v += c.v;
+            (v > 0.0).then(|| pv / v)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -656,6 +715,46 @@ mod tests {
         let down: Vec<f64> = (0..30).map(|i| 100.0 - i as f64).collect();
         assert!(rsi(&closes(&down)).unwrap() < 1.0);
         assert_eq!(rsi(&closes(&[1.0, 2.0])), None);
+    }
+
+    #[test]
+    fn rsi_is_fifty_when_nothing_moves() {
+        let flat = closes(&[5.0; 30]);
+        assert_eq!(rsi(&flat), Some(50.0));
+        let s = rsi_series(&flat, 14);
+        assert_eq!(s[13], None);
+        assert_eq!(s[14], Some(50.0));
+        assert_eq!(s[29], Some(50.0));
+    }
+
+    #[test]
+    fn the_rsi_series_ends_where_the_single_value_does() {
+        let wave: Vec<f64> = (0..60).map(|i| 100.0 + (i as f64 * 0.5).sin() * 5.0 + i as f64 * 0.1).collect();
+        let c = closes(&wave);
+        assert_eq!(rsi_series(&c, 14).last().copied().flatten(), rsi(&c));
+    }
+
+    #[test]
+    fn ema_follows_the_closes_and_starts_after_n_bars() {
+        let e = ema(&closes(&[10.0, 10.0, 10.0, 20.0]), 3);
+        assert_eq!(e[0], None);
+        assert_eq!(e[1], None);
+        assert_eq!(e[2], Some(10.0));
+        // k = 0.5: 20 * 0.5 + 10 * 0.5
+        assert_eq!(e[3], Some(15.0));
+    }
+
+    #[test]
+    fn vwap_starts_over_each_day() {
+        let bar = |t: i64, p: f64, v: f64| Candle { t, o: p, h: p, l: p, c: p, v };
+        let day = 86_400;
+        let cs = [bar(0, 10.0, 1.0), bar(3600, 20.0, 3.0), bar(day, 50.0, 2.0), bar(day + 60, 60.0, 0.0)];
+        let w = vwap(&cs);
+        assert_eq!(w[0], Some(10.0));
+        assert_eq!(w[1], Some(17.5));
+        assert_eq!(w[2], Some(50.0));
+        assert_eq!(w[3], Some(50.0));
+        assert_eq!(vwap(&[bar(0, 10.0, 0.0)])[0], None);
     }
 
     #[test]

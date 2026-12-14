@@ -36,8 +36,9 @@ const SHOW = 400; // rows drawn at once on the long trade lists (more as you scr
 
 const money = (v) => {
   const a = Math.abs(v);
-  const [n, u] = a >= 1e9 ? [a / 1e9, "b"] : a >= 1e6 ? [a / 1e6, "m"] : a >= 1e3 ? [a / 1e3, "k"] : [a, ""];
-  const s = n >= 100 || !u || Math.abs(n - Math.round(n)) < 0.05 ? n.toFixed(0) : n.toFixed(1);
+  // Just under a unit rounds up to it: $999,900 is $1.0m, never $1000k.
+  const [n, u] = a >= 999.5e6 ? [a / 1e9, "b"] : a >= 999.5e3 ? [a / 1e6, "m"] : a >= 999.5 ? [a / 1e3, "k"] : [a, ""];
+  const s = n >= 99.95 || !u || (n >= 1 && Math.abs(n - Math.round(n)) < 0.05) ? n.toFixed(0) : n.toFixed(1);
   return `$${s}${u}`;
 };
 const signed = (v) => `${v < 0 ? "−" : "+"}${money(v)}`;

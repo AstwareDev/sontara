@@ -50,6 +50,7 @@ fn run() -> anyhow::Result<()> {
         .invoke_handler(tauri::generate_handler![
             commands::boot,
             commands::mcp_tools,
+            commands::mcp_prompts,
             commands::set_wants,
             commands::chart,
             commands::news,

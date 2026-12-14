@@ -628,10 +628,25 @@ Give the full path to `sontara` as the command if it is not on your PATH.
 | `get_btc_richlist` | The largest Bitcoin addresses, with names where the owner is publicly documented |
 | `get_crypto_treasuries` | Companies and governments holding Bitcoin and Ether, with what they paid and their share of supply |
 | `investigate_btc_address` | Who might own a Bitcoin address: a verdict with confidence, the evidence, counterparties and monthly flow; says when only part of the history was read |
+| `compare_macro` | Two measures across countries (correlation r, slope, the countries furthest from the line, one country placed against it), or a heatmap of all six measures |
+
+Besides tools, the server offers **resources** an assistant can read (a guide to
+the data and its limits, your portfolio, the companies the supply map covers,
+the currencies and metals followed, the macro measures, and
+`sontara://analysis/{symbol}` for any ticker's chart analysis) and **prompts**
+a person can pick in the assistant (analyze a stock, compare stocks, what a
+politician trades, a crypto whale report, a macro snapshot, supply chain
+risks, investigate a Bitcoin address, a morning brief). Every tool also
+returns its facts as structured data (`structuredContent`) next to the text.
 
 Keys saved with the `keys` command (Alpaca, Finnhub) are used when present, and
 `SONTARA_SEC_CONTACT` sets the email the SEC asks for; everything also works
-without them from the free sources. Quotes and charts can be delayed, so an
+without them from the free sources. Two optional environment variables:
+`SONTARA_BLOCKCHAIR_KEY` lifts Blockchair's limit on big transfers and the
+Bitcoin rich list (without it, a blocked address gets a clear message; big
+Ether transfers are then read from a public Ethereum node for the last hour
+or two, and the rich list shows the labelled wallets only), and
+`SONTARA_COINGECKO_KEY` raises CoinGecko's limit for treasuries. Quotes and charts can be delayed, so an
 assistant should say when a figure is not live. Nothing here is investment advice.
 
 ## Oil stocks and reserves

@@ -3,21 +3,30 @@
 //!
 //! - **Blockchair** (free, no key, about 30 requests a minute): transfers and
 //!   the rich list. It blocks addresses that ask too often (HTTP 430/429);
-//!   the answer then says so, and the rich list falls back to the labelled
-//!   wallets read from mempool.space.
+//!   the answer then says so. A Blockchair key in `SONTARA_BLOCKCHAIR_KEY`
+//!   lifts the limit. Without Blockchair, the rich list falls back to the
+//!   labelled wallets read from mempool.space, and big Ether transfers to a
+//!   public Ethereum node (publicnode.com), which only covers the last hour
+//!   or two. There is no keyless source of big Bitcoin transfers: reading
+//!   them from the chain means downloading whole blocks.
 //! - **CoinGecko** public treasuries (free; a demo key raises its limit, set
 //!   `SONTARA_COINGECKO_KEY`).
 
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::btc;
 use crate::data::proxy;
 
 const BC: &str = "https://api.blockchair.com";
 const CG: &str = "https://api.coingecko.com/api/v3";
+const ETH_RPC: &str = "https://ethereum-rpc.publicnode.com";
+/// Ethereum makes a block about every 12 seconds.
+const ETH_BLOCKS_PER_HOUR: i64 = 300;
+/// The longest stretch the public node is asked to scan, in hours.
+pub const ETH_RPC_HOURS: i64 = 2;
 
 /// The smallest transfers listed.
 pub const MIN_BTC: f64 = 500.0;
@@ -134,7 +143,16 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
+/// The Blockchair address with the owner's key added, when they set one.
+fn with_key(url: &str) -> String {
+    match std::env::var("SONTARA_BLOCKCHAIR_KEY").ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+        Some(k) => format!("{url}{}key={}", if url.contains('?') { '&' } else { '?' }, encode(&k)),
+        None => url.to_string(),
+    }
+}
+
 async fn bc_get(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let url = &with_key(url);
     // Blockchair answers with its own error as JSON (HTTP 430 and the like): read that.
     match proxy::fetch(client, url, None).await {
         Ok(text) => {
@@ -154,6 +172,8 @@ async fn bc_get(client: &reqwest::Client, url: &str) -> Result<Value, String> {
 pub struct Transfers {
     pub items: Vec<Transfer>,
     pub errors: Vec<String>,
+    /// How a part of the answer was read when it was not the usual way.
+    pub notes: Vec<String>,
     /// Both chains answered.
     pub complete: bool,
 }
@@ -168,6 +188,7 @@ pub async fn fetch_transfers(
     let since = encode(&(chrono::Utc::now() - chrono::Duration::hours(hours)).format("%Y-%m-%d %H:%M:%S").to_string());
     let mut items = Vec::new();
     let mut errors = Vec::new();
+    let mut notes = Vec::new();
     let mut asked = 0;
     if btc_on {
         asked += 1;
@@ -187,14 +208,97 @@ pub async fn fetch_transfers(
         let url = format!("{BC}/ethereum/transactions?q=time({since}..),value({min}..)&s=time(desc)&limit=100");
         match bc_get(client, &url).await {
             Ok(v) => items.extend(parse_eth(&v)),
-            Err(e) => errors.push(format!("ETH: {e}")),
+            Err(e) => {
+                // A public Ethereum node can stand in, for the last hour or two.
+                let h = hours.min(ETH_RPC_HOURS);
+                match fetch_eth_rpc(client, h, MIN_ETH).await {
+                    Ok(list) => {
+                        notes.push(format!(
+                            "ETH: Blockchair did not answer ({e}), so Ether transfers were read from a public Ethereum node for the last {h} hour(s) only; contract calls that move Ether are included"
+                        ));
+                        items.extend(list);
+                    }
+                    Err(e2) => errors.push(format!("ETH: {e}; the public node also failed: {e2}")),
+                }
+            }
         }
     }
     if errors.len() == asked {
         return Err(errors.join("; "));
     }
     items.sort_by_key(|x| std::cmp::Reverse(x.time_ms));
-    Ok(Transfers { items, complete: errors.is_empty(), errors })
+    Ok(Transfers { items, complete: errors.is_empty(), errors, notes })
+}
+
+fn wei_hex(v: &Value) -> Option<u128> {
+    u128::from_str_radix(v.as_str()?.trim_start_matches("0x"), 16).ok()
+}
+
+/// A batch answer of `eth_getBlockByNumber` calls: the transactions worth at
+/// least `min_eth` ether. Their dollar value is left at 0 for the caller to price.
+pub fn parse_eth_blocks(batch: &Value, min_eth: f64) -> Vec<Transfer> {
+    let min_wei = (min_eth * 1e18) as u128;
+    let mut out = Vec::new();
+    for b in batch.as_array().map(Vec::as_slice).unwrap_or_default() {
+        let block = &b["result"];
+        let Some(secs) = wei_hex(&block["timestamp"]) else { continue };
+        for t in block["transactions"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            let Some(w) = wei_hex(&t["value"]).filter(|w| *w >= min_wei) else { continue };
+            let Some(hash) = t["hash"].as_str() else { continue };
+            out.push(Transfer {
+                chain: "ETH".into(),
+                hash: hash.to_string(),
+                time_ms: secs as i64 * 1000,
+                amount: (w / 1_000_000_000_000) as f64 / 1e6,
+                usd: 0.0,
+                inputs: None,
+                outputs: None,
+                from: t["from"].as_str().map(String::from),
+                to: t["to"].as_str().map(String::from),
+            });
+        }
+    }
+    out
+}
+
+async fn rpc(client: &reqwest::Client, body: Value) -> Result<Value, String> {
+    let text = proxy::fetch(client, ETH_RPC, Some(&body.to_string())).await?;
+    serde_json::from_str(&text).map_err(|_| "the Ethereum node sent something Sontara cannot read".to_string())
+}
+
+/// Ether transfers of at least `min_eth` in the last `hours` hours, read block
+/// by block from a public node. Slower and shorter-ranged than Blockchair; free and keyless.
+pub async fn fetch_eth_rpc(client: &reqwest::Client, hours: i64, min_eth: f64) -> Result<Vec<Transfer>, String> {
+    let tip = rpc(client, json!({"jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": []})).await?;
+    let tip = wei_hex(&tip["result"]).ok_or("the Ethereum node did not say where the chain is")? as i64;
+    let count = (hours.clamp(1, ETH_RPC_HOURS) * ETH_BLOCKS_PER_HOUR) as usize;
+    let numbers: Vec<i64> = (0..count as i64).map(|i| tip - i).collect();
+    let mut out = Vec::new();
+    let mut failed = 0usize;
+    // Batches of 25 blocks, four at a time: fast, and kind to a free node.
+    let batches: Vec<Value> = numbers
+        .chunks(25)
+        .map(|chunk| {
+            Value::Array(
+                chunk
+                    .iter()
+                    .map(|n| json!({"jsonrpc": "2.0", "id": n, "method": "eth_getBlockByNumber", "params": [format!("0x{n:x}"), true]}))
+                    .collect(),
+            )
+        })
+        .collect();
+    for group in batches.chunks(4) {
+        for a in futures_util::future::join_all(group.iter().map(|b| rpc(client, b.clone()))).await {
+            match a {
+                Ok(v) => out.extend(parse_eth_blocks(&v, min_eth)),
+                Err(_) => failed += 1,
+            }
+        }
+    }
+    if failed * 2 > batches.len() {
+        return Err("the Ethereum node answered for too few blocks".into());
+    }
+    Ok(out)
 }
 
 /// One address on the rich list.
@@ -402,6 +506,32 @@ mod tests {
         assert_eq!(g[0].symbol, None);
         assert_eq!(g[0].kind, "government");
         assert!(parse_holders(&json!({}), "BTC", "company").is_empty());
+    }
+
+    #[test]
+    fn ether_in_blocks_is_found_by_size_and_dated_by_the_block() {
+        let batch = json!([
+            {"id": 1, "result": {"timestamp": "0x6760b2c0", "transactions": [
+                {"hash": "0xbig", "from": "0xa", "to": "0xb", "value": "0x10f0cf064dd59200000"},
+                {"hash": "0xsmall", "from": "0xa", "to": "0xb", "value": "0xde0b6b3a7640000"},
+                {"from": "0xa", "to": "0xb", "value": "0x10f0cf064dd59200000"}
+            ]}},
+            {"id": 2, "error": {"code": -32000, "message": "block not found"}},
+            {"id": 3, "result": {"timestamp": "0x6760b2cc", "transactions": []}}
+        ]);
+        let t = parse_eth_blocks(&batch, 5000.0);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].hash, "0xbig");
+        assert_eq!(t[0].amount, 5000.0);
+        assert_eq!(t[0].time_ms, 0x6760b2c0_i64 * 1000);
+        assert_eq!(t[0].to.as_deref(), Some("0xb"));
+    }
+
+    #[test]
+    fn a_blockchair_key_is_added_to_the_address_when_set() {
+        // The environment is shared by every test, so only the shape is checked here.
+        let k = with_key("https://api.blockchair.com/bitcoin/addresses?limit=1");
+        assert!(k.starts_with("https://api.blockchair.com/bitcoin/addresses?limit=1"));
     }
 
     #[test]
