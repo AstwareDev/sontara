@@ -102,11 +102,12 @@ const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, local
 
 let proxy = false; // the Rust side has whales_fetch until it says otherwise
 
-async function get(url, { body = null, trim = null } = {}) {
+export async function get(url, { body = null, trim = null } = {}) {
   if (proxy) {
     try {
       const text = await call("whales_fetch", { url, body: body ? JSON.stringify(body) : null, trim });
-      return JSON.parse(text);
+      const j = JSON.parse(text);
+      return trim ? trimBoard(j, trim) : j;
     } catch (e) {
       const m = String(e?.message ?? e);
       if (!/not found|unknown command|not allowed|denied/i.test(m)) throw new Error(m);
@@ -324,10 +325,21 @@ async function loadTransfers() {
 }
 
 async function loadRich() {
-  const j = await get(`${BC}/bitcoin/addresses?s=balance(desc)&limit=100`);
-  const rows = (j.data || []).map((r) => ({ addr: r.address, btc: num(r.balance) / 1e8 }));
-  if (!rows.length) throw new Error("Blockchair sent an empty rich list");
-  data.rich = rows;
+  try {
+    const j = await get(`${BC}/bitcoin/addresses?s=balance(desc)&limit=100`);
+    const rows = (j.data || []).map((r) => ({ addr: r.address, btc: num(r.balance) / 1e8 }));
+    if (!rows.length) throw new Error("Blockchair sent an empty rich list");
+    data.rich = rows;
+  } catch (e) {
+    // Blockchair limits anonymous readers (HTTP 430 / 429). Fall back to the
+    // labelled addresses, read from mempool.space, so the page still has
+    // the famous wallets with their names.
+    const { curatedRich } = await import("./btc-intel.js");
+    const rows = await curatedRich();
+    if (!rows.length) throw e;
+    data.rich = rows;
+    throw new Error(`${e?.message ?? e}. Showing only the labelled wallets, from mempool.space.`);
+  }
 }
 
 // -------------------------------------------------------------- CoinGecko

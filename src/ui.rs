@@ -78,7 +78,7 @@ pub(crate) struct Theme {
 }
 
 /// The UI signal colour: focus, the logo, links. Night theme.
-pub const SIGNAL: Color = Color::Rgb(112, 136, 255);
+pub const SIGNAL: Color = Color::Rgb(90, 109, 255);
 /// The signal colour on the day theme.
 pub const SIGNAL_DAY: Color = Color::Rgb(51, 82, 232);
 
@@ -120,29 +120,29 @@ pub(crate) fn theme(name: &str) -> Theme {
             text: Color::Rgb(238, 236, 231),
             dim: Color::Rgb(128, 133, 143),
             title: SIGNAL,
-            border: Color::Rgb(54, 60, 71),
+            border: Color::Rgb(27, 30, 37),
             focus: SIGNAL,
             up: Color::Rgb(58, 207, 133),
             down: Color::Rgb(255, 107, 107),
             accent: SIGNAL,
-            boxes: Color::Rgb(165, 124, 242),
-            ma_fast: Color::Rgb(111, 134, 255),
-            ma_slow: Color::Rgb(229, 122, 53),
+            boxes: Color::Rgb(139, 151, 255),
+            ma_fast: Color::Rgb(139, 151, 255),
+            ma_slow: Color::Rgb(138, 143, 153),
             band: Color::Rgb(72, 78, 92),
-            grid: Color::Rgb(26, 29, 36),
-            box_fill: Color::Rgb(24, 26, 46),
-            vol_up: Color::Rgb(24, 72, 52),
-            vol_down: Color::Rgb(92, 38, 42),
-            fib: Color::Rgb(226, 182, 96),
+            grid: Color::Rgb(21, 24, 30),
+            box_fill: Color::Rgb(18, 20, 40),
+            vol_up: Color::Rgb(30, 70, 52),
+            vol_down: Color::Rgb(78, 42, 44),
+            fib: Color::Rgb(200, 137, 58),
             channel: Color::Rgb(196, 198, 206),
-            cone: Color::Rgb(134, 146, 190),
+            cone: Color::Rgb(138, 143, 153),
             graham: SIGNAL,
-            bg: Color::Rgb(15, 17, 20),
-            window: Color::Rgb(8, 9, 11),
-            raised: Color::Rgb(31, 35, 43),
+            bg: Color::Rgb(15, 17, 21),
+            window: Color::Rgb(10, 11, 14),
+            raised: Color::Rgb(22, 25, 32),
             subtitle: Color::Rgb(166, 170, 178),
             chip_fg: Color::Rgb(196, 206, 255),
-            chip_bg: Color::Rgb(30, 38, 84),
+            chip_bg: Color::Rgb(26, 32, 88),
             flash_up: Color::Rgb(20, 92, 62),
             flash_down: Color::Rgb(116, 38, 42),
         },

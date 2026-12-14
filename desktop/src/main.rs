@@ -73,6 +73,7 @@ fn run() -> anyhow::Result<()> {
             commands::open_link,
             commands::search,
             commands::logo,
+            commands::whales_fetch,
             commands::bond_yield,
             commands::oil,
             commands::economy,

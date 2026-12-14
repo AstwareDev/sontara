@@ -26,14 +26,14 @@ const svgNs = "http://www.w3.org/2000/svg";
 // Kinds of business, folded into the brand's eight categorical series
 // (fixed order, never cycled). Sky is a data hue only.
 const FAMILY = [
-  { name: "Chips and memory", color: "#6f86ff", sectors: ["chips", "foundry", "memory"] },
-  { name: "Assembly and servers", color: "#e57a35", sectors: ["assembly", "servers"] },
-  { name: "AI and cloud", color: "#a57cf2", sectors: ["lab", "cloud"] },
-  { name: "Power and sites", color: "#1d9460", sectors: ["power", "site"] },
-  { name: "Devices and sellers", color: "#ea6ca8", sectors: ["devices", "telecom", "auto"] },
-  { name: "Materials and batteries", color: "#b98a0e", sectors: ["materials", "battery"] },
-  { name: "Parts and displays", color: "#4f9fd8", sectors: ["components", "display"] },
-  { name: "Chipmaking tools", color: "#e05a4e", sectors: ["equipment"] },
+  { name: "Chips and memory", color: "#8b97ff", sectors: ["chips", "foundry", "memory"] },
+  { name: "Assembly and servers", color: "#c8893a", sectors: ["assembly", "servers"] },
+  { name: "AI and cloud", color: "#5a6dff", sectors: ["lab", "cloud"] },
+  { name: "Power and sites", color: "#2f8a5f", sectors: ["power", "site"] },
+  { name: "Devices and sellers", color: "#a6aab2", sectors: ["devices", "telecom", "auto"] },
+  { name: "Materials and batteries", color: "#b8663a", sectors: ["materials", "battery"] },
+  { name: "Parts and displays", color: "#7480c8", sectors: ["components", "display"] },
+  { name: "Chipmaking tools", color: "#a64a4a", sectors: ["equipment"] },
 ];
 const OTHER = { name: "Other", color: "#80858f", sectors: ["other"] };
 const familyOf = (sector) => FAMILY.find((f) => f.sectors.includes(sector)) || OTHER;
@@ -65,12 +65,12 @@ const COUNTRY = {
 
 // Confidence marks: colour, and how the line is drawn.
 const MARK = {
-  filed: { color: "#3acf85", dash: "", alpha: 0.62 },
+  filed: { color: "#2f8a5f", dash: "", alpha: 0.62 },
   announced: { color: "#eeece7", dash: "", alpha: 0.55 },
-  extracted: { color: "#a57cf2", dash: "", alpha: 0.5 },
+  extracted: { color: "#8b97ff", dash: "", alpha: 0.5 },
   reported: { color: "#a6aab2", dash: "5 4", alpha: 0.42 },
   inferred: { color: "#80858f", dash: "1.5 4", alpha: 0.38 },
-  finnhub: { color: "#e57a35", dash: "1.5 4", alpha: 0.36 },
+  finnhub: { color: "#c8893a", dash: "1.5 4", alpha: 0.36 },
 };
 // The terminal's ● ◐ ◆ ○ ◌ ◇, drawn, since the app's fonts lack some.
 const SHAPE = {
