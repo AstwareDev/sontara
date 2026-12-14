@@ -17,10 +17,12 @@ import { KEEP_DAYS, extraNow, extraTrades, merge } from "./congress-extra.js";
 import * as fmt from "./format.js";
 import { openView, sub, toast } from "./store.js";
 import { el, empty, frame } from "./ui.js";
+import { treemap } from "./whales-viz.js";
 
 const esc = fmt.esc;
-const PAGES = ["trades", "tickers", "people", "trump"];
-const NAME = { trades: "Latest trades", tickers: "Stocks", people: "Members", trump: "Trump" };
+const PAGES = ["trades", "tickers", "people", "trump", "member"];
+const NAME = { trades: "Latest trades", tickers: "Stocks", people: "Members", trump: "Trump", member: "Profile" };
+const TRUMP = "Donald J. Trump";
 const CREDITS = "filings under the STOCK Act and OGE Form 278-T; amounts are disclosed ranges";
 const LIMIT = 45;
 const GOOD = "#3acf85";
@@ -74,6 +76,40 @@ function people(r) {
     m.set(t.name, x);
   }
   return [...m.values()].sort((a, b) => b.volume - a.volume || a.name.localeCompare(b.name));
+}
+
+/** Everyone whose trades can be opened: Congress members, and the President. */
+function everyone(r) {
+  const out = people(r);
+  if ((r.trump || []).length) {
+    const v = (r.trump || []).reduce((a, t) => a + mid(t), 0);
+    out.unshift({ name: TRUMP, party: "R", chamber: "President", state: "US", buys: r.trump.filter((t) => t.kind === "buy").length, sells: r.trump.filter((t) => t.kind === "sell").length, volume: v, late: r.trump.filter(late).length });
+  }
+  return out;
+}
+
+const tradesOf = (r, name) => (name === TRUMP ? r.trump || [] : r.trades.filter((t) => t.name === name));
+
+/**
+ * What a member probably holds, rebuilt from their disclosed trades:
+ * dollars bought minus dollars sold per stock (each trade at the middle of
+ * its disclosed range). It only knows the trades Sontara has kept, so it is
+ * a sketch of the moves, not a statement of their accounts.
+ */
+function holdings(trades) {
+  const m = new Map();
+  for (const t of trades) {
+    const key = t.ticker || t.asset;
+    if (!key || t.kind === "exchange") continue;
+    const x = m.get(key) || { key, ticker: t.ticker, asset: t.asset, bought: 0, sold: 0, buys: 0, sells: 0, last: "", first: "9999" };
+    if (t.kind === "buy") { x.bought += mid(t); x.buys++; }
+    else { x.sold += mid(t); x.sells++; }
+    const d = t.traded || t.filed || "";
+    if (d > x.last) x.last = d;
+    if (d && d < x.first) x.first = d;
+    m.set(key, x);
+  }
+  return [...m.values()].map((x) => ({ ...x, net: x.bought - x.sold })).sort((a, b) => b.bought + b.sold - (a.bought + a.sold));
 }
 
 // Trump's trades in one stock: { buys, sells, net, volume }.
@@ -157,6 +193,8 @@ export function congress(opts) {
   let tFilter = localStorage.getItem("sontara.congress.trump.filter") || null; // one stock on the Trump page
   let stocksOnly = localStorage.getItem("sontara.congress.trump.stocks") === "1"; // hide bonds and funds with no ticker
   let shown = SHOW;
+  let member = localStorage.getItem("sontara.congress.member") || "";
+  let mFilter = ""; // one stock inside the profile
   const chosen = {};
 
   const save = () => {
@@ -177,6 +215,7 @@ export function congress(opts) {
   }
   const trumpList = (r) => (r.trump || []).filter((t) => (!tFilter || t.ticker === tFilter) && (!stocksOnly || t.ticker));
   const keys = (r) => {
+    if (page === "member") return [];
     if (page === "tickers") return tickers(r).map((x) => x.ticker);
     if (page === "people") return people(r).map((x) => x.name);
     if (page === "trump") return trumpList(r).map((t) => t.id);
@@ -197,12 +236,27 @@ export function congress(opts) {
     if (!report?.ok) return;
     const k = chosen[page];
     if (page === "tickers" && k) return setPage("trades", k);
+    if (page === "people" && k) return openMember(k);
     if (page === "trades" || page === "trump") {
       const t = find(k);
       if (t?.ticker) openView("chart", t.ticker);
       else toast("This filing has no ticker to open.");
     }
   };
+  function openMember(name) {
+    member = name;
+    mFilter = "";
+    localStorage.setItem("sontara.congress.member", name);
+    setPage("member");
+  }
+  sub("congress-member", (name) => openMember(name));
+  // A name typed in the command bar: the best match, or the search box with it.
+  sub("congress-find", (q) => {
+    if (!report?.ok) return;
+    const t = String(q).toLowerCase();
+    const hit = everyone(report.ok).find((x) => x.name.toLowerCase().includes(t));
+    if (hit) openMember(hit.name);
+  });
   sub("congress-move", (step) => f.root.offsetParent && move(step));
   sub("congress-extra", () => f.root.offsetParent && paint());
   sub("congress-enter", () => f.root.offsetParent && enter());
@@ -244,6 +298,10 @@ export function congress(opts) {
     show(true);
     const r = report.ok;
     f.body.dataset.page = page;
+    if (page === "member") {
+      side.style.display = "none";
+      return paintMember(r);
+    }
     const ks = keys(r);
     if (!chosen[page] || !ks.includes(chosen[page])) chosen[page] = ks[0] || "";
     if (page === "trump") { paintTrumpHead(r); paintTrump(r, ks); }
@@ -284,8 +342,10 @@ export function congress(opts) {
       <span class="num" style="color:${GOOD}">bought ${money(sumOf(l, "buy"))}</span>
       <span class="num" style="color:${BAD}">sold ${money(sumOf(l, "sell"))}</span>
       <span class="dim">traded ${esc(days[0] || "")} to ${esc(days[days.length - 1] || "")} · ${reports} 278-T report${reports === 1 ? "" : "s"}</span>
+      <button class="cg-clear cg-prof-t" title="Holdings rebuilt from the trades, and every filing">portfolio view →</button>
       <button class="cg-clear cg-toggle${stocksOnly ? " on" : ""}" title="Hide bonds and funds with no ticker">${stocksOnly ? "✓ " : ""}stocks only</button>
       ${tFilter ? `<button class="cg-clear cg-only" title="Esc">only ${esc(tFilter)} ✕</button>` : ""}`;
+    head.querySelector(".cg-prof-t").addEventListener("click", () => openMember(TRUMP));
     head.querySelector(".cg-toggle").addEventListener("click", () => { stocksOnly = !stocksOnly; shown = SHOW; save(); paint(); });
     head.querySelector(".cg-only")?.addEventListener("click", () => setPage("trump", null));
     if (!all.length) head.insertAdjacentHTML("beforeend", empty("No Trump trades yet. They come from the Congress Trading Monitor once a day."));
@@ -409,6 +469,7 @@ export function congress(opts) {
       if (!t) return (side.innerHTML = "");
       side.innerHTML = `<h3>${esc(t.name)}</h3>
         <div style="color:${PARTY[t.party] || PARTY.I}">${PARTY_NAME[t.party] || "Independent"} · ${esc(t.chamber)} · ${esc(t.state)}</div>
+        <p><a href="#" class="cg-link cg-prof" data-n="${esc(t.name)}">Open ${esc(t.name)}'s portfolio and history →</a></p>
         <p class="cg-what"><b style="color:${TONE[t.kind]}">${WORD[t.kind]}</b> <b class="cg-sym">${esc(t.ticker || "no ticker")}</b><br>${esc(t.asset)}</p>
         <div>${esc(range(t))} <span class="dim">(a disclosed range; the true size is unknown)</span></div>
         <div class="dim">held by: ${esc(t.owner)}</div>
@@ -421,6 +482,7 @@ export function congress(opts) {
         <p class="dim">Enter opens the chart</p>`;
       bindLink(t);
       bindTrump();
+      side.querySelector(".cg-prof")?.addEventListener("click", (e) => { e.preventDefault(); openMember(e.target.dataset.n); });
     } else if (page === "tickers") {
       const x = tickers(r).find((y) => y.ticker === k);
       if (!x) return (side.innerHTML = "");
@@ -438,8 +500,104 @@ export function congress(opts) {
         <div style="color:${PARTY[x.party] || PARTY.I}">${esc(x.party)} · ${esc(x.chamber)} · ${esc(x.state)}</div>
         <div>${x.buys} buys, ${x.sells} sells, about ${money(x.volume)} traded</div>
         ${x.late ? `<div style="color:${LATE}">${x.late} filings came after the ${LIMIT}-day limit</div>` : ""}
+        <p><button class="btn primary cg-open" data-n="${esc(x.name)}">Open portfolio and history</button></p>
         <h4>Latest</h4>${recent(r, (t) => t.name === x.name, 10, false)}`;
+      side.querySelector(".cg-open").onclick = (e) => openMember(e.target.dataset.n);
     }
+  }
+
+
+  // ------------------------------------------------------------ profile
+
+  const AVATAR = (n, p) => `<span class="mp-av" style="--c:${PARTY[p] || PARTY.I}">${esc(n.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join(""))}</span>`;
+
+  function paintMember(r) {
+    const all = everyone(r);
+    if (!member || !all.some((x) => x.name === member)) member = all[0]?.name || "";
+    const who = all.find((x) => x.name === member);
+    head.innerHTML = `<div class="mp-search"><input class="mp-in" placeholder="Search a member of Congress, or Trump…" spellcheck="false" autocomplete="off"><div class="mp-sug" hidden></div></div>
+      <div class="mp-try dim">${all.slice(0, 7).map((x) => `<button class="wh-chip" data-n="${esc(x.name)}">${esc(x.name)}</button>`).join("")}</div>`;
+    const inp = head.querySelector(".mp-in");
+    const sug = head.querySelector(".mp-sug");
+    const suggest = () => {
+      const q = inp.value.trim().toLowerCase();
+      const hits = q ? all.filter((x) => x.name.toLowerCase().includes(q)).slice(0, 8) : [];
+      sug.hidden = !hits.length;
+      sug.innerHTML = hits.map((x) => `<div class="mp-opt" data-n="${esc(x.name)}">${AVATAR(x.name, x.party)}<b>${esc(x.name)}</b><span class="dim">${esc(x.party)} · ${esc(x.chamber)} · ${esc(x.state)}</span></div>`).join("");
+      sug.querySelectorAll(".mp-opt").forEach((o) => (o.onmousedown = (e) => { e.preventDefault(); openMember(o.dataset.n); }));
+    };
+    inp.addEventListener("input", suggest);
+    inp.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") { const first = sug.querySelector(".mp-opt"); if (first) openMember(first.dataset.n); }
+    });
+    inp.addEventListener("blur", () => setTimeout(() => (sug.hidden = true), 100));
+    head.querySelectorAll(".wh-chip").forEach((b) => (b.onclick = () => openMember(b.dataset.n)));
+    if (!who) { list.innerHTML = empty("No members yet."); return; }
+
+    const trades = tradesOf(r, who.name);
+    const hold = holdings(trades);
+    const shownTrades = trades.filter((t) => !mFilter || (t.ticker || t.asset) === mFilter).sort((a, b) => (b.traded || b.filed || "").localeCompare(a.traded || a.filed || ""));
+    const bought = sumOf(trades, "buy");
+    const sold = sumOf(trades, "sell");
+    const gaps = trades.map((t) => t.gap).filter((g) => g != null);
+    const avgGap = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null;
+    const days = trades.map((t) => t.traded).filter(Boolean).sort();
+    const byMonth = new Map();
+    for (const t of trades) {
+      const m = (t.traded || t.filed || "").slice(0, 7);
+      if (!m) continue;
+      const x = byMonth.get(m) || { buy: 0, sell: 0 };
+      if (t.kind === "buy") x.buy += mid(t); else if (t.kind === "sell") x.sell += mid(t);
+      byMonth.set(m, x);
+    }
+    const months = [...byMonth.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-8);
+    const mmax = Math.max(1, ...months.map(([, x]) => Math.max(x.buy, x.sell)));
+    const cells = hold.filter((h) => h.bought + h.sold > 0).slice(0, 40).map((h) => ({
+      v: h.bought + h.sold, key: h.key, label: h.ticker || h.asset, sub: `${h.net >= 0 ? "net bought" : "net sold"} ${money(Math.abs(h.net))}`,
+      color: h.net > 0 ? "#2f8a5f" : h.net < 0 ? "#a64a4a" : "#3d4452",
+    }));
+    const width = Math.max(420, (list.clientWidth || 900) - 40);
+    const open = hold.filter((h) => h.net > 0);
+    list.innerHTML = `<div class="mp">
+      <section class="mp-hero" style="--c:${PARTY[who.party] || PARTY.I}">
+        ${AVATAR(who.name, who.party)}
+        <div><h2>${esc(who.name)}</h2><div class="dim">${esc(PARTY_NAME[who.party] || "Independent")} · ${esc(who.chamber)}${who.state && who.state !== "US" ? " · " + esc(who.state) : ""}</div></div>
+        <div class="mp-kpis">
+          <div><span>Trades</span><b class="num">${trades.length}</b></div>
+          <div><span>Bought</span><b class="num" style="color:${GOOD}">${money(bought)}</b></div>
+          <div><span>Sold</span><b class="num" style="color:${BAD}">${money(sold)}</b></div>
+          <div><span>Avg report delay</span><b class="num" style="color:${avgGap > LIMIT ? LATE : "inherit"}">${avgGap ?? "–"}${avgGap != null ? "d" : ""}</b></div>
+          <div><span>Filed late</span><b class="num" style="color:${LATE}">${trades.filter(late).length}</b></div>
+        </div>
+      </section>
+      <section class="mp-card mp-wide">
+        <h4>Estimated portfolio <span class="dim">· built from ${trades.length} disclosed trades${days.length ? `, ${esc(days[0])} to ${esc(days[days.length - 1])}` : ""}</span></h4>
+        ${cells.length ? treemap(cells, width, 200).replace("<svg", '<svg data-mp="1"') : '<div class="dim">No stock trades to build from.</div>'}
+        <div class="dim mp-note">Size is the dollars traded in each stock; green means more bought than sold. Each trade counts at the middle of its disclosed range, and only trades Sontara has kept (180 days) are included. Real holdings are in the yearly disclosure, which lists them only in ranges.</div>
+      </section>
+      <section class="mp-card">
+        <h4>Positions they have been adding</h4>
+        ${open.length ? open.slice(0, 10).map((h) => `<div class="mp-hold" data-k="${esc(h.key)}"><b class="cg-sym">${esc(h.ticker || "–")}</b><span class="cg-asset dim">${esc(h.asset)}</span><span class="num" style="color:${GOOD}">+${money(h.net)}</span><span class="num dim">${h.buys}b ${h.sells}s</span></div>`).join("") : '<div class="dim">No net buying.</div>'}
+        <h4 style="margin-top:14px">Positions they have been cutting</h4>
+        ${hold.filter((h) => h.net < 0).slice(0, 8).map((h) => `<div class="mp-hold" data-k="${esc(h.key)}"><b class="cg-sym">${esc(h.ticker || "–")}</b><span class="cg-asset dim">${esc(h.asset)}</span><span class="num" style="color:${BAD}">−${money(-h.net)}</span><span class="num dim">${h.buys}b ${h.sells}s</span></div>`).join("") || '<div class="dim">No net selling.</div>'}
+      </section>
+      <section class="mp-card">
+        <h4>Activity by month</h4>
+        <div class="mp-months">${months.map(([m, x]) => `<div class="mp-m" title="${esc(m)}: bought ${money(x.buy)}, sold ${money(x.sell)}"><span class="mp-bars"><i style="height:${Math.max(2, (x.buy / mmax) * 100)}%;background:${GOOD}"></i><i style="height:${Math.max(2, (x.sell / mmax) * 100)}%;background:${BAD}"></i></span><em>${esc(m.slice(5))}</em></div>`).join("") || '<span class="dim">No dated trades.</span>'}</div>
+        <div class="dim mp-note">green: bought · red: sold, dollars per month by trade date</div>
+      </section>
+      <section class="mp-card mp-wide">
+        <h4>Every trade${mFilter ? ` in ${esc(mFilter)} <button class="cg-clear mp-clr">show all ✕</button>` : ""} <span class="dim">· ${shownTrades.length}</span></h4>
+        <div class="mp-tbl">${shownTrades.map((t) => `<div class="mp-row" data-k="${esc(t.ticker || "")}">
+          <span class="num dim">${esc(t.traded || t.filed || "")}</span><b style="color:${TONE[t.kind]}">${WORD[t.kind]}</b><b class="cg-sym">${esc(t.ticker || "–")}</b><span class="cg-asset dim">${esc(t.asset)}</span>
+          <span class="num">${esc(range(t))}</span><span class="num" style="color:${late(t) ? LATE : "var(--dim)"}">${esc(t.gap ?? "–")}d</span></div>`).join("") || '<div class="dim">No trades.</div>'}</div>
+      </section></div>`;
+    const clr = list.querySelector(".mp-clr");
+    if (clr) clr.onclick = () => { mFilter = ""; paintMember(r); };
+    const pickStock = (k) => { mFilter = mFilter === k ? "" : k; paintMember(r); };
+    list.querySelectorAll(".mp-hold[data-k], svg[data-mp] [data-k]").forEach((x) => { if (x.dataset.k) { x.style.cursor = "pointer"; x.onclick = () => pickStock(x.dataset.k); } });
+    list.querySelectorAll(".mp-row[data-k]").forEach((row) => (row.ondblclick = () => row.dataset.k && openView("chart", row.dataset.k)));
   }
 
   paint();
