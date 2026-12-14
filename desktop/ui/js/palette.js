@@ -15,6 +15,7 @@ import { DOCK, go as goDock } from "./dock.js";
 import * as fmt from "./format.js";
 import { icon } from "./icons.js";
 import { logo } from "./logo.js";
+import { isBtcAddress } from "./btc-intel.js";
 import { openSettings } from "./settings.js";
 import {
   RANGES, closeTab, isCrypto, nameOf, newTab, open, openView, pub, pushWants, quote, reopenTab, setRange, state,
@@ -246,6 +247,7 @@ function whaleItems() {
     c("Whale bets", "what the biggest whales are long and short", "positions long short positioning", "bets"),
     c("Big crypto transfers", "BTC and ETH whale moves in the last 24h", "whale alert transactions moves onchain", "moves"),
     c("Bitcoin rich list", "the 100 largest BTC addresses", "richest addresses btc", "rich"),
+    c("Investigate a Bitcoin address", "who might own it: exchange, miner, holder", "identity owner wallet address attribution who is", "investigate"),
     c("Crypto treasuries", "companies and governments holding BTC and ETH", "treasury companies governments microstrategy", "treasuries"),
   ];
 }
@@ -258,6 +260,7 @@ function congressItems() {
     c("Stocks Congress trades most", "ranked by how many members trade them", "tickers hot", "tickers"),
     c("Members of Congress who trade most", "ranked by estimated dollars", "members", "people"),
     c("Trump trades", "what President Trump buys and sells, from his OGE 278-T reports", "trump president potus white house executive oge 278-t", "trump"),
+    c("Member portfolio and trade history", "search any member of Congress, or Trump", "profile portfolio holdings history politician pelosi", "member"),
   ];
 }
 
@@ -390,6 +393,7 @@ function topMatch(text, hits) {
     case "company": return run(`Company: ${arg || state.symbol}`, () => openView("company", arg || state.symbol), "company");
     case "whales":
     case "whale": {
+      const addr = words[1] || ""; if (isBtcAddress(addr)) return run(`Investigate ${addr.slice(0, 8)}…${addr.slice(-4)}`, () => { openWhales("investigate"); setTimeout(() => pub("whales-investigate", addr), 80); }, "whales");
       const page = /profit|win|best|pnl|lead/i.test(t) ? "winners" : /bet|pos|long|short/i.test(t) ? "bets" : /move|trans|alert|tx/i.test(t) ? "moves" : /rich|btc/i.test(t) ? "rich" : /treas|compan|gov/i.test(t) ? "treasuries" : "whales";
       return run(`Whales: ${page}`, () => openWhales(page), "whales");
     }
@@ -397,6 +401,10 @@ function topMatch(text, hits) {
     case "cong": {
       const page = /stock|ticker|hot|top/i.test(t) ? "tickers" : /people|member|who/i.test(t) ? "people" : "trades";
       const sym = looksLikeTicker(arg) && !/^(stocks?|tickers?|people|members?|trades?|hot|top|who)$/i.test(arg) ? arg.toUpperCase() : null;
+      const who = (words.slice(1).join(" ") || "").trim();
+      const nameLike = who.length > 2 && !/^(stocks?|tickers?|people|members?|trades?|hot|top|who|trump)$/i.test(who) && (words.length > 2 || (who.length > 4 && who !== who.toUpperCase()));
+      if (nameLike) return run(`Congress profile: ${who}`, () => { openCongress("member"); setTimeout(() => pub("congress-find", who), 80); }, "congress");
+      if (/^trump$/i.test(who)) return run("Trump: portfolio and trades", () => { openCongress("member"); setTimeout(() => pub("congress-find", "trump"), 80); }, "congress");
       return run(sym ? `Congress trades in ${sym}` : `Congress: ${page}`, () => openCongress(page, sym), "congress");
     }
     case "macro":
