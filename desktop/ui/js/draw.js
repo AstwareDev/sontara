@@ -15,7 +15,7 @@ import { icon } from "./icons.js";
 import * as fmt from "./format.js";
 
 const KEY = "sontara.draw.v1";
-const COLORS = ["#5a6dff", "#eeece7", "#3acf85", "#ff6b6b", "#e8b04a", "#e57a35", "#e879a8", "#80858f"];
+const COLORS = ["#5a6dff", "#eeece7", "#3acf85", "#ff6b6b", "#c8893a", "#8b97ff", "#a6aab2", "#80858f"];
 const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618];
 const HIT = 7;
 
@@ -312,7 +312,7 @@ export class Drawings {
 
   newItem(type, pt) {
     const it = { id: newId(), type, pts: [pt], color: this.color, w: 1.5 };
-    if (type === "fib") it.color = "#e2b660";
+    if (type === "fib") it.color = "#c8893a";
     if (type === "channel") it.pts = [pt];
     if (type === "text") it.text = "";
     if (type === "position") it.pts = [pt, { ...pt }, { t: pt.t, p: pt.p }];
@@ -623,7 +623,7 @@ export class Drawings {
       out.handles = [{ x: x0, y: e.y }, { x: x1, y: t.y }, { x: (x0 + x1) / 2, y: s.y }];
     } else if (tp === "text") {
       const g = this.ch.ctx;
-      g.font = '600 11.5px "Instrument Sans", system-ui, sans-serif';
+      g.font = '500 11px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
       const w = g.measureText(it.text || "").width + 14;
       out.areas.push([P[0].x, P[0].y - 12, P[0].x + w, P[0].y + 12]);
       out.handles = [P[0]];
@@ -692,13 +692,13 @@ export class Drawings {
       g.stroke();
     };
     const label = (text, x, y, opt = {}) => {
-      g.font = opt.font || '600 11px "Instrument Sans", system-ui, sans-serif';
+      g.font = opt.font || '500 11px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
       const tw = g.measureText(text).width + 10;
       const tx = Math.max(2, Math.min(m.pw - tw - 2, opt.right ? x - tw : x));
       const ty = Math.max(m.top - 8, Math.min(m.bottom - 6, y));
       g.save();
       g.setLineDash([]);
-      g.fillStyle = opt.bg || "rgba(15, 17, 20, 0.92)";
+      g.fillStyle = opt.bg || "#161920";
       g.strokeStyle = opt.line || alphaC(col, 0.6);
       g.lineWidth = 1;
       g.beginPath();
@@ -755,7 +755,7 @@ export class Drawings {
           g.fillStyle = alphaC(FIBCOL[i % FIBCOL.length], 0.07);
           g.fillRect(x0, Math.min(lv[i - 1].y, lv[i].y), x1 - x0, Math.abs(lv[i].y - lv[i - 1].y));
         }
-        g.font = '10.5px "Instrument Sans", system-ui, sans-serif';
+        g.font = '10.5px "JetBrains Mono", "Cascadia Mono", Consolas, monospace';
         g.textBaseline = "bottom";
         for (const l of lv) {
           g.strokeStyle = alphaC(l.f === 0 || l.f === 1 ? col : FIBCOL[FIB.indexOf(l.f) % FIBCOL.length], l.f > 1 ? 0.5 : 0.9);
@@ -822,7 +822,7 @@ export class Drawings {
         const bars = Math.round(m.iOfX(b.x) - m.iOfX(a.x));
         const secs = it.pts[1].t - it.pts[0].t;
         const text = `${dp >= 0 ? "+" : ""}${fmt.price(dp)} (${pc >= 0 ? "+" : ""}${pc.toFixed(2)}%)  ·  ${Math.abs(bars)} bars  ·  ${span(Math.abs(secs))}`;
-        label(text, (a.x + b.x) / 2 - 80, Math.min(a.y, b.y) - 16, { fg: "#0b0d12", bg: mc, line: mc });
+        label(text, (a.x + b.x) / 2 - 80, Math.min(a.y, b.y) - 16, { fg: "#0a0b0e", bg: mc, line: mc });
         break;
       }
       case "position": {
@@ -832,9 +832,9 @@ export class Drawings {
         const risk = Math.abs(it.pts[2].p - it.pts[0].p);
         const rr = risk > 0 ? gain / risk : 0;
         g.setLineDash([]);
-        g.fillStyle = "rgba(58, 207, 133, 0.16)";
+        g.fillStyle = "rgba(47, 138, 95, 0.22)";
         g.fillRect(x0, Math.min(ye, yt), x1 - x0, Math.abs(yt - ye));
-        g.fillStyle = "rgba(255, 107, 107, 0.16)";
+        g.fillStyle = "rgba(166, 74, 74, 0.22)";
         g.fillRect(x0, Math.min(ye, ys), x1 - x0, Math.abs(ys - ye));
         g.strokeStyle = "rgba(238, 236, 231, 0.7)";
         g.lineWidth = 1;
@@ -857,7 +857,7 @@ export class Drawings {
         const spct = ((it.pts[2].p - pe) / pe) * 100;
         label(`${long ? "Target" : "Target"} ${fmt.price(it.pts[1].p)} (${tpct >= 0 ? "+" : ""}${tpct.toFixed(2)}%)`, x0 + 6, yt + (yt < ye ? 12 : -12), { fg: "#0b0d12", bg: "#3acf85", line: "#3acf85" });
         label(`Stop ${fmt.price(it.pts[2].p)} (${spct >= 0 ? "+" : ""}${spct.toFixed(2)}%)`, x0 + 6, ys + (ys > ye ? -12 : 12), { fg: "#0b0d12", bg: "#ff6b6b", line: "#ff6b6b" });
-        label(`${long ? "Long" : "Short"}  ${fmt.price(pe)}  ·  reward : risk  ${rr.toFixed(2)}`, x0 + 6, ye, { fg: "#eeece7", bg: "#1f232b", line: "#4d535e" });
+        label(`${long ? "Long" : "Short"}  ${fmt.price(pe)}  ·  reward : risk  ${rr.toFixed(2)}`, x0 + 6, ye, { fg: "#eeece7", bg: "#161920", line: "#4d535e" });
         break;
       }
       case "text": {
@@ -892,7 +892,7 @@ export class Drawings {
   }
 }
 
-const FIBCOL = ["#80858f", "#ff6b6b", "#e8b04a", "#3acf85", "#5aa9ff", "#5a6dff", "#e879a8", "#e57a35"];
+const FIBCOL = ["#80858f", "#ff6b6b", "#c8893a", "#3acf85", "#8b97ff", "#5a6dff", "#a6aab2", "#c8893a"];
 
 function alphaC(hex, a) {
   if (hex[0] !== "#") return hex;

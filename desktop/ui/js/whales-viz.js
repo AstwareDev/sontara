@@ -1,7 +1,8 @@
 // Pictures for the Whales view, drawn as SVG strings sized to the panel:
 // a treemap (who holds how much), packed bubbles (every account, sized by
 // its balance and coloured by its profit), a concentration curve and an
-// hourly bar chart. No libraries; every function returns markup.
+// hourly bar chart. Flat solid fills only: no strokes, glows or gradients.
+// No libraries; every function returns markup.
 
 import { esc } from "./format.js";
 
@@ -73,7 +74,7 @@ export function treemap(items, w, h, { gap = 2 } = {}) {
       const big = cw > 78 && ch > 34;
       const mid = cw > 44 && ch > 22;
       const label = big
-        ? `<text x="${x0 + 8}" y="${y0 + 17}" class="tm-l">${esc(fit(c.label, Math.floor((cw - 14) / 6.6)))}</text><text x="${x0 + 8}" y="${y0 + 32}" class="tm-s">${esc(c.sub || "")}</text>`
+        ? `<text x="${x0 + 8}" y="${y0 + 17}" class="tm-l">${esc(fit(c.label, Math.floor((cw - 14) / 6.6)))}</text><text x="${x0 + 8}" y="${y0 + 32}" class="tm-n">${(c.sub || "").length * 6.3 <= cw - 14 ? esc(c.sub || "") : ""}</text>`
         : mid
           ? `<text x="${x0 + 6}" y="${y0 + 15}" class="tm-s">${esc(fit(c.label, Math.floor((cw - 10) / 6)))}</text>`
           : "";
@@ -112,7 +113,7 @@ export function bubbles(items, w, h) {
   const circ = placed
     .map(
       (p) =>
-        `<g class="bb-c" data-k="${esc(p.key || "")}"><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${p.color}" fill-opacity=".82" stroke="${p.color}" stroke-opacity=".9"/>${p.r > 20 ? `<text x="${p.x.toFixed(1)}" y="${(p.y + 3.5).toFixed(1)}" text-anchor="middle" class="bb-l">${esc(fit(p.label, Math.floor(p.r / 3.6)))}</text>` : ""}<title>${esc(p.label)}${p.sub ? " · " + esc(p.sub) : ""}</title></g>`,
+        `<g class="bb-c" data-k="${esc(p.key || "")}"><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.r.toFixed(1)}" fill="${p.color}"/>${p.r > 20 ? `<text x="${p.x.toFixed(1)}" y="${(p.y + 3.5).toFixed(1)}" text-anchor="middle" class="bb-l">${esc(fit(p.label, Math.floor(p.r / 3)))}</text>` : ""}<title>${esc(p.label)}${p.sub ? " · " + esc(p.sub) : ""}</title></g>`,
     )
     .join("");
   return `<svg class="wh-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img">${circ}</svg>`;
@@ -148,13 +149,13 @@ export function hourly(rows, w, h, colors) {
       const hb = ((b.BTC / max) * (h - 20)) | 0;
       const he = ((b.ETH / max) * (h - 20)) | 0;
       const when = new Date(now - (24 - i) * H).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-      return `<g><rect x="${x + 1}" y="${h - 14 - hb}" width="${bw - 3}" height="${hb}" rx="2" fill="${colors.BTC}"/><rect x="${x + 1}" y="${h - 14 - hb - he}" width="${bw - 3}" height="${he}" rx="2" fill="${colors.ETH}"/><title>${when} · BTC ${money(b.BTC)} · ETH ${money(b.ETH)}</title></g>`;
+      return `<g class="hr-c"><rect x="${x + 1}" y="${h - 14 - hb}" width="${bw - 3}" height="${hb}" fill="${colors.BTC}"/><rect x="${x + 1}" y="${h - 14 - hb - he}" width="${bw - 3}" height="${he}" fill="${colors.ETH}"/><title>${when} · BTC ${money(b.BTC)} · ETH ${money(b.ETH)}</title></g>`;
     })
     .join("");
   const ticks = [0, 6, 12, 18, 23]
-    .map((i) => `<text x="${30 + i * bw + bw / 2}" y="${h - 1}" text-anchor="middle" class="tm-s">${new Date(now - (24 - i) * H).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</text>`)
+    .map((i) => `<text x="${30 + i * bw + bw / 2}" y="${h - 1}" text-anchor="middle" class="tm-n">${new Date(now - (24 - i) * H).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</text>`)
     .join("");
-  return `<svg class="wh-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img"><text x="0" y="10" class="tm-s">${money(max)}</text>${bars}${ticks}</svg>`;
+  return `<svg class="wh-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img"><text x="0" y="10" class="tm-n">${money(max)}</text>${bars}${ticks}</svg>`;
 }
 
 /** A small area sparkline for a series of numbers. */
@@ -165,5 +166,5 @@ export function area(vals, w, h, color) {
   const sp = mx - mn || 1;
   const pts = vals.map((v, i) => [(i / (vals.length - 1)) * w, h - 3 - ((v - mn) / sp) * (h - 8)]);
   const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join("");
-  return `<svg class="wh-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><path d="${d}L${w} ${h}L0 ${h}Z" fill="${color}" fill-opacity=".14"/><path d="${d}" fill="none" stroke="${color}" stroke-width="1.5"/></svg>`;
+  return `<svg class="wh-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><path d="${d}" fill="none" stroke="${color}" stroke-width="1.5"/></svg>`;
 }

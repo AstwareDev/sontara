@@ -119,7 +119,7 @@ export function miniChart(spec) {
     }
     g.textAlign = "left";
     if (lo < 0 && hi > 0) {
-      g.strokeStyle = "#2c323e";
+      g.strokeStyle = "#252932";
       g.beginPath();
       g.moveTo(left, Math.round(yOf(0)) + 0.5);
       g.lineTo(W, Math.round(yOf(0)) + 0.5);
@@ -128,7 +128,7 @@ export function miniChart(spec) {
 
     // The hovered period.
     if (hover != null) {
-      g.fillStyle = "rgba(90, 109, 255, 0.07)";
+      g.fillStyle = "rgba(90, 109, 255, 0.06)";
       g.fillRect(left + slot * hover, top - 2, slot, bottom - top + 4);
     }
 
