@@ -24,7 +24,7 @@ const LEVEL = {
   unknown: "#80858f",
 };
 const LEVEL_NAME = { safe: "safe", watch: "watch", warning: "warning", critical: "critical", unknown: "not reported" };
-const SIGNAL = "#7088ff";
+const SIGNAL = "#5a6dff";
 // Each world map has its own colour, as in the terminal.
 const SCOPE_COLOR = { europe: SIGNAL, reserves: SIGNAL, stocks: "#e8b04a", ground: "#e57a35" };
 const SCOPES = ["europe", "reserves", "stocks", "ground"];

@@ -128,7 +128,7 @@ export function miniChart(spec) {
 
     // The hovered period.
     if (hover != null) {
-      g.fillStyle = "rgba(112, 136, 255, 0.07)";
+      g.fillStyle = "rgba(90, 109, 255, 0.07)";
       g.fillRect(left + slot * hover, top - 2, slot, bottom - top + 4);
     }
 

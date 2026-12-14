@@ -78,7 +78,7 @@ pub(crate) struct Theme {
 }
 
 /// The UI signal colour: focus, the logo, links. Night theme.
-pub const SIGNAL: Color = Color::Rgb(112, 136, 255);
+pub const SIGNAL: Color = Color::Rgb(90, 109, 255);
 /// The signal colour on the day theme.
 pub const SIGNAL_DAY: Color = Color::Rgb(51, 82, 232);
 

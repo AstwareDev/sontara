@@ -83,7 +83,7 @@ function titlebar() {
   bar.className = "titlebar";
   bar.setAttribute("data-tauri-drag-region", "");
   bar.innerHTML = `
-    <div class="brand" data-tauri-drag-region><img src="assets/mark.svg" alt="" data-tauri-drag-region><span class="word" data-tauri-drag-region>sontara</span></div>
+    <div class="brand" data-tauri-drag-region><img src="assets/icon.svg" alt="" data-tauri-drag-region><span class="word" data-tauri-drag-region>sontara</span></div>
     <div class="tabstrip"></div>
     <div class="drag-fill" data-tauri-drag-region></div>
     <div class="search" title="Search tickers, tabs and commands">${icon("search")}<span>Search</span><span class="kbd">Ctrl K</span></div>

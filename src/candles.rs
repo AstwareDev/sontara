@@ -1222,7 +1222,7 @@ mod tests {
             fib: dark(226, 182, 96),
             channel: dark(196, 198, 206),
             cone: dark(134, 146, 190),
-            graham: dark(112, 136, 255),
+            graham: dark(90, 109, 255),
             paper: dark(15, 17, 20),
         };
         render(&data, &colors, area, &mut buf, Some(&gfx));
