@@ -19,6 +19,7 @@ pub mod edgar;
 pub mod financials;
 pub mod finnhub;
 pub mod fundamentals;
+pub mod fx;
 pub mod history;
 pub mod keycheck;
 pub mod logos;

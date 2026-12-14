@@ -20,7 +20,7 @@ use crate::data::history::History;
 use crate::data::movers::Movers;
 use crate::data::news::News;
 use crate::data::venues::{self, Merged, Ticker};
-use crate::data::{BookFrom, Feed, FeedState, LiveQuote, Request, Source, Update, crypto};
+use crate::data::{BookFrom, Feed, FeedState, LiveQuote, Request, Source, Update, crypto, fx};
 use crate::econ;
 use crate::keys_form::{FormAction, KeysForm};
 use crate::oil;
@@ -923,7 +923,9 @@ impl App {
         let key = symbol.trim_end_matches("-USD");
         if let Some(q) = self.quotes.get(key) {
             let feed = if crypto::is_crypto(symbol) { Feed::Crypto } else { Feed::Stocks };
-            let live = self.feeds.get(&feed) == Some(&FeedState::Live(q.source));
+            // Currencies and metals come from Yahoo whatever source the shares use.
+            let live = self.feeds.get(&feed) == Some(&FeedState::Live(q.source))
+                || (fx::is_fx(symbol) && matches!(self.feeds.get(&feed), Some(FeedState::Live(_))));
             let badge = if live { Badge::Live(q.source) } else { Badge::Stale(q.source) };
             return Price { price: q.price, change_pct: q.change_pct, badge };
         }
@@ -976,12 +978,11 @@ impl App {
 
     fn request_rest(&mut self) {
         // Company numbers are for stocks; they change slowly.
-        if !crypto::is_crypto(&self.ticker)
-            && due_in(&mut self.fundamentals, &self.ticker.clone(), FUNDAMENTALS_FRESH_FOR)
+        if !has_no_company(&self.ticker) && due_in(&mut self.fundamentals, &self.ticker.clone(), FUNDAMENTALS_FRESH_FOR)
         {
             self.outbox.push(Request::Fundamentals { symbol: self.ticker.clone() });
         }
-        if !crypto::is_crypto(&self.ticker) && self.study_on_graham() && due(&mut self.bond, BOND_FRESH_FOR) {
+        if !has_no_company(&self.ticker) && self.study_on_graham() && due(&mut self.bond, BOND_FRESH_FOR) {
             self.outbox.push(Request::BondYield);
         }
     }
@@ -1004,7 +1005,7 @@ impl App {
     /// growth from the past five years (0–15%), today's AAA bond yield.
     pub fn graham_value(&self) -> Option<f64> {
         use crate::valuation::{GRAHAM_YIELD, clamp_growth, graham};
-        if crypto::is_crypto(&self.ticker) {
+        if has_no_company(&self.ticker) {
             return None;
         }
         let f = match self.ticker_fundamentals() {
@@ -1994,6 +1995,12 @@ impl App {
             None if crypto::is_crypto(&query) => {
                 return self.error(format!("{query} is a coin, so it has no suppliers to map. Try supply NVDA."));
             }
+            None if fx::is_fx(&query) => {
+                return self.error(format!(
+                    "{query} is {}, so it has no suppliers to map. Try supply NVDA.",
+                    fx::describe(&query)
+                ));
+            }
             None => query.to_ascii_uppercase(),
         };
         let tree = tree.or(self.supply.as_ref().map(|v| v.tree)).unwrap_or(false);
@@ -2212,6 +2219,12 @@ impl App {
         if crypto::is_crypto(&ticker) {
             return self.error(format!("{ticker} is a coin: it has no sales or reports. Try company AAPL."));
         }
+        if fx::is_fx(&ticker) {
+            return self.error(format!(
+                "{ticker} is {}: it has no sales or reports. Try company AAPL.",
+                fx::describe(&ticker)
+            ));
+        }
         self.supply = None;
         self.oil = None;
         // An open view keeps its page unless another is asked for.
@@ -2238,7 +2251,7 @@ impl App {
     }
 
     fn request_company(&mut self) {
-        if self.company.is_none() || crypto::is_crypto(&self.ticker) {
+        if self.company.is_none() || has_no_company(&self.ticker) {
             return;
         }
         let symbol = self.ticker.clone();
@@ -2635,6 +2648,11 @@ fn loaded<T>(result: Result<T, String>) -> Load<T> {
         Ok(v) => Load::Ready(v),
         Err(e) => Load::Failed(e),
     }
+}
+
+/// Coins, currencies and metals have no company, so no reports or Graham value.
+fn has_no_company(symbol: &str) -> bool {
+    crypto::is_crypto(symbol) || fx::is_fx(symbol)
 }
 
 fn capitalise(s: &str) -> String {

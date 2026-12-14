@@ -57,7 +57,7 @@ const PAGES = [
 const MCP_CLAUDE_CODE = "claude mcp add sontara -- sontara mcp";
 const MCP_JSON = JSON.stringify({ mcpServers: { sontara: { command: "sontara", args: ["mcp"] } } }, null, 2);
 const MCP_TOOLS = [
-  ["get_quote", "Live prices for up to 20 stocks or coins"],
+  ["get_quote", "Live prices for up to 20 stocks, coins, currency pairs or metals"],
   ["get_chart_data", "Candles over 1 day to 5 years"],
   ["analyze_chart", "Every chart theory, Graham's value, the last 40 candles"],
   ["get_news", "Recent headlines for a ticker"],

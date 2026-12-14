@@ -6,7 +6,7 @@
 use chrono::{DateTime, Duration as Days, Utc};
 use serde::Deserialize;
 
-use super::{Source, crypto, keycheck::network, stocks::Keys, yahoo::yahoo_symbol};
+use super::{Source, crypto, fx, keycheck::network, stocks::Keys, yahoo::yahoo_symbol};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Headline {
@@ -29,6 +29,7 @@ const MAX: usize = 20;
 
 pub async fn fetch(client: &reqwest::Client, symbol: &str, keys: &Keys) -> Result<News, String> {
     let is_crypto = crypto::is_crypto(symbol);
+    let is_fx = fx::is_fx(symbol);
     let mut errors = Vec::new();
     let done = |r: Result<Vec<Headline>, String>, source: Source, errors: &mut Vec<String>| match r {
         Ok(items) if !items.is_empty() => Some(News { items: tidy(focus(items, symbol)), source }),
@@ -42,17 +43,20 @@ pub async fn fetch(client: &reqwest::Client, symbol: &str, keys: &Keys) -> Resul
         }
     };
     if let Some(key) = &keys.finnhub
+        && !is_fx
         && let Some(n) = done(finnhub(client, symbol, is_crypto, key).await, Source::Finnhub, &mut errors)
     {
         return Ok(n);
     }
-    if let (Some((id, secret)), false) = (&keys.alpaca, is_crypto)
+    if let (Some((id, secret)), false) = (&keys.alpaca, is_crypto || is_fx)
         && let Some(n) = done(alpaca(client, symbol, id, secret).await, Source::Alpaca, &mut errors)
     {
         return Ok(n);
     }
     // Yahoo finds coin news by name ("Bitcoin"), not by "BTC-USD".
     let query = match (is_crypto, crypto::name(symbol)) {
+        // Yahoo's search takes the symbol itself (GC=F, EURUSD=X) for these.
+        _ if is_fx => symbol.to_string(),
         (true, Some(name)) => name.to_string(),
         (true, None) => format!("{} crypto", symbol.trim_end_matches("-USD")),
         (false, _) => yahoo_symbol(symbol),

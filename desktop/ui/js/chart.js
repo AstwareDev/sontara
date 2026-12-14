@@ -321,10 +321,15 @@ export class Chart {
     return this.host.clientWidth - this.axisW;
   }
 
+  /** A price written for this chart's market (a currency needs more decimals than a share). */
+  px(v) {
+    return fmt.price(v, this.data?.symbol);
+  }
+
   /** The price axis is as wide as its longest label. */
   measureAxis(hi) {
     this.ctx.font = MONO;
-    const w = this.ctx.measureText(fmt.price(hi * 1.1)).width;
+    const w = this.ctx.measureText(this.px(hi * 1.1)).width;
     this.axisW = Math.max(58, Math.ceil(w) + 18);
     return this.axisW;
   }
@@ -462,7 +467,7 @@ export class Chart {
       g.moveTo(0, y);
       g.lineTo(pw, y);
       g.stroke();
-      g.fillText(fmt.price(t), pw + 8, y);
+      g.fillText(this.px(t), pw + 8, y);
     }
 
     // Time labels.
@@ -649,7 +654,7 @@ export class Chart {
         g.setLineDash([]);
       }
       if (m.label) {
-        const t = m.ink === "Fib" ? `${m.label} ${fmt.price(y1)}` : m.label;
+        const t = m.ink === "Fib" ? `${m.label} ${this.px(y1)}` : m.label;
         const tw = g.measureText(t).width;
         const lx = Math.min(pw - tw - 4, xOf(x1) - tw - 2);
         const ly = yOf(y1) - 2;
@@ -798,7 +803,7 @@ export class Chart {
     if (rsiH) this.paintRsi(g, cs, i0, i1, xOf, pw, priceBottom + 12, rsiH);
 
     if (grahamY != null) {
-      const label = fmt.price(gv);
+      const label = this.px(gv);
       if (grahamY < top - 2) edgeTag(g, pw, top - 18, "▲ Graham " + label);
       else if (grahamY > priceBottom + 2) edgeTag(g, pw, priceBottom - 4, "▼ Graham " + label);
       else tag(g, pw, grahamY, label, C.graham, "#10142c");
@@ -818,7 +823,7 @@ export class Chart {
       g.stroke();
       g.setLineDash([]);
       g.globalAlpha = 1;
-      tag(g, pw, ly, fmt.price(last.c), lastUp ? "#2f8a5f" : "#a64a4a", "#eeece7");
+      tag(g, pw, ly, this.px(last.c), lastUp ? "#2f8a5f" : "#a64a4a", "#eeece7");
     }
 
     // Crosshair and the legend for the bar under it.
@@ -837,7 +842,7 @@ export class Chart {
       g.lineTo(pw, y);
       g.stroke();
       g.setLineDash([]);
-      if (hv.y <= priceBottom) tag(g, pw, y, fmt.price(pOf(hv.y)), "#252932", "#eeece7");
+      if (hv.y <= priceBottom) tag(g, pw, y, this.px(pOf(hv.y)), "#252932", "#eeece7");
       const tl = stamp(cs[hi_].t, d.range, true);
       g.font = MONO;
       const tw = g.measureText(tl).width + 12;
@@ -938,20 +943,20 @@ export class Chart {
     const avgV = vols.length ? vols.reduce((a, b) => a + b, 0) / vols.length : 0;
     const row = (k, v, cls = "") => `<div class="tr"><span class="tk">${k}</span><span class="tv num ${cls}">${v}</span></div>`;
     let h = `<div class="th"><span>${stamp(c.t, d.range, true)}</span><span class="num ${fmt.tone(chp)}">${fmt.pct(chp)}</span></div>`;
-    h += row("Open", fmt.price(c.o)) + row("High", fmt.price(c.h)) + row("Low", fmt.price(c.l)) + row("Close", fmt.price(c.c), fmt.tone(ch));
+    h += row("Open", this.px(c.o)) + row("High", this.px(c.h)) + row("Low", this.px(c.l)) + row("Close", this.px(c.c), fmt.tone(ch));
     h += `<div class="tsep"></div>`;
-    h += row(prev != null ? "Change" : "Open to close", `${ch >= 0 ? "+" : ""}${fmt.price(ch)}`, fmt.tone(ch));
-    h += row("Range", `${fmt.price(range)} <span class="dim">${((range / c.o) * 100).toFixed(2)}%</span>`);
+    h += row(prev != null ? "Change" : "Open to close", `${ch >= 0 ? "+" : ""}${this.px(ch)}`, fmt.tone(ch));
+    h += row("Range", `${this.px(range)} <span class="dim">${((range / c.o) * 100).toFixed(2)}%</span>`);
     if (c.v) h += row("Volume", `${fmt.size(c.v)}${avgV ? ` <span class="${c.v > avgV * 1.5 ? "accent" : "dim"}">${(c.v / avgV).toFixed(1)}× avg</span>` : ""}`);
     if (this.opts.studies.has("ma")) {
-      if (d.sma_fast[i] != null) h += row(`<i style="background:${C.maFast}"></i>MA 50`, fmt.price(d.sma_fast[i]));
-      if (d.sma_slow[i] != null) h += row(`<i style="background:${C.maSlow}"></i>MA 200`, fmt.price(d.sma_slow[i]));
+      if (d.sma_fast[i] != null) h += row(`<i style="background:${C.maFast}"></i>MA 50`, this.px(d.sma_fast[i]));
+      if (d.sma_slow[i] != null) h += row(`<i style="background:${C.maSlow}"></i>MA 200`, this.px(d.sma_slow[i]));
     }
-    if (this.opts.studies.has("bb") && d.bands[i]) h += row("Bollinger", `${fmt.price(d.bands[i].lower)} – ${fmt.price(d.bands[i].upper)}`);
+    if (this.opts.studies.has("bb") && d.bands[i]) h += row("Bollinger", `${this.px(d.bands[i].lower)} – ${this.px(d.bands[i].upper)}`);
     const gv = this.opts.graham?.value;
     if (gv > 0) {
       const gap = (c.c / gv - 1) * 100;
-      h += `<div class="tsep"></div>` + row(`<i style="background:${C.graham}"></i>Graham`, `${fmt.price(gv)} <span class="${gap > 0 ? "down" : "up"}">${gap >= 0 ? "+" : ""}${gap.toFixed(0)}%</span>`);
+      h += `<div class="tsep"></div>` + row(`<i style="background:${C.graham}"></i>Graham`, `${this.px(gv)} <span class="${gap > 0 ? "down" : "up"}">${gap >= 0 ? "+" : ""}${gap.toFixed(0)}%</span>`);
       const crossed = this.crossAt?.get(i);
       if (crossed != null) h += `<div class="tnote ${crossed ? "up" : "down"}">Closed ${crossed ? "above" : "below"} Graham's value</div>`;
     }
@@ -974,7 +979,7 @@ export class Chart {
     const row = (k, v, cls = "") => `<div class="tr"><span class="tk">${k}</span><span class="tv num ${cls}">${v}</span></div>`;
     const what = { Up: "If it breaks out upward", Down: "If it breaks down", Flat: b.step === 1 && b.start >= this.data.candles.length - 1 ? "If it stays in its box" : "A typical box from here" }[b.path];
     let h = `<div class="th"><span>${b.step > 1 ? "The step after" : what}</span>${b.odds != null ? `<span class="num ${b.path === "Up" ? "up" : "down"}">${Math.round(b.odds * 100)}%</span>` : ""}</div>`;
-    h += row("Box", `${fmt.price(b.bottom)} – ${fmt.price(b.top)}`);
+    h += row("Box", `${this.px(b.bottom)} – ${this.px(b.top)}`);
     h += row("Length", `about ${b.end - b.start} bars`);
     if (o) {
       h += `<div class="tsep"></div>`;
@@ -999,17 +1004,17 @@ export class Chart {
     const prev = d.candles[i - 1]?.c ?? c.o;
     const ch = ((c.c - prev) / prev) * 100;
     const part = (k, v, cls = "") => `<span><span class="k">${k}</span> <span class="${cls}">${v}</span></span>`;
-    let h = part("O", fmt.price(c.o)) + part("H", fmt.price(c.h)) + part("L", fmt.price(c.l)) + part("C", fmt.price(c.c), fmt.tone(ch));
+    let h = part("O", this.px(c.o)) + part("H", this.px(c.h)) + part("L", this.px(c.l)) + part("C", this.px(c.c), fmt.tone(ch));
     h += part("", fmt.pct(ch), fmt.tone(ch));
     if (c.v) h += part("Vol", fmt.size(c.v));
     if (this.opts.studies.has("ma")) {
-      if (d.sma_fast[i] != null) h += `<span style="color:${C.maFast}">MA50 ${fmt.price(d.sma_fast[i])}</span>`;
-      if (d.sma_slow[i] != null) h += `<span style="color:${C.maSlow}">MA200 ${fmt.price(d.sma_slow[i])}</span>`;
+      if (d.sma_fast[i] != null) h += `<span style="color:${C.maFast}">MA50 ${this.px(d.sma_fast[i])}</span>`;
+      if (d.sma_slow[i] != null) h += `<span style="color:${C.maSlow}">MA200 ${this.px(d.sma_slow[i])}</span>`;
     }
     const gr = this.opts.graham;
     if (gr?.value > 0) {
       const gap = (c.c / gr.value - 1) * 100;
-      h += `<span style="color:${C.graham}">Graham ${fmt.price(gr.value)} <span class="${gap > 0 ? "down" : "up"}">(${gap >= 0 ? "price +" : "price "}${gap.toFixed(0)}%)</span></span>`;
+      h += `<span style="color:${C.graham}">Graham ${this.px(gr.value)} <span class="${gap > 0 ? "down" : "up"}">(${gap >= 0 ? "price +" : "price "}${gap.toFixed(0)}%)</span></span>`;
     }
     this.legend.innerHTML = h;
   }

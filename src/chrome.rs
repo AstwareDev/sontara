@@ -369,7 +369,7 @@ pub fn draw_palette(f: &mut Frame, app: &mut App, t: &Theme) {
         let pr = app.price(&sym);
         let mut cx = put(buf, inner.x + 2, cy, crate::names::name(&sym).unwrap_or(&sym), base.fg(t.subtitle), right);
         if pr.badge != crate::app::Badge::Sample {
-            cx = put(buf, cx + 2, cy, &format!("{:.2}", pr.price), base.fg(t.text), right);
+            cx = put(buf, cx + 2, cy, &crate::ui::format_price_for(&sym, pr.price), base.fg(t.text), right);
             let c = if pr.change_pct >= 0.0 { t.up } else { t.down };
             cx = put(buf, cx + 1, cy, &format!("{:+.2}%", pr.change_pct), base.fg(c), right);
         }

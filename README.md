@@ -608,7 +608,7 @@ Give the full path to `sontara` as the command if it is not on your PATH.
 
 | Tool | What it gives |
 |---|---|
-| `get_quote` | Price, previous close and change today for up to 20 stocks or coins |
+| `get_quote` | Price, previous close and change today for up to 20 stocks, coins, currency pairs (`EURUSD`) or metals (`XAU`, `XAG`) |
 | `get_chart_data` | Candles over 1 day to 5 years, with the change, high and low |
 | `analyze_chart` | A technical read of the daily chart: moves, 52-week range, Graham's value, every chart theory's reading, the last 40 candles. It states what the chart shows and predicts nothing |
 | `get_news` | Up to 15 recent headlines, with publisher and link |
