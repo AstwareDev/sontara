@@ -517,6 +517,13 @@ pub fn search(shared: State<'_, Shared>, query: String) -> Vec<Hit> {
 
 /// A ticker's logo as a `data:` address, or None if no source has one.
 /// Downloaded once, then read from the disk cache.
+/// Reads one of the data sources the Whales view uses (see
+/// `sontara_core::data::proxy` for the hosts that are allowed).
+#[tauri::command]
+pub async fn whales_fetch(shared: State<'_, Shared>, url: String, body: Option<String>, _trim: Option<u32>) -> Res<String> {
+    sontara_core::data::proxy::fetch(&shared.client, &url, body.as_deref()).await
+}
+
 #[tauri::command]
 pub async fn logo(shared: State<'_, Shared>, symbol: String) -> Res<Option<String>> {
     let symbol = ticker(&symbol)?;

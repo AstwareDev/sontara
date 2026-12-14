@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src ipc: http://ipc.localhost https://raw.githubusercontent.com https://api.github.com https://bff.capitoltrades.com https://api.hyperliquid.xyz https://stats-data.hyperliquid.xyz https://api.blockchair.com https://api.coingecko.com https://api.worldbank.org"
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src ipc: http://ipc.localhost https://raw.githubusercontent.com https://api.github.com https://bff.capitoltrades.com https://api.hyperliquid.xyz https://stats-data.hyperliquid.xyz https://api.blockchair.com https://api.coingecko.com https://api.worldbank.org https://mempool.space https://www.walletexplorer.com"
     }
   },
   "bundle": {
