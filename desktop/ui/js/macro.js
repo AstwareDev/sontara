@@ -43,7 +43,7 @@ const CREDITS = "World Bank (CC BY 4.0) · Eurostat · ArmStatBank (National Sta
 const GOOD = "#3acf85";
 const BAD = "#ff6b6b";
 const MID = "#80858f";
-const SIGNAL = "#7088ff";
+const SIGNAL = "#5a6dff";
 const VIEWS = {
   world: { west: -170, east: 190, south: -56, north: 78 },
   europe: { west: -24, east: 42, south: 34, north: 70.5 },

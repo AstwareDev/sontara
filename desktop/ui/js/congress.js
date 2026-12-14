@@ -26,7 +26,7 @@ const LIMIT = 45;
 const GOOD = "#3acf85";
 const BAD = "#ff6b6b";
 const LATE = "#f0b24b";
-const PARTY = { D: "#7088ff", R: "#f0a04b", I: "#80858f" };
+const PARTY = { D: "#5a6dff", R: "#f0a04b", I: "#80858f" };
 const SHOW = 400; // rows drawn at once on the long trade lists (more as you scroll)
 
 // ------------------------------------------------------------------ words

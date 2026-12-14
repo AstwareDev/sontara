@@ -29,7 +29,7 @@ const ROI = { day: "roiDay", week: "roiWeek", month: "roiMonth", all: "roiAll" }
 const GOOD = "#3acf85";
 const BAD = "#ff6b6b";
 const WARN = "#f0b24b";
-const CHAIN = { BTC: "#f0a04b", ETH: "#7088ff" };
+const CHAIN = { BTC: "#f0a04b", ETH: "#5a6dff" };
 const SUPPLY = { BTC: 21e6 };
 
 // ------------------------------------------------------------------ words
