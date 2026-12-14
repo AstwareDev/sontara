@@ -5,7 +5,7 @@
 //! answer arrives later as an event, so no call ever waits on the network.
 
 use serde::Serialize;
-use sontara_core::data::{Request, crypto, venues};
+use sontara_core::data::{Request, crypto, fx, venues};
 use sontara_core::portfolio::Holding;
 use sontara_core::secrets::{self, KeyName, Origin};
 use sontara_core::studies::Study;
@@ -19,6 +19,8 @@ type Res<T> = Result<T, String>;
 
 fn ticker(s: &str) -> Res<String> {
     let t = s.trim().to_ascii_uppercase();
+    // "EUR/USD" and "XAUUSD" are a currency pair and gold: the feeds know them as EURUSD=X and GC=F.
+    let t = fx::resolve(&t).unwrap_or(t);
     let ok = !t.is_empty() && t.len() <= 16 && t.chars().all(|c| c.is_ascii_alphanumeric() || ".-^=".contains(c));
     if ok { Ok(t) } else { Err(format!("\"{s}\" is not a ticker")) }
 }
@@ -43,10 +45,19 @@ pub struct Boot {
     venues: Vec<VenueInfo>,
     /// Coins Sontara knows by name, for search.
     coins: Vec<(String, &'static str)>,
+    /// Currency pairs and metals Sontara knows by name.
+    markets: Vec<MarketInfo>,
     /// Settings or portfolio files that could not be read.
     problems: Vec<String>,
     /// Whether any market data key is set (if not, the UI offers setup).
     has_keys: bool,
+}
+
+#[derive(Serialize)]
+pub struct MarketInfo {
+    symbol: &'static str,
+    name: &'static str,
+    kind: fx::Kind,
 }
 
 #[derive(Serialize)]
@@ -77,6 +88,7 @@ pub fn boot(shared: State<'_, Shared>) -> Boot {
         feeds: lock(&shared.feeds).values().cloned().collect(),
         venues: venues::ALL.into_iter().map(|s| VenueInfo { name: s.name(), short: venues::short(s) }).collect(),
         coins: crypto_names(),
+        markets: fx::ALL.iter().map(|i| MarketInfo { symbol: i.symbol, name: i.name, kind: i.kind }).collect(),
         problems: std::mem::take(&mut *lock(&shared.problems)),
         has_keys: KeyName::ALL.into_iter().any(|k| matches!(secrets::load(k), Ok(Some(_)))),
     }
@@ -138,7 +150,7 @@ pub fn movers(shared: State<'_, Shared>) {
 #[tauri::command]
 pub fn fundamentals(shared: State<'_, Shared>, symbol: String) -> Res<()> {
     let symbol = ticker(&symbol)?;
-    if !crypto::is_crypto(&symbol) {
+    if !crypto::is_crypto(&symbol) && !fx::is_fx(&symbol) {
         shared.hub().request(Request::Fundamentals { symbol });
     }
     Ok(())
@@ -149,7 +161,11 @@ pub fn fundamentals(shared: State<'_, Shared>, symbol: String) -> Res<()> {
 #[tauri::command]
 pub fn company(shared: State<'_, Shared>, symbol: String) -> Res<()> {
     let contact = lock(&shared.config).sec_contact();
-    shared.hub().request(Request::Company { symbol: ticker(&symbol)?, contact });
+    let symbol = ticker(&symbol)?;
+    // Currencies and metals have no company behind them to read.
+    if !fx::is_fx(&symbol) {
+        shared.hub().request(Request::Company { symbol, contact });
+    }
     Ok(())
 }
 
@@ -501,15 +517,24 @@ pub fn search(shared: State<'_, Shared>, query: String) -> Vec<Hit> {
         }
     }
     for (t, n) in sontara_core::names::search(&q, 8) {
-        push(t.to_string(), n.to_string(), if crypto::is_crypto(t) { "crypto" } else { "stock" });
+        push(t.to_string(), n.to_string(), if crypto::is_crypto(t) { "crypto" } else { kind_of(t, "stock") });
     }
     if let Ok(t) = ticker(&q) {
-        let kind = if crypto::is_crypto(&t) { "crypto" } else { "ticker" };
+        let kind = if crypto::is_crypto(&t) { "crypto" } else { kind_of(&t, "ticker") };
         let n = name(&t);
         push(t, n, kind);
     }
     hits.truncate(14);
     hits
+}
+
+/// "currency" or "metal" for those markets, else `other`.
+fn kind_of(symbol: &str, other: &'static str) -> &'static str {
+    match fx::kind(symbol) {
+        Some(fx::Kind::Currency) => "currency",
+        Some(fx::Kind::Metal) => "metal",
+        None => other,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -534,6 +559,9 @@ pub async fn whales_fetch(
 #[tauri::command]
 pub async fn logo(shared: State<'_, Shared>, symbol: String) -> Res<Option<String>> {
     let symbol = ticker(&symbol)?;
+    if fx::is_fx(&symbol) {
+        return Ok(None);
+    }
     Ok(shared.logos.get(&shared.client, &symbol).await)
 }
 
@@ -625,6 +653,9 @@ pub async fn supply(
     };
     if crypto::is_crypto(&root) {
         return Err(format!("{root} is a coin, so it has no suppliers to map."));
+    }
+    if fx::is_fx(&root) {
+        return Err(format!("{root} is {}, so it has no suppliers to map.", fx::describe(&root)));
     }
     // Private companies and foreign-only listings have no SEC filings.
     let quote = match graph.company(&root) {

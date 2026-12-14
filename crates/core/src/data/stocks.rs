@@ -9,6 +9,10 @@
 //!   normal. Instead of treating silence as failure, the connection is
 //!   checked with a ping.
 //!
+//! Currencies and metals (see fx.rs) are on this feed too, but only Yahoo
+//! has them. Whatever source is live for the stocks, they are asked of
+//! Yahoo alongside it.
+//!
 //! The stream also feeds the order book panel for the stock that is open:
 //! its trades (time and sales) and, on Alpaca, the best bid and ask on IEX.
 //! Free stock feeds don't publish deeper levels.
@@ -24,7 +28,7 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::book::{Book, Print, Side};
-use super::{Feed, FeedState, Source, Update, alpaca, crypto, finnhub, keycheck, send, yahoo};
+use super::{Feed, FeedState, Source, Update, alpaca, crypto, finnhub, fx, keycheck, send, yahoo};
 use crate::secrets::{self, KeyName};
 use crypto::friendly;
 
@@ -151,7 +155,7 @@ fn live(tx: &Sender<Update>, source: Source) -> bool {
 
 /// The stock whose order book is on screen, if it is a stock.
 fn book_stock(book: &watch::Receiver<Option<String>>) -> Option<String> {
-    book.borrow().clone().filter(|s| !crypto::is_crypto(s))
+    book.borrow().clone().filter(|s| !crypto::is_crypto(s) && !fx::is_fx(s))
 }
 
 /// Sends one trade to the order book panel. Returns false when the app is closing.
@@ -172,16 +176,48 @@ async fn stream(
     book: &mut watch::Receiver<Option<String>>,
     tx: &Sender<Update>,
 ) -> Ended {
-    match source {
-        Source::Alpaca => match &keys.alpaca {
-            Some((id, secret)) => stream_alpaca(id, secret, syms, client, book, tx).await,
-            None => Ended::failed(false, "no keys"),
-        },
-        Source::Finnhub => match &keys.finnhub {
-            Some(key) => stream_finnhub(key, syms, client, book, tx).await,
-            None => Ended::failed(false, "no key"),
-        },
-        _ => poll_yahoo(syms, client, tx).await,
+    // Alpaca and Finnhub know stocks only; the currencies and metals go to Yahoo.
+    let (money, stocks): (Vec<String>, Vec<String>) = syms.iter().cloned().partition(|s| fx::is_fx(s));
+    if source == Source::Yahoo || stocks.is_empty() {
+        return poll_yahoo(syms, client, tx).await;
+    }
+    let main = async {
+        match source {
+            Source::Alpaca => match &keys.alpaca {
+                Some((id, secret)) => stream_alpaca(id, secret, &stocks, client, book, tx).await,
+                None => Ended::failed(false, "no keys"),
+            },
+            Source::Finnhub => match &keys.finnhub {
+                Some(key) => stream_finnhub(key, &stocks, client, book, tx).await,
+                None => Ended::failed(false, "no key"),
+            },
+            _ => poll_yahoo(&stocks, client, tx).await,
+        }
+    };
+    if money.is_empty() {
+        return main.await;
+    }
+    tokio::select! {
+        ended = main => ended,
+        // It only returns when the app is closing.
+        () = poll_money(&money, client, tx) => Ended::closing(),
+    }
+}
+
+/// Asks Yahoo for the currencies and metals every 15 seconds, next to a
+/// stock source that cannot. A failed round is skipped quietly: the stocks
+/// beside them decide whether the feed is up. Returns when the app closes.
+async fn poll_money(syms: &[String], client: &reqwest::Client, tx: &Sender<Update>) {
+    let mut tick = interval(YAHOO_EVERY);
+    loop {
+        tick.tick().await;
+        for sym in syms {
+            if let Ok(Some((price, pc))) = yahoo::quote(client, sym).await
+                && !emit(tx, sym, price, pc, Source::Yahoo)
+            {
+                return;
+            }
+        }
     }
 }
 

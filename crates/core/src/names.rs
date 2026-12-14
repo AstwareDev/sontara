@@ -5,7 +5,7 @@
 //! and the coins Sontara follows), not a full directory: any other ticker
 //! still opens when it is typed.
 
-use crate::data::crypto;
+use crate::data::{crypto, fx};
 
 /// Ticker and name, largest companies first.
 const STOCKS: &[(&str, &str)] = &[
@@ -124,7 +124,7 @@ const STOCKS: &[(&str, &str)] = &[
 /// The everyday name for a ticker, if it is a well-known one.
 pub fn name(symbol: &str) -> Option<&'static str> {
     let s = symbol.trim().to_ascii_uppercase();
-    STOCKS.iter().find(|(t, _)| *t == s).map(|(_, n)| *n).or_else(|| crypto::name(&s))
+    STOCKS.iter().find(|(t, _)| *t == s).map(|(_, n)| *n).or_else(|| crypto::name(&s)).or_else(|| fx::name(&s))
 }
 
 /// Coins Sontara knows by name, in the order people usually look for them.
@@ -141,7 +141,11 @@ pub fn search(query: &str, limit: usize) -> Vec<(&'static str, &'static str)> {
     if q.is_empty() {
         return Vec::new();
     }
-    let all = STOCKS.iter().copied().chain(COINS.iter().filter_map(|c| crypto::name(c).map(|n| (*c, n))));
+    let all = STOCKS
+        .iter()
+        .copied()
+        .chain(COINS.iter().filter_map(|c| crypto::name(c).map(|n| (*c, n))))
+        .chain(fx::ALL.iter().map(|i| (i.symbol, i.name)));
     let mut scored: Vec<(u8, usize, (&str, &str))> = all
         .enumerate()
         .filter_map(|(i, (t, n))| {
@@ -149,7 +153,7 @@ pub fn search(query: &str, limit: usize) -> Vec<(&'static str, &'static str)> {
             let nl = n.to_ascii_lowercase();
             let rank = if tl == q {
                 0
-            } else if tl.starts_with(&q) {
+            } else if tl.starts_with(&q) || nl == q {
                 1
             } else if nl.starts_with(&q) || nl.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) {
                 2
@@ -179,5 +183,15 @@ mod tests {
         assert!(search("zzzz", 3).is_empty());
         assert_eq!(name("nvda"), Some("Nvidia"));
         assert_eq!(name("ETH"), Some("Ethereum"));
+    }
+
+    #[test]
+    fn finds_currencies_and_metals() {
+        assert_eq!(search("gold", 3)[0].0, "GC=F");
+        assert_eq!(search("silver", 3)[0].0, "SI=F");
+        assert_eq!(search("eurusd", 3)[0].0, "EURUSD=X");
+        assert_eq!(search("franc", 3)[0].0, "USDCHF=X");
+        assert_eq!(name("gc=f"), Some("Gold"));
+        assert_eq!(name("EURUSD=X"), Some("Euro / US dollar"));
     }
 }

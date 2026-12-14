@@ -212,7 +212,7 @@ fn parse_book(args: &[&str], mut view: Option<crate::app::BookView>) -> Result<C
         };
         match pick {
             Some(v) => view = Some(v),
-            None if ticker.is_none() => ticker = Some(w.to_ascii_uppercase()),
+            None if ticker.is_none() => ticker = Some(symbol(w)),
             None => {
                 return Err(ParseError(format!(
                     "Unknown exchange \"{w}\". Try binance, coinbase, kraken, okx, bybit, kucoin, gate, bitget, crypto.com, mexc or all."
@@ -244,9 +244,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
     let spec = SPECS.iter().find(|s| s.name == head || (!s.alias.is_empty() && s.alias == head));
 
     let need_ticker = |usage: &str| -> Result<String, ParseError> {
-        args.first()
-            .map(|t| t.to_ascii_uppercase())
-            .ok_or_else(|| ParseError(format!("Which ticker? For example: {usage}")))
+        args.first().map(|t| symbol(t)).ok_or_else(|| ParseError(format!("Which ticker? For example: {usage}")))
     };
 
     match spec.map(|s| s.name) {
@@ -260,7 +258,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Ok(Command::Chart(t, range))
         }
         Some("hold") => parse_hold(args).map(Command::Hold),
-        Some("news") => Ok(Command::News(args.first().map(|t| t.to_ascii_uppercase()))),
+        Some("news") => Ok(Command::News(args.first().map(|t| symbol(t)))),
         Some("watch") => {
             let help = || ParseError("Try: watch add NVDA AMD, or watch rm NVDA".into());
             let (verb, rest) = args.split_first().ok_or_else(help)?;
@@ -277,7 +275,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             Ok(if remove { Command::WatchRemove(list) } else { Command::WatchAdd(list) })
         }
         Some("compare") if args.len() >= 2 => {
-            Ok(Command::Compare(args.iter().map(|t| t.to_ascii_uppercase()).collect()))
+            Ok(Command::Compare(args.iter().map(|t| symbol(t)).collect()))
         }
         Some("compare") => Err(ParseError("Compare needs two tickers: compare AAPL MSFT".into())),
         Some("crypto") => Ok(Command::Crypto(need_ticker("crypto BTC")?)),
@@ -321,7 +319,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             for w in args {
                 match crate::app::CompanyPage::parse(w) {
                     Some(p) if page.is_none() => page = Some(p),
-                    _ => ticker = ticker.or(Some(w.to_ascii_uppercase())),
+                    _ => ticker = ticker.or(Some(symbol(w))),
                 }
             }
             Ok(Command::Company(ticker, page))
@@ -340,7 +338,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
             for w in args {
                 match crate::congress::Page::parse(w) {
                     Some(p) => page = Some(p),
-                    None => ticker = Some(w.to_ascii_uppercase()),
+                    None => ticker = Some(symbol(w)),
                 }
             }
             Ok(Command::Congress(page.or(ticker.as_ref().map(|_| crate::congress::Page::Trades)), ticker))
@@ -357,7 +355,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some("dashboard") => Ok(Command::Dashboard),
         Some("window") => {
             let what = args.first().map(|s| s.to_ascii_lowercase());
-            Ok(Command::Window(what, args.get(1).map(|t| t.to_ascii_uppercase())))
+            Ok(Command::Window(what, args.get(1).map(|t| symbol(t))))
         }
         Some("sec") => match args.first() {
             Some(e) => Ok(Command::SecContact(e.to_string())),
@@ -366,7 +364,7 @@ pub fn parse(line: &str) -> Result<Command, ParseError> {
         Some("keys") => Ok(Command::Keys),
         Some("help") => Ok(Command::Help),
         Some("quit") => Ok(Command::Quit),
-        _ if args.is_empty() && looks_like_ticker(first) => Ok(Command::Open(first.to_ascii_uppercase())),
+        _ if args.is_empty() && looks_like_ticker(first) => Ok(Command::Open(symbol(first))),
         _ => Err(match closest(&head) {
             Some(s) => ParseError(format!("Unknown command \"{first}\". Did you mean \"{}\"?", s.name)),
             None => ParseError(format!("Unknown command \"{first}\". Press ? to see every command.")),
@@ -378,7 +376,7 @@ fn parse_tab(args: &[&str]) -> Result<TabCmd, ParseError> {
     use crate::app::Panel;
     let Some(first) = args.first() else { return Ok(TabCmd::New(None, None)) };
     let word = first.to_ascii_lowercase();
-    let ticker = |i: usize| args.get(i).map(|t| t.to_ascii_uppercase());
+    let ticker = |i: usize| args.get(i).map(|t| symbol(t));
     match word.as_str() {
         "next" | "n" | ">" => Ok(TabCmd::Next),
         "prev" | "previous" | "p" | "<" => Ok(TabCmd::Prev),
@@ -411,7 +409,7 @@ fn parse_hold(args: &[&str]) -> Result<Hold, ParseError> {
             .filter(|n| n.is_finite() && *n > 0.0)
             .ok_or_else(|| ParseError(format!("\"{s}\" isn't a number above zero.")))
     };
-    let symbol = rest.first().map(|t| t.to_ascii_uppercase()).ok_or_else(help)?;
+    let symbol = rest.first().map(|t| symbol(t)).ok_or_else(help)?;
     let price = rest.get(2).map(|p| num(p)).transpose()?;
     match verb.to_ascii_lowercase().as_str() {
         "add" | "buy" | "+" => {
@@ -439,7 +437,7 @@ pub fn ticker_list(words: &[&str]) -> Result<Vec<String>, ParseError> {
         if !looks_like_ticker(w) {
             return Err(ParseError(format!("\"{w}\" doesn't look like a ticker.")));
         }
-        let t = w.to_ascii_uppercase();
+        let t = symbol(w);
         if !out.contains(&t) {
             out.push(t);
         }
@@ -453,6 +451,12 @@ pub fn several_tickers(line: &str) -> Option<Vec<String>> {
     let list = ticker_list(&words).ok()?;
     (list.len() >= 2 && words.iter().all(|w| SPECS.iter().all(|s| !s.name.eq_ignore_ascii_case(w.trim_matches(',')))))
         .then_some(list)
+}
+
+/// A ticker as typed: upper case, with `eurusd` or `xau` read as the currency pair or metal.
+fn symbol(word: &str) -> String {
+    let t = word.to_ascii_uppercase();
+    crate::data::fx::resolve(&t).unwrap_or(t)
 }
 
 pub fn looks_like_ticker(s: &str) -> bool {

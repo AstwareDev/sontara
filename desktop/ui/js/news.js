@@ -258,7 +258,7 @@ function tickerCard(t, h) {
   return `<div class="nr-tick" data-sym="${fmt.esc(t)}" title="Open ${fmt.esc(t)}">
     ${logoHtml(t, 30)}
     <div class="nt-id"><b>${fmt.esc(t)}</b><span>${fmt.esc(nameOf(t) || (isCrypto(t) ? "Crypto" : ""))}</span></div>
-    <div class="nt-n"><span class="dim">Price</span><b class="num">${q ? fmt.price(q.price) : "—"}</b></div>
+    <div class="nt-n"><span class="dim">Price</span><b class="num">${q ? fmt.price(q.price, t) : "—"}</b></div>
     <div class="nt-n"><span class="dim">Today</span><b class="num ${q ? fmt.tone(q.change_pct) : ""}">${q ? fmt.pct(q.change_pct) : "—"}</b></div>
     <div class="nt-n"><span class="dim">Since this story</span><b class="num ${fmt.tone(since)}">${since != null ? fmt.pct(since) : "—"}</b></div>
     ${isCrypto(t) ? "" : `<button class="chip off" data-co>${icon("company")} Company</button>`}

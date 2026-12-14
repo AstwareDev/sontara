@@ -10,13 +10,13 @@ use crate::{studies, theories};
 
 /// The text an assistant reads about a ticker: moves, theory readings and
 /// the latest daily candles. `candles` are daily, oldest first.
-pub fn dossier(symbol: &str, candles: &[Candle], graham: Option<f64>, crypto: bool) -> String {
+pub fn dossier(symbol: &str, candles: &[Candle], graham: Option<f64>, note: Option<&str>) -> String {
     use std::fmt::Write;
     let mut s = String::new();
     let date =
         |t: i64| chrono::DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
     let Some(last) = candles.last() else { return s };
-    let _ = writeln!(s, "Ticker: {symbol}{}", if crypto { " (crypto, trades every day)" } else { "" });
+    let _ = writeln!(s, "Ticker: {symbol}{}", note.map(|n| format!(" ({n})")).unwrap_or_default());
     let _ = writeln!(s, "Latest daily bar: {}. Last close: {}.\n", date(last.t), fmt(last.c));
 
     let closes: Vec<f64> = candles.iter().map(|c| c.c).collect();
@@ -60,8 +60,11 @@ pub fn dossier(symbol: &str, candles: &[Candle], graham: Option<f64>, crypto: bo
 pub fn fmt(v: f64) -> String {
     if v.abs() >= 100.0 {
         format!("{v:.2}")
-    } else if v.abs() >= 1.0 {
+    } else if v.abs() >= 10.0 {
         format!("{v:.3}")
+    } else if v.abs() >= 1.0 {
+        // Four, so a currency pair reads 1.0791 and not 1.079.
+        format!("{v:.4}")
     } else {
         format!("{v:.5}")
     }
@@ -107,7 +110,7 @@ mod tests {
     #[test]
     fn the_dossier_carries_the_chart() {
         let c = candles(80);
-        let d = dossier("TEST", &c, Some(90.0), false);
+        let d = dossier("TEST", &c, Some(90.0), None);
         assert!(d.contains("Ticker: TEST") && d.contains("Graham value"));
         assert!(d.contains("Darvas") && d.contains("Last 40 daily candles"));
     }

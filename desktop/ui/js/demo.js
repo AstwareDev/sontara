@@ -9,10 +9,11 @@ let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const gauss = () => (rnd() + rnd() + rnd() + rnd() - 2) / 1.15;
 
-const BASE = { AAPL: 231.4, MSFT: 438.2, NVDA: 142.6, TSLA: 352.1, AMZN: 214.8, SPY: 604.3, BTC: 96420, ETH: 3612, SOL: 238.4 };
+const BASE = { "GC=F": 3743.7, "SI=F": 43.68, "PL=F": 1287.7, "EURUSD=X": 1.0791, "GBPUSD=X": 1.2918, "USDJPY=X": 161.37, AAPL: 231.4, MSFT: 438.2, NVDA: 142.6, TSLA: 352.1, AMZN: 214.8, SPY: 604.3, BTC: 96420, ETH: 3612, SOL: 238.4 };
 const NAMES = {
   BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", AAPL: "Apple", MSFT: "Microsoft", NVDA: "Nvidia", TSLA: "Tesla",
   AMZN: "Amazon", SPY: "S&P 500 fund (SPDR)", AMD: "Advanced Micro Devices (AMD)", TSM: "Taiwan Semiconductor (TSMC)",
+  "GC=F": "Gold", "SI=F": "Silver", "PL=F": "Platinum", "EURUSD=X": "Euro / US dollar", "GBPUSD=X": "British pound / US dollar", "USDJPY=X": "US dollar / Japanese yen",
   GOOGL: "Alphabet (Google) class A", META: "Meta Platforms (Facebook)", PLTR: "Palantir",
 };
 const CRYPTO = ["BTC", "ETH", "SOL", "XRP", "DOGE"];
@@ -181,6 +182,7 @@ export const demo = {
           version: "0.1.0 demo", watchlist, studies: ["box", "ma"], chart_style: "candles", sec_contact: "",
           quotes: watchlist.map((s) => ({ symbol: s, price: price(s), change_pct: (price(s) / open[s] - 1) * 100, source: "sample", live: false })),
           feeds: [], venues: VENUES.map(([name, short]) => ({ name, short })),
+          markets: [["GC=F", "Gold", "metal"], ["SI=F", "Silver", "metal"], ["PL=F", "Platinum", "metal"], ["EURUSD=X", "Euro / US dollar", "currency"], ["GBPUSD=X", "British pound / US dollar", "currency"], ["USDJPY=X", "US dollar / Japanese yen", "currency"]].map(([symbol, name, kind]) => ({ symbol, name, kind })),
           coins: [["BTC", "Bitcoin"], ["ETH", "Ethereum"], ["SOL", "Solana"], ["XRP", "XRP"], ["DOGE", "Dogecoin"]],
           problems: [], has_keys: true,
         };

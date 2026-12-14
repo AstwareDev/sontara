@@ -15,7 +15,7 @@ use crate::config::Config;
 use crate::congress;
 use crate::data::history::{self, Candle};
 use crate::data::stocks::{self, Keys};
-use crate::data::{bonds, crypto, financials, fundamentals, keycheck, movers, news, yahoo};
+use crate::data::{bonds, crypto, financials, fundamentals, fx, keycheck, movers, news, yahoo};
 use crate::portfolio::{self, Portfolio};
 use crate::valuation::{GRAHAM_YIELD, clamp_growth, graham};
 use crate::{econ, oil};
@@ -67,17 +67,16 @@ fn tool(name: &str, title: &str, about: &str, props: Value, required: &[&str]) -
 
 /// The tool list for `tools/list`.
 pub fn definitions() -> Vec<Value> {
-    let symbol =
-        json!({"type": "string", "description": "Ticker, e.g. AAPL, NVDA, BTC, ETH.", "minLength": 1, "maxLength": 16});
+    let symbol = json!({"type": "string", "description": "Ticker, e.g. AAPL, NVDA, BTC, ETH; a currency pair such as EURUSD or USDJPY; or a metal: XAU (gold), XAG (silver), XPT (platinum), XPD (palladium), HG=F (copper).", "minLength": 1, "maxLength": 16});
     let range = json!({"type": "string", "enum": ["1d", "5d", "1m", "6m", "1y", "5y"], "default": "6m",
         "description": "How far back: 1 day, 5 days, 1 month, 6 months, 1 year or 5 years."});
     vec![
         tool(
             "get_quote",
             "Live quotes",
-            "Latest price, previous close and change today for up to 20 tickers (stocks, ETFs and crypto) at once.",
+            "Latest price, previous close and change today for up to 20 tickers (stocks, ETFs, crypto, currency pairs such as EURUSD, and metals such as XAU for gold or XAG for silver) at once. Metals are front-month futures prices.",
             json!({"symbols": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_SYMBOLS,
-                "description": "Tickers, e.g. [\"AAPL\", \"BTC\"]."}}),
+                "description": "Tickers, e.g. [\"AAPL\", \"BTC\", \"EURUSD\", \"XAU\"]."}}),
             &["symbols"],
         ),
         tool(
@@ -162,6 +161,8 @@ fn valid_symbol(s: &str) -> bool {
 
 fn symbol_of(a: &Value) -> Result<String, String> {
     let t = a["symbol"].as_str().ok_or("`symbol` is required, e.g. \"AAPL\"")?.trim().to_ascii_uppercase();
+    // "EUR/USD" and "XAUUSD" name a currency pair or a metal; Yahoo's own symbol is what is asked for.
+    let t = fx::resolve(&t).unwrap_or(t);
     if valid_symbol(&t) { Ok(t) } else { Err(format!("`{t}` is not a ticker")) }
 }
 
@@ -173,6 +174,7 @@ fn symbols_of(a: &Value) -> Result<Vec<String>, String> {
     };
     let mut out: Vec<String> = Vec::new();
     for s in raw.iter().map(|s| s.trim().to_ascii_uppercase()).filter(|s| !s.is_empty()) {
+        let s = fx::resolve(&s).unwrap_or(s);
         if !valid_symbol(&s) {
             return Err(format!("`{s}` is not a ticker"));
         }
@@ -325,6 +327,9 @@ impl Env {
         if crypto::is_crypto(sym) {
             return Err(format!("{sym} is a coin: Graham's value is for stocks only"));
         }
+        if fx::is_fx(sym) {
+            return Err(format!("{sym} is {}: Graham's value is for stocks only", fx::describe(sym)));
+        }
         let (fund, fin, bond) = tokio::join!(
             fundamentals::fetch(&self.client, sym, self.keys.finnhub.clone()),
             financials::fetch(&self.client, sym, &self.contact, self.keys.finnhub.clone()),
@@ -402,8 +407,16 @@ impl Env {
         if c.len() < 30 {
             return Err(format!("{sym} has only {} daily bars: too little to analyse", c.len()));
         }
-        let graham = self.graham_inputs(&sym).await.ok().and_then(|g| g.value);
-        Ok(analyst::dossier(&sym, &c, graham, crypto::is_crypto(&sym)))
+        let graham = if fx::is_fx(&sym) { None } else { self.graham_inputs(&sym).await.ok().and_then(|g| g.value) };
+        let note = if crypto::is_crypto(&sym) {
+            Some("crypto, trades every day".to_string())
+        } else if fx::is_fx(&sym) {
+            let what = fx::name(&sym).map(|n| format!("{n}, ")).unwrap_or_default();
+            Some(format!("{what}{}, trades five days a week; metals are futures prices", fx::describe(&sym)))
+        } else {
+            None
+        };
+        Ok(analyst::dossier(&sym, &c, graham, note.as_deref()))
     }
 
     async fn congress(&self, a: &Value) -> Result<String, String> {
@@ -579,6 +592,9 @@ impl Env {
         let sym = symbol_of(a)?;
         if crypto::is_crypto(&sym) {
             return Err(format!("{sym} is a coin: company numbers exist for stocks only"));
+        }
+        if fx::is_fx(&sym) {
+            return Err(format!("{sym} is {}: company numbers exist for stocks only", fx::describe(&sym)));
         }
         let (fund, fin) = tokio::join!(
             fundamentals::fetch(&self.client, &sym, self.keys.finnhub.clone()),
@@ -984,6 +1000,9 @@ mod tests {
     fn symbols_are_checked() {
         assert_eq!(symbol_of(&json!({"symbol": " aapl "})).unwrap(), "AAPL");
         assert_eq!(symbol_of(&json!({"symbol": "BRK.B"})).unwrap(), "BRK.B");
+        assert_eq!(symbol_of(&json!({"symbol": "eur/usd"})).unwrap(), "EURUSD=X");
+        assert_eq!(symbol_of(&json!({"symbol": "xau"})).unwrap(), "GC=F");
+        assert_eq!(symbols_of(&json!({"symbols": "AAPL, xagusd,EURUSD"})).unwrap(), ["AAPL", "SI=F", "EURUSD=X"]);
         assert!(symbol_of(&json!({})).is_err());
         assert!(symbol_of(&json!({"symbol": ""})).is_err());
         assert!(symbol_of(&json!({"symbol": "AAPL; DROP"})).is_err());

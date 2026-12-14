@@ -17,7 +17,7 @@ import { congress } from "./congress.js";
 import { whales } from "./whales.js";
 import { supply } from "./supply.js";
 import {
-  isCrypto, nameOf, needChart, needCompany, needFundamentals, needMovers, needNews, newTab, open, openView, pub,
+  isCrypto, isFx, noCompany, nameOf, needChart, needCompany, needFundamentals, needMovers, needNews, newTab, open, openView, pub,
   pushWants, quote, setRange, state, sub, toast,
 } from "./store.js";
 import { el, empty, frame, painter } from "./ui.js";
@@ -98,7 +98,7 @@ export function watchlist(opts) {
       r.querySelector(".wl-name").textContent = nameOf(s) || (isCrypto(s) ? "Crypto" : "");
       const p = r.querySelector(".wl-price");
       const c = r.querySelector(".wl-chg");
-      p.textContent = q ? fmt.price(q.price) : "—";
+      p.textContent = q ? fmt.price(q.price, s) : "—";
       p.classList.toggle("sample", q && !q.live);
       c.textContent = q ? fmt.pct(q.change_pct) : "";
       c.className = "wl-chg num " + (q && q.live ? fmt.tone(q.change_pct) : "sample");
@@ -213,7 +213,7 @@ export function chart(opts) {
       logoFor = s;
       quoteHead.querySelector(".qlogo").replaceChildren(logo(s, 26));
     }
-    quoteHead.querySelector(".price").textContent = q ? fmt.price(q.price) : "";
+    quoteHead.querySelector(".price").textContent = q ? fmt.price(q.price, s) : "";
     const ch = quoteHead.querySelector(".chg");
     ch.textContent = q ? fmt.pct(q.change_pct) : "";
     ch.className = "chg num " + (q ? fmt.tone(q.change_pct) : "");
@@ -229,8 +229,8 @@ export function chart(opts) {
     thBtn.innerHTML = `${icon("stats")} Theories${thOn ? ` · ${thOn}` : ""}`;
     thMenu.querySelectorAll(".theory-row").forEach((r) => r.classList.toggle("on", state.studies.has(r.dataset.k)));
     style.innerHTML = icon(state.chartStyle === "candles" ? "candles" : "line");
-    co.style.display = s && !isCrypto(s) ? "" : "none";
-    gChip.style.display = s && !isCrypto(s) ? "" : "none";
+    co.style.display = s && !noCompany(s) ? "" : "none";
+    gChip.style.display = s && !noCompany(s) ? "" : "none";
     gChip.classList.toggle("off", !state.grahamLine);
     const key = s + "|" + state.range;
     const entry = state.charts.get(key);
@@ -250,7 +250,7 @@ export function chart(opts) {
       return;
     }
     let graham = null;
-    if (state.grahamLine && !isCrypto(s)) {
+    if (state.grahamLine && !noCompany(s)) {
       value.need(s);
       const m = value.model(s);
       if (m.value) graham = { value: m.value };
@@ -305,6 +305,11 @@ export function book(opts) {
   const paint = () => {
     const s = state.symbol;
     const crypto = isCrypto(s);
+    if (isFx(s)) {
+      modes.style.display = from.style.display = "none";
+      f.sub.textContent = "";
+      return (f.body.innerHTML = empty("Currencies and metals trade over the counter: there is no public order book. The chart and quote above are live."));
+    }
     modes.style.display = crypto ? "" : "none";
     from.style.display = crypto && state.bookMode === "book" ? "" : "none";
     from.value = state.bookFrom;
@@ -441,12 +446,12 @@ export function stats(opts) {
     const day = state.charts.get(s + "|1d")?.data?.candles;
     const yr = state.charts.get(s + "|1y")?.data;
     const kv = [];
-    kv.push(["Price", q ? `<span class="num">${fmt.price(q.price)}</span> <span class="num ${fmt.tone(q.change_pct)}">${fmt.pct(q.change_pct)}</span>` : "—"]);
+    kv.push(["Price", q ? `<span class="num">${fmt.price(q.price, s)}</span> <span class="num ${fmt.tone(q.change_pct)}">${fmt.pct(q.change_pct)}</span>` : "—"]);
     if (q) kv.push(["Source", `${q.live ? q.source : "waiting for a feed"}`]);
     if (day?.length) {
       const lo = Math.min(...day.map((c) => c.l));
       const hi = Math.max(...day.map((c) => c.h));
-      kv.push(["Day range", `<span class="num">${fmt.price(lo)} – ${fmt.price(hi)}</span>`]);
+      kv.push(["Day range", `<span class="num">${fmt.price(lo, s)} – ${fmt.price(hi, s)}</span>`]);
     }
     const F = fu?.ok;
     if (F) {
@@ -459,12 +464,12 @@ export function stats(opts) {
       if (F.industry) kv.push(["Industry", fmt.esc(F.industry)]);
     }
     if (yr?.rsi != null) kv.push(["RSI 14", `<span class="num">${yr.rsi.toFixed(0)}</span> <span class="dim">${yr.rsi >= 70 ? "overbought" : yr.rsi <= 30 ? "oversold" : "neutral"}</span>`]);
-    const note = fu?.err && !isCrypto(s) ? `<div class="dim" style="margin-top:8px">${fmt.esc(fu.err)}</div>` : "";
+    const note = fu?.err && !noCompany(s) ? `<div class="dim" style="margin-top:8px">${fmt.esc(fu.err)}</div>` : "";
     const sig = yr?.signals?.length
       ? yr.signals.map((x) => `<div class="signal ${x.tone.toLowerCase()}"><span class="n">${fmt.esc(x.name)}</span><span class="tx">${fmt.esc(x.text)}</span></div>`).join("")
       : `<div class="dim">${state.charts.get(s + "|1y")?.err ? fmt.esc(state.charts.get(s + "|1y").err) : "Reading the daily chart…"}</div>`;
     let val = "";
-    if (!isCrypto(s)) {
+    if (!noCompany(s)) {
       value.need(s);
       const m = value.model(s);
       const tone = m.gap == null ? "" : m.gap > 0 ? "down" : "up";
@@ -505,7 +510,7 @@ export function movers(opts) {
     const rows = (list) =>
       list
         .slice(0, 8)
-        .map((x) => `<div class="mover-row" data-nav data-s="${fmt.esc(x.symbol)}"><span class="mv-sym">${logoHtml(x.symbol, 18)}${fmt.esc(x.symbol)}</span><span class="num">${fmt.price(x.price)}</span><span class="num ${fmt.tone(x.change_pct)}" style="text-align:right">${fmt.pct(x.change_pct)}</span></div>`)
+        .map((x) => `<div class="mover-row" data-nav data-s="${fmt.esc(x.symbol)}"><span class="mv-sym">${logoHtml(x.symbol, 18)}${fmt.esc(x.symbol)}</span><span class="num">${fmt.price(x.price, x.symbol)}</span><span class="num ${fmt.tone(x.change_pct)}" style="text-align:right">${fmt.pct(x.change_pct)}</span></div>`)
         .join("");
     f.body.innerHTML = `<div class="subhead">Gainers</div>${rows(m.ok.gainers)}<div class="subhead">Losers</div>${rows(m.ok.losers)}`;
     f.body.querySelectorAll(".mover-row").forEach((r, i) => (r.onclick = (e) => {
@@ -562,7 +567,7 @@ export function portfolio(opts) {
     f.body.innerHTML = "";
     for (const h of P.holdings) {
       const r = el(`<div class="pf-row" data-nav title="Right-click to remove"><span class="pf-l"></span>
-        <div class="pf-name"><div class="wl-sym">${fmt.esc(h.symbol)}</div><div class="wl-name num">${fmt.size(h.shares)} @ ${fmt.price(h.avg_cost)}</div></div>
+        <div class="pf-name"><div class="wl-sym">${fmt.esc(h.symbol)}</div><div class="wl-name num">${fmt.size(h.shares)} @ ${fmt.price(h.avg_cost, h.symbol)}</div></div>
         <div class="pf-num"><div class="num v"></div><div class="num p"></div></div></div>`);
       r.querySelector(".pf-l").replaceWith(logo(h.symbol, 24));
       r.onclick = (e) => (e.ctrlKey || e.metaKey ? newTab("dashboard", h.symbol) : open(h.symbol));

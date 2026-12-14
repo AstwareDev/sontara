@@ -24,7 +24,7 @@ import {
 
 const CATS = [
   ["all", "All"], ["tickers", "Tickers"], ["views", "Views"], ["tabs", "Tabs"], ["chart", "Chart"],
-  ["watchlist", "Watchlist"], ["crypto", "Crypto"], ["energy", "Energy"], ["settings", "Settings"],
+  ["watchlist", "Watchlist"], ["crypto", "Crypto"], ["markets", "Currencies & metals"], ["energy", "Energy"], ["settings", "Settings"],
 ];
 const RANGE_NAMES = { "1d": "1 day", "5d": "5 days", "1m": "1 month", "6m": "6 months", "1y": "1 year", "5y": "5 years" };
 const POPULAR = ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "BTC", "ETH", "SPY", "QQQ"];
@@ -143,7 +143,7 @@ function tickerRow(group, s, name) {
   const q = quote(s);
   return {
     group, cat: "tickers", sym: s, label: s, cap: name || NAMES.get(s) || nameOf(s) || (isCrypto(s) ? "Crypto" : ""),
-    hint: q ? `${fmt.price(q.price)}` : "", change: q?.change_pct, starred: watched(s), words: s,
+    hint: q ? `${fmt.price(q.price, s)}` : "", change: q?.change_pct, starred: watched(s), words: s,
     run: () => openTicker(s), newTab: () => (remember(s), newTab("dashboard", s)),
   };
 }
@@ -225,6 +225,19 @@ function crypto(text, cat) {
     for (const x of state.venues) v.push({ group: g, cat: "crypto", icon: "book", label: `${s} order book from ${x.name}`, words: "exchange venue", run: () => setBook(x.name.toLowerCase()) });
   } else {
     v.push({ group: g, cat: "crypto", icon: "coin", label: "Open Bitcoin", words: "btc coin", run: () => openTicker("BTC") });
+  }
+  return v;
+}
+
+/** Currencies and metals: gold and silver first, then the pairs. */
+function markets(text, cat) {
+  const v = [];
+  if (cat === "markets" && !text) {
+    for (const m of state.markets.values()) v.push({ ...tickerRow(m.kind === "metal" ? "Metals" : "Currencies", m.symbol, m.name), cat: "markets" });
+  } else {
+    v.push({ group: "Currencies & metals", cat: "markets", icon: "coin", label: "Open gold", words: "xau gold metal bullion commodity", run: () => openTicker("GC=F") });
+    v.push({ group: "Currencies & metals", cat: "markets", icon: "coin", label: "Open silver", words: "xag silver metal commodity", run: () => openTicker("SI=F") });
+    v.push({ group: "Currencies & metals", cat: "markets", icon: "coin", label: "Open EUR/USD", words: "euro dollar eurusd forex currency fx exchange rate", run: () => openTicker("EURUSD=X") });
   }
   return v;
 }
@@ -479,7 +492,7 @@ function build(raw, cat, sub, hits) {
     groups.push(tick);
     groups.push(views());
   }
-  groups.push(tabs(), chart(), watchRows(raw.trim()), crypto(text, cat), whaleItems(), congressItems(), energy(), panels(), settings());
+  groups.push(tabs(), chart(), watchRows(raw.trim()), crypto(text, cat), markets(text, cat), whaleItems(), congressItems(), energy(), panels(), settings());
   for (const g of groups) {
     const rows = g.filter((r) => cat === "all" || r.cat === cat);
     // Ticker rows from search are already matched (by name too).
@@ -528,7 +541,7 @@ export function openPalette(initial = "", { hint = "" } = {}) {
     if (sub) {
       const q = quote(sub);
       catsEl.innerHTML = `<div class="cb-sub"><span class="cb-sub-logo"></span><div><b>${fmt.esc(sub)}</b> <span class="dim">${fmt.esc(nameOf(sub) || "")}</span></div>
-        ${q ? `<span class="num">${fmt.price(q.price)}</span><span class="num ${fmt.tone(q.change_pct)}">${fmt.pct(q.change_pct)}</span>` : ""}
+        ${q ? `<span class="num">${fmt.price(q.price, sub)}</span><span class="num ${fmt.tone(q.change_pct)}">${fmt.pct(q.change_pct)}</span>` : ""}
         <button class="cb-star${watched(sub) ? " on" : ""}" title="On or off the watchlist (Ctrl+S)">${icon("watchlist")}<span>${watched(sub) ? "On the watchlist" : "Add to watchlist"}</span></button></div>`;
       catsEl.querySelector(".cb-sub-logo").replaceWith(logo(sub, 28));
       catsEl.querySelector(".cb-star").onclick = async () => { await toggleWatch(sub); render(); };

@@ -8,7 +8,7 @@
 use chrono::{DateTime, Duration as Days, Utc};
 use serde::Deserialize;
 
-use super::{Source, crypto, keycheck::network, yahoo::yahoo_symbol};
+use super::{Source, crypto, fx, keycheck::network, yahoo::yahoo_symbol};
 use crate::range::Range;
 
 /// One bar: start time (Unix seconds), open, high, low, close, and volume
@@ -78,6 +78,8 @@ pub async fn fetch(
             Ok(_) => errors.push("Binance: no data".to_string()),
             Err(e) => errors.push(format!("Binance: {e}")),
         }
+    } else if fx::is_fx(symbol) {
+        // Alpaca has no currencies or metals: Yahoo only.
     } else if let Some((id, secret)) = &alpaca_keys {
         match alpaca(client, symbol, range, id, secret).await {
             Ok(points) if !points.is_empty() => return Ok(History { candles: points, source: Source::Alpaca }),

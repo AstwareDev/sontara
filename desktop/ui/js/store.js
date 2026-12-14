@@ -2,7 +2,7 @@
 // what they show changed. Everything that arrives from Rust lands here.
 
 import { call, on } from "./api.js";
-import { feedSym } from "./format.js";
+import { feedSym, fxSymbol, isFx as fxMarket } from "./format.js";
 
 export const state = {
   version: "",
@@ -11,6 +11,7 @@ export const state = {
   feeds: new Map(), // "crypto" | "stocks" | "book" | exchange -> { state, source, text }
   venues: [],
   coins: new Map(), // BTC -> Bitcoin
+  markets: new Map(), // GC=F -> { symbol, name, kind: "metal" | "currency" }
   symbol: null, // the ticker on screen
   // Browser-style tabs, as in the terminal app: each shows the whole
   // dashboard or one panel full size, for one ticker.
@@ -62,7 +63,10 @@ export function pub(topic, data) {
 
 export const isCrypto = (s) => state.coins.has(feedSym(s)) || /-USD$/.test(s || "");
 export const quote = (s) => state.quotes.get(feedSym(s));
-export const nameOf = (s) => state.coins.get(feedSym(s)) || state.fundamentals.get(s)?.ok?.name || "";
+export const isFx = (s) => fxMarket(s);
+/** Coins, currencies and metals have no company, reports or Graham value. */
+export const noCompany = (s) => isCrypto(s) || isFx(s);
+export const nameOf = (s) => state.coins.get(feedSym(s)) || state.markets.get(String(s).toUpperCase())?.name || state.fundamentals.get(s)?.ok?.name || "";
 
 // --------------------------------------------------------------- requests
 
@@ -84,10 +88,10 @@ export function needNews(symbol) {
   if (symbol && due("news|" + symbol, 5 * 60e3)) call("news", { symbol }).catch(toast);
 }
 export function needFundamentals(symbol) {
-  if (symbol && !isCrypto(symbol) && due("fund|" + symbol, 3600e3)) call("fundamentals", { symbol }).catch(toast);
+  if (symbol && !noCompany(symbol) && due("fund|" + symbol, 3600e3)) call("fundamentals", { symbol }).catch(toast);
 }
 export function needCompany(symbol) {
-  if (symbol && !isCrypto(symbol) && due("co|" + symbol, 6 * 3600e3)) call("company", { symbol }).catch(toast);
+  if (symbol && !noCompany(symbol) && due("co|" + symbol, 6 * 3600e3)) call("company", { symbol }).catch(toast);
 }
 export function needMovers() {
   if (due("movers", 2 * 60e3)) call("movers").catch(toast);
@@ -96,6 +100,7 @@ export function needMovers() {
 /** Opens a ticker in the current tab. */
 export function open(symbol) {
   symbol = (symbol || "").trim().toUpperCase();
+  symbol = fxSymbol(symbol) || symbol;
   if (!symbol) return;
   if (!state.tabs.length) state.tabs = [{ view: "dashboard", symbol }];
   state.tabs[state.active].symbol = symbol;

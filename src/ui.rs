@@ -12,7 +12,7 @@ use crate::app::{App, Badge, ChartState, Load, Panel, format_money, signed_money
 use crate::candles::{self, ChartStyle};
 use crate::command::{self, Range};
 use crate::data::history::{self, Candle};
-use crate::data::{Feed, FeedState};
+use crate::data::{Feed, FeedState, fx};
 use crate::keys_form::{FieldStatus, KeysForm};
 use crate::portfolio;
 use crate::secrets::{self, KeyName, Origin};
@@ -608,7 +608,7 @@ fn draw_movers(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                 .iter()
                 .take(each)
                 .chain(m.losers.iter().take(each))
-                .map(|x| row(w, &x.symbol, &format_price(x.price), x.change_pct, t))
+                .map(|x| row(w, &x.symbol, &format_price_for(&x.symbol, x.price), x.change_pct, t))
                 .collect()
         }
         _ => {
@@ -620,7 +620,7 @@ fn draw_movers(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
                     .iter()
                     .take(area.height.saturating_sub(1).max(1) as usize)
                     .map(|(sym, pct)| {
-                        let mut line = row(w, sym, &format_price(app.price(sym).price), *pct, t);
+                        let mut line = row(w, sym, &format_price_for(sym, app.price(sym).price), *pct, t);
                         glow_price(&mut line, 1, app, t, sym, Instant::now());
                         line
                     })
@@ -675,7 +675,7 @@ fn draw_watchlist(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         .map(|(i, sym)| {
             let q = app.price(sym);
             let (mark, mark_style) = badge_mark(q.badge, t);
-            let mut line = row(area.width.saturating_sub(3), sym, &format_price(q.price), q.change_pct, t);
+            let mut line = row(area.width.saturating_sub(3), sym, &format_price_for(sym, q.price), q.change_pct, t);
             glow_price(&mut line, 1, app, t, sym, now);
             line.spans.insert(0, Span::styled(format!("{mark} "), mark_style));
             // The open row is highlighted, with a violet bar on its left;
@@ -803,7 +803,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
     let (arrow, color) = if q.change_pct >= 0.0 { ("▲", t.up) } else { ("▼", t.down) };
     let mut spans = vec![
         Span::styled(
-            format!(" {} ", format_price(q.price)),
+            format!(" {} ", format_price_for(&app.ticker, q.price)),
             price_style(app, t, &app.ticker, Style::new().fg(t.text).bold(), Instant::now()),
         ),
         Span::styled(format!("  {arrow} {:+.2}%", q.change_pct), color),
@@ -922,7 +922,7 @@ fn draw_chart(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         graham,
         future,
         x_labels,
-        price_label: format_price,
+        price_label: price_label_for(&app.ticker),
         reveal: 1.0,
     };
     let colors = candles::Colors {
@@ -1081,7 +1081,7 @@ fn draw_tape(f: &mut Frame, app: &App, t: &Theme, area: Rect) {
         }
         spans.push(Span::styled(format!(" {sym} "), Style::new().fg(t.text).bold()));
         spans.push(Span::styled(
-            format!("{} ", format_price(q.price)),
+            format!("{} ", format_price_for(sym, q.price)),
             price_style(app, t, sym, Style::new().fg(t.text), now),
         ));
         spans.push(Span::styled(format!("{arrow}{:.2}% ", q.change_pct.abs()), color));
@@ -1266,6 +1266,23 @@ pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
     Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
+}
+
+/// The chart axis's way of writing a price: more decimals for currencies and metals.
+fn price_label_for(symbol: &str) -> fn(f64) -> String {
+    match fx::kind(symbol) {
+        Some(fx::Kind::Currency) => |p| format!("{p:.d$}", d = fx::digits("EURUSD=X", p).unwrap_or(2)),
+        Some(fx::Kind::Metal) => |p| format!("{p:.d$}", d = fx::digits("GC=F", p).unwrap_or(2)),
+        None => format_price,
+    }
+}
+
+/// A price as its market writes it: currencies and metals need more decimals than a share.
+pub(crate) fn format_price_for(symbol: &str, p: f64) -> String {
+    match fx::digits(symbol, p) {
+        Some(d) => format!("{p:.d$}"),
+        None => format_price(p),
+    }
 }
 
 pub(crate) fn format_price(p: f64) -> String {

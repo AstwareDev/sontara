@@ -17,7 +17,7 @@ import { icon } from "./icons.js";
 import { fillLogos, logoHtml } from "./logo.js";
 import { miniChart } from "./minichart.js";
 import { markCursor } from "./nav.js";
-import { isCrypto, needChart, needCompany, quote, state, sub, toast } from "./store.js";
+import { isCrypto, isFx, needChart, needCompany, quote, state, sub, toast } from "./store.js";
 import { el, empty, frame, painter } from "./ui.js";
 import * as value from "./value.js";
 
@@ -136,6 +136,11 @@ export function company(opts) {
       f.sub.textContent = "";
       return (f.body.innerHTML = empty(`Company numbers are for stocks. <b>${fmt.esc(s)}</b> is a coin.`));
     }
+    if (isFx(s)) {
+      pages.style.display = sec.style.display = "none";
+      f.sub.textContent = "";
+      return (f.body.innerHTML = empty(`Company numbers are for stocks. <b>${fmt.esc(s)}</b> is ${fmt.isMetal(s) ? "a metal" : "a currency"}.`));
+    }
     pages.style.display = sec.style.display = "";
     needCompany(s);
     value.need(s);
@@ -201,7 +206,7 @@ function head({ s, F, q }) {
     <div class="co-id">${logoHtml(s, 44)}<div><div class="co-name">${fmt.esc(F.name)}</div>
       <div class="co-meta">${fmt.esc(s)} · reports in ${fmt.esc(F.currency)} · fiscal year ends in ${fy}</div></div></div>
     <div class="co-facts">
-      <div class="co-fact"><span>Price</span><b class="num">${q ? fmt.price(q.price) : "—"}</b><em class="${q ? fmt.tone(q.change_pct) : ""}">${q ? fmt.pct(q.change_pct) + " today" : ""}</em></div>
+      <div class="co-fact"><span>Price</span><b class="num">${q ? fmt.price(q.price, s) : "—"}</b><em class="${q ? fmt.tone(q.change_pct) : ""}">${q ? fmt.pct(q.change_pct) + " today" : ""}</em></div>
       <div class="co-fact"><span>Market value</span><b class="num">${mcap ? fmt.money(mcap) : "—"}</b><em>${F.shares ? fmt.size(F.shares[0]) + " shares" : ""}</em></div>
       <div class="co-fact go" data-go="market" title="How it is worked out"><span>${icon("value")} Graham value</span><b class="num accent">${m.value ? fmt.price(m.value) : "—"}</b><em class="${m.gap == null ? "" : m.gap > 0 ? "down" : "up"}">${m.gap == null ? "" : m.gap > 0 ? `price ${m.gap.toFixed(0)}% above` : `price ${(-m.gap).toFixed(0)}% below`}</em></div>
       ${next}

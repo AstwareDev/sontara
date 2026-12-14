@@ -37,6 +37,7 @@ async function boot() {
   state.watchlist = b.watchlist;
   state.venues = b.venues;
   state.coins = new Map(b.coins);
+  state.markets = new Map((b.markets || []).map((m) => [m.symbol, m]));
   state.chartStyle = b.chart_style === "line" ? "line" : "candles";
   state.studies = new Set(b.studies);
   state.secContact = b.sec_contact;
@@ -333,7 +334,7 @@ function quoteStrip() {
   const paint = () => {
     for (const [k, it] of items) {
       const q = state.quotes.get(k);
-      it.querySelector(".p").textContent = q ? fmt.price(q.price) : "—";
+      it.querySelector(".p").textContent = q ? fmt.price(q.price, k) : "—";
       const c = it.querySelector(".c");
       c.textContent = q ? (q.change_pct >= 0 ? "▲" : "▼") + Math.abs(q.change_pct).toFixed(2) + "%" : "";
       c.className = "num c " + (q?.live ? fmt.tone(q.change_pct) : "sample");
