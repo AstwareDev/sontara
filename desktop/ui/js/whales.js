@@ -31,7 +31,7 @@ const ROI = { day: "roiDay", week: "roiWeek", month: "roiMonth", all: "roiAll" }
 const GOOD = "#3acf85";
 const BAD = "#ff6b6b";
 const WARN = "#f0b24b";
-const CHAIN = { BTC: "#f0a04b", ETH: "#5a6dff" };
+const CHAIN = { BTC: "#c8893a", ETH: "#5a6dff" };
 const SUPPLY = { BTC: 21e6 };
 
 // ------------------------------------------------------------------ words
@@ -249,9 +249,9 @@ export function whales(opts) {
     f.sub.textContent = data.fullAt && !data.sample ? `· ${when(data.fullAt)}` : "";
   }
 
-  const vw = () => Math.max(420, (list.clientWidth || head.clientWidth || 900) - 24);
-  const KIND_COLOR = { exchange: "#b8742f", custody: "#4457d6", historic: "#a8507a", holder: "#3f8f66", mining: "#8a7a2c", unlabelled: "#2c323d" };
-  const bubbleColor = (r) => (r >= 0 ? `hsl(152 ${Math.min(55, 20 + r * 140)}% ${Math.min(42, 28 + r * 60)}%)` : `hsl(2 ${Math.min(65, 25 - r * 150)}% ${Math.min(50, 32 - r * 60)}%)`);
+  const vw = () => Math.max(420, (head.clientWidth || list.clientWidth || 900) - 32);
+  const KIND_COLOR = { exchange: "#9a6b30", custody: "#3a45a8", historic: "#6a5f86", holder: "#2f8a5f", mining: "#7d7440", unlabelled: "#3d4452" };
+  const bubbleColor = (r) => (r > 0.02 ? "#2f8a5f" : r < -0.02 ? "#a64a4a" : "#3d4452");
   /** Puts a picture and its caption in `root` and lets a click pick its row. */
   function drawViz(root, svg, note) {
     const box = root.querySelector(".wh-viz");
@@ -334,15 +334,16 @@ export function whales(opts) {
     }
     const v = r.verdict;
     const px = data.prices.BTC || 0;
-    const kc = KIND_COLOR[v.kind] || "#5a6dff";
+    const kc = KIND_COLOR[v.kind] || "#3d4452";
     const confWord = v.confidence >= 75 ? "Strong evidence" : v.confidence >= 50 ? "Likely" : v.confidence >= 30 ? "Possible" : v.confidence > 0 ? "Weak hint" : "Nothing to go on";
     const flowMax = Math.max(1e-9, ...r.flow.map(([, n]) => Math.abs(n)));
-    const bars = r.flow.slice(-36).map(([m, n]) => `<div class="inv-bar" title="${esc(m)}: ${n >= 0 ? "+" : "−"}${esc(btc(Math.abs(n)))}"><i style="height:${Math.max(2, (Math.abs(n) / flowMax) * 100)}%;background:${n >= 0 ? GOOD : BAD}"></i></div>`).join("");
+    const fl = r.flow.slice(-36);
+    const bars = fl.map(([m, n]) => `<div class="inv-bar" title="${esc(m)}: ${n >= 0 ? "+" : "−"}${esc(btc(Math.abs(n)))}"><i class="${n >= 0 ? "up" : "dn"}" style="height:${Math.max(1, (Math.abs(n) / flowMax) * 50)}%"></i></div>`).join("");
     list.innerHTML = `<div class="inv">
       <section class="inv-hero" style="--k:${kc}">
-        <div class="inv-kind">${esc(KIND_NAME[v.kind] || "Unknown")}${v.source ? ` · via ${esc(v.source)}` : ""}</div>
+        <div class="inv-kind"><i class="inv-dot"></i>${esc(KIND_NAME[v.kind] || "Unknown")}${v.source ? ` · via ${esc(v.source)}` : ""}</div>
         <h2>${esc(v.label)}</h2>
-        <div class="inv-conf"><span class="inv-meter"><i style="width:${v.confidence}%"></i></span><b>${v.confidence}%</b><span class="dim">${confWord}</span></div>
+        <div class="inv-conf"><span class="num">${v.confidence}%</span><span class="dim">${confWord}</span></div>
         <div class="mono dim inv-addr">${esc(r.addr)}</div>
       </section>
       <section class="inv-stats">
@@ -353,11 +354,13 @@ export function whales(opts) {
         <div><span>First seen</span><b class="num">${day(r.first)}</b><em class="dim">${r.partial ? "in the part read" : ""}</em></div>
         <div><span>Last spent</span><b class="num">${r.lastSend ? day(r.lastSend) : "never"}</b><em class="dim">last activity ${day(r.lastAt)}</em></div>
       </section>
+      <section class="inv-wide">
+        <h4>Net flow by month <span class="dim">· green in, red out</span></h4>
+        ${bars ? `<div class="inv-flow">${bars}</div><div class="inv-axis num dim"><span>${esc(fl[0][0])}</span><span>${esc(fl[fl.length - 1][0])}</span></div>` : '<div class="dim">No dated transactions.</div>'}
+      </section>
       <section class="inv-col">
         <h4>Why Sontara thinks so</h4>
         <ul class="inv-ev">${r.ev.map((e) => `<li class="w${e.w}"><i></i><span>${esc(e.t)}</span></li>`).join("")}</ul>
-        <h4>Net flow by month</h4>
-        <div class="inv-flow">${bars || '<span class="dim">No dated transactions.</span>'}</div>
       </section>
       <section class="inv-col">
         <h4>Same wallet${r.clusterSize > 1 ? ` <span class="dim">· ${r.clusterSize} addresses</span>` : ""}</h4>
@@ -385,7 +388,7 @@ export function whales(opts) {
       <span class="num dim">${up} of ${all.length} up this month</span>
       <span class="dim">by account value</span>`;
     head.insertAdjacentHTML("beforeend", `<div class="wh-viz" data-viz="bubbles"></div>`);
-    drawViz(head, viz.bubbles(all.map((w) => ({ v: w.value, label: who(w), key: w.addr, color: bubbleColor(w.month / Math.max(1, w.value)), sub: `${money(w.value)} · 30d ${signed(w.month)}` })), vw(), 190), "Each bubble is an account: size is its balance, green is up this month and red is down.");
+    drawViz(head, viz.bubbles(all.map((w) => ({ v: w.value, label: who(w), key: w.addr, color: bubbleColor(w.month / Math.max(1, w.value)), sub: `${money(w.value)} · 30d ${signed(w.month)}` })), vw(), 190), "Size is the balance. Green: up over 2% this month, red: down over 2%, grey: flat.");
     const max = Math.max(1, all[0]?.value || 1);
     list.innerHTML = `<div class="wh-hdr wh-top"><span>#</span><span>Whale</span><span>Account</span><span></span><span>30d</span><span>All time</span><span>ROI</span></div>` + all.map((w, i) => `
       <div class="cg-row wh-top${w.addr === chosen[page] ? " on" : ""}" data-k="${esc(w.addr)}">
@@ -512,7 +515,7 @@ export function whales(opts) {
       <div class="wh-viz" data-viz="treemap"></div>
       <div class="wh-conc">${viz.concentration(all, SUPPLY.BTC)}</div>`;
     const kindOf = (r) => LABELS[r.addr]?.kind || "unlabelled";
-    drawViz(head, viz.treemap(all.map((r) => ({ v: r.btc, key: r.addr, label: LABELS[r.addr]?.name || r.label || short(r.addr), sub: `${coins(r.btc, "BTC")}${px ? " · " + money(r.btc * px) : ""}`, color: KIND_COLOR[kindOf(r)] || KIND_COLOR.unlabelled })), vw(), 170), "Area is the balance. Orange: exchanges, pink: historic, grey: not labelled yet. Click one to read it.");
+    drawViz(head, viz.treemap(all.map((r) => ({ v: r.btc, key: r.addr, label: LABELS[r.addr]?.name || r.label || short(r.addr), sub: `${coins(r.btc, "BTC")}${px ? " · " + money(r.btc * px) : ""}`, color: KIND_COLOR[kindOf(r)] || KIND_COLOR.unlabelled })), vw(), 220), "Area is the balance. Amber: exchanges, violet: historic, grey: not labelled yet. Click one to read it.");
     const max = Math.max(1, all[0]?.btc || 1);
     list.innerHTML = `<div class="wh-hdr wh-rich"><span>#</span><span>Address</span><span>Balance</span><span></span><span>Value</span><span>Supply</span></div>` + all.map((r, i) => `
       <div class="cg-row wh-rich${r.addr === chosen[page] ? " on" : ""}" data-k="${esc(r.addr)}">
@@ -534,7 +537,7 @@ export function whales(opts) {
       <span class="num">${money(all.reduce((a, t) => a + t.usd, 0))} held</span>
       <span class="dim">public treasuries, CoinGecko</span>
       <div class="wh-viz" data-viz="treemap"></div>`;
-    drawViz(head, viz.treemap(all.slice(0, 40).map((t) => ({ v: t.usd, key: trKey(t), label: t.name, sub: `${coins(t.amount, t.coin)} · ${money(t.usd)}`, color: t.kind === "government" ? "#4b8f6a" : t.coin === "ETH" ? "#4457d6" : "#b8742f" })), vw(), 170), "Area is what each holds today. Orange: bitcoin, blue: ether, green: governments.");
+    drawViz(head, viz.treemap(all.slice(0, 40).map((t) => ({ v: t.usd, key: trKey(t), label: t.name, sub: `${coins(t.amount, t.coin)} · ${money(t.usd)}`, color: t.kind === "government" ? "#2f8a5f" : t.coin === "ETH" ? "#3a45a8" : "#9a6b30" })), vw(), 170), "Area is what each holds today. Amber: bitcoin, blue: ether, green: governments.");
     list.innerHTML = `<div class="wh-hdr wh-tr"><span>#</span><span>Holder</span><span>Kind</span><span>Holds</span><span>Value</span><span>Supply</span><span>vs cost</span></div>` + all.map((t, i) => {
       const gain = t.cost ? t.usd - t.cost : null;
       return `<div class="cg-row wh-tr${trKey(t) === chosen[page] ? " on" : ""}" data-k="${esc(trKey(t))}">

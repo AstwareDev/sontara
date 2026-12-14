@@ -41,9 +41,10 @@ const ABOUT = {
 };
 const NEIGHBOURS = ["AM", "GE", "AZ", "TR", "IR", "RU"];
 const CREDITS = "World Bank (CC BY 4.0) · Eurostat · ArmStatBank (National Statistical Committee of Armenia) · Flags: flag-icons (MIT)";
-const GOOD = "#3acf85";
-const BAD = "#ff6b6b";
-const MID = "#80858f";
+// Flat block colours, as the Congress portfolio blocks: muted green, graphite, muted red.
+const GOOD = "#2f8a5f";
+const BAD = "#a64a4a";
+const MID = "#3d4452";
 const SIGNAL = "#5a6dff";
 const VIEWS = {
   world: { west: -170, east: 190, south: -56, north: 78 },
@@ -109,7 +110,7 @@ function tone(g, v, all) {
     case "growth": case "balance": return mix3(BAD, MID, GOOD, x);
     case "jobs": case "debt": return mix3(BAD, MID, GOOD, 1 - x);
     case "inflation": case "europe": return mix3(GOOD, MID, BAD, Math.max(0, Math.min(1, Math.abs(v - 2) / 8)));
-    default: return mix("#3a3f4a", SIGNAL, 0.25 + 0.75 * x);
+    default: return mix("#3d4452", "#2b3ff0", 0.15 + 0.85 * x);
   }
 }
 
@@ -175,36 +176,35 @@ const flag = (code, cls = "flag") =>
 
 // ------------------------------------------------------------------ charts
 
-let sparkId = 0;
-/** A line with a soft fill, and the first and last periods under it. */
+/** A thin line with a flat 8% fill, its last value labelled at the end, and the first and last periods under it. */
 function chart(s, { col = SIGNAL, w = 320, h = 90, axis = true, zero = true } = {}) {
   const pts = s?.points || [];
   if (pts.length < 2) return "";
   const vals = pts.map((p) => p.value);
-  let lo = Math.min(...vals);
-  let hi = Math.max(...vals);
-  if (zero && lo < 0 && hi > 0) { /* the zero line is inside the range */ }
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
   const span = hi - lo || 1;
   const y = (v) => h - 4 - ((v - lo) / span) * (h - 8);
   const xy = vals.map((v, i) => [(i / (vals.length - 1)) * w, y(v)]);
   const line = xy.map(([x, yy], i) => `${i ? "L" : "M"}${x.toFixed(1)},${yy.toFixed(1)}`).join("");
-  const id = `ms${++sparkId}`;
-  const zeroLine = zero && lo < 0 && hi > 0 ? `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="#3a3f4a" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>` : "";
-  return `<svg class="mac-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".32"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
-    ${zeroLine}<path d="${line}L${w},${h}L0,${h}Z" fill="url(#${id})"/><path d="${line}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
+  const zeroLine = zero && lo < 0 && hi > 0 ? `<line x1="0" x2="${w}" y1="${y(0)}" y2="${y(0)}" stroke="#2a2e37" stroke-width="1" vector-effect="non-scaling-stroke"/>` : "";
+  const end = vals[vals.length - 1];
+  const ey = (xy[xy.length - 1][1] / h) * 100;
+  return `<div class="mac-cw"><svg class="mac-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
+    ${zeroLine}<path d="${line}L${w},${h}L0,${h}Z" fill="${col}" fill-opacity=".08"/><path d="${line}" fill="none" stroke="${col}" stroke-width="1.25" vector-effect="non-scaling-stroke"/></svg>
+    <i class="mac-dot" style="top:${ey}%;background:${col}"></i><b class="mac-end num" style="top:${ey}%">${esc(show(end, s.unit === "US$" ? "US$" : "%"))}</b></div>
     ${axis ? `<div class="mac-axis num"><span>${esc(when(pts[0].period))}</span><span>${num(lo, s.unit)} to ${num(hi, s.unit)}</span><span>${esc(when(pts[pts.length - 1].period))}</span></div>` : ""}`;
 }
 
 /** A tiny line for a row. */
-function mini(s, col = "#80858f", w = 70, h = 18) {
+function mini(s, col = "#5d6471", w = 70, h = 18) {
   const pts = s?.points || [];
   if (pts.length < 2) return "";
   const vals = pts.map((p) => p.value);
   const lo = Math.min(...vals);
   const span = Math.max(...vals) - lo || 1;
   const d = vals.map((v, i) => `${i ? "L" : "M"}${((i / (vals.length - 1)) * w).toFixed(1)},${(h - 2 - ((v - lo) / span) * (h - 4)).toFixed(1)}`).join("");
-  return `<svg class="mac-mini" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><path d="${d}" fill="none" stroke="${col}" stroke-width="1.3" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg class="mac-mini" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><path d="${d}" fill="none" stroke="${col}" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
 // ------------------------------------------------------------------ panel
@@ -391,7 +391,7 @@ function paintList(host, r, page, items, picked, pick) {
     return `<div class="mac-row${code === picked ? " on" : ""}" data-code="${code}">
       <span class="num dim">${i + 1}</span><span class="mac-name">${flag(code)}${esc(nameOf(r, code))}</span>
       <span class="mac-bar"><i style="width:${(Math.abs(p.value) / max) * 100}%;background:${col}"></i></span>
-      <b class="num" style="color:${col}">${show(p.value, unit)}</b>${mini(s)}<span class="num dim mac-d">${d == null ? "" : unit === "US$" ? "" : signed(d)}</span></div>`;
+      <b class="num">${show(p.value, unit)}</b>${mini(s)}<span class="num dim mac-d">${d == null ? "" : unit === "US$" ? "" : signed(d)}</span></div>`;
   }).join("");
   host.querySelectorAll(".mac-row").forEach((row) => (row.onclick = () => pick(row.dataset.code)));
   host.querySelector(".mac-row.on")?.scrollIntoView({ block: "nearest" });
@@ -418,8 +418,7 @@ function paintSide(side, r, page, picked, setPage) {
       const s = getSeries(n, g);
       const p = last(s);
       if (!p) return "";
-      const col = tone(g, p.value, spreadOf(r, g));
-      return `<button class="mac-g${g === page ? " on" : ""}" data-g="${g}"><span>${LONG[g]}</span><b class="num" style="color:${col}">${show(p.value, UNIT[g] === "US$" ? "US$" : "%")}</b>${mini(s, col, 60)}</button>`;
+      return `<button class="mac-g${g === page ? " on" : ""}" data-g="${g}"><span>${LONG[g]}</span><b class="num">${show(p.value, UNIT[g] === "US$" ? "US$" : "%")}</b>${mini(s, g === page ? SIGNAL : undefined, 60)}</button>`;
     }).join("");
     const s = getSeries(n, page);
     if (s) {
@@ -449,7 +448,7 @@ const saveCmp = () => {
 function paintCompare(host, r, picked, pick, again) {
   const sel = (id, v) => `<select class="mac-sel" data-id="${id}">${GAUGES.map((g) => `<option value="${g}"${g === v ? " selected" : ""}>${LONG[g]}</option>`).join("")}</select>`;
   const bar = `<div class="mac-cbar"><span class="wh-seg"><button data-m="scatter" class="${cmp.mode === "scatter" ? "on" : ""}">Scatter</button><button data-m="heat" class="${cmp.mode === "heat" ? "on" : ""}">Heatmap</button></span>
-    ${cmp.mode === "scatter" ? `<span class="dim">vertical</span>${sel("y", cmp.y)}<span class="dim">horizontal</span>${sel("x", cmp.x)}<span class="dim mac-cnote"></span>` : `<span class="dim">Colour shows how each country ranks among all of them on that figure. Click a heading to sort.</span>`}</div>`;
+    ${cmp.mode === "scatter" ? `<span class="dim">vertical</span>${sel("y", cmp.y)}<span class="dim">horizontal</span>${sel("x", cmp.x)}<span class="dim mac-cnote"></span>` : `<span class="dim">Click a heading to sort</span><span class="mac-hleg dim"><span>worse</span>${[0, 0.25, 0.5, 0.75, 1].map((x) => `<i style="background:${mix3(BAD, MID, GOOD, x)}"></i>`).join("")}<span>better</span></span>`}</div>`;
   host.innerHTML = bar + `<div class="mac-cbody"></div>`;
   const body = host.querySelector(".mac-cbody");
   host.querySelectorAll(".wh-seg button").forEach((b) => (b.onclick = () => { cmp.mode = b.dataset.m; saveCmp(); again(); }));
@@ -481,7 +480,7 @@ function paintCompare(host, r, picked, pick, again) {
   const ticks = (lo, hi, lg, unit) => {
     if (lg) { const out = []; for (let e = Math.ceil(lo); e <= Math.floor(hi); e++) out.push(Math.pow(10, e)); return out; }
     const span = hi - lo;
-    const step = [1, 2, 5, 10, 20, 50].find((s) => span / s <= 7) || 100;
+    const step = [1, 2, 5, 10, 20, 50].find((s) => span / s <= 6) || 100;
     const out = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v);
     return out;
@@ -489,30 +488,51 @@ function paintCompare(host, r, picked, pick, again) {
   const fmtT = (v, g) => (g === "income" ? (v >= 1000 ? `$${v / 1000}k` : `$${v}`) : `${v}%`);
   const gx = ticks(x0, x1, logX).map((v) => { const px = M.l + ((tf(v, logX) - x0) / (x1 - x0)) * (W - M.l - M.r); return `<line x1="${px}" x2="${px}" y1="${M.t}" y2="${H - M.b}" class="sc-g"/><text x="${px}" y="${H - M.b + 16}" text-anchor="middle" class="sc-t">${fmtT(v, cmp.x)}</text>`; }).join("");
   const gy = ticks(y0, y1, logY).map((v) => { const py = H - M.b - ((tf(v, logY) - y0) / (y1 - y0)) * (H - M.t - M.b); return `<line y1="${py}" y2="${py}" x1="${M.l}" x2="${W - M.r}" class="sc-g"/><text x="${M.l - 8}" y="${py + 3.5}" text-anchor="end" class="sc-t">${fmtT(v, cmp.y)}</text>`; }).join("");
-  // Dots: coloured by the vertical figure's own good/bad scale.
-  const yAll = rows.map((d) => d.y);
+  // Flat dots in one grey; the picked country in the accent.
   const dots = rows.map((d) => {
     const on = d.code === picked;
-    const col = tone(cmp.y, d.y, yAll);
-    return `<g class="sc-d${on ? " on" : ""}" data-code="${d.code}"><circle cx="${X(d.x).toFixed(1)}" cy="${Y(d.y).toFixed(1)}" r="${on ? 8 : 5.2}" fill="${col}" fill-opacity="${on ? 1 : 0.72}" stroke="${on ? "#fff" : col}" stroke-width="${on ? 2 : 1}"/><title>${esc(d.name)}: ${show(d.x, UNIT[cmp.x] === "US$" ? "US$" : "%")} · ${show(d.y, UNIT[cmp.y] === "US$" ? "US$" : "%")}</title></g>`;
+    return `<g class="sc-d${on ? " on" : ""}" data-code="${d.code}"><circle cx="${X(d.x).toFixed(1)}" cy="${Y(d.y).toFixed(1)}" r="${on ? 5 : 3.5}" fill="${on ? SIGNAL : "#8a8f99"}" fill-opacity="${on ? 1 : 0.6}"/><title>${esc(d.name)}: ${show(d.x, UNIT[cmp.x] === "US$" ? "US$" : "%")} · ${show(d.y, UNIT[cmp.y] === "US$" ? "US$" : "%")}</title></g>`;
   }).join("");
   // Name the ones that stand out, and the picked one.
   const byDist = [...rows].sort((a, b) => Math.hypot((X(b.x) - X(mx)) / W, (Y(b.y) - Y(my)) / H) - Math.hypot((X(a.x) - X(mx)) / W, (Y(a.y) - Y(my)) / H));
-  const named = new Set([...byDist.slice(0, 11).map((d) => d.code), picked]);
+  const named = new Set([...byDist.slice(0, 6).map((d) => d.code), picked]);
+  // A quiet least-squares line through every dot, with its r and slope.
+  const n = rows.length;
+  const mxs = xs.reduce((a, b) => a + b, 0) / n;
+  const mys = ys.reduce((a, b) => a + b, 0) / n;
+  const sxx = xs.reduce((a, v) => a + (v - mxs) ** 2, 0);
+  const syy = ys.reduce((a, v) => a + (v - mys) ** 2, 0);
+  const sxy = xs.reduce((a, v, i) => a + (v - mxs) * (ys[i] - mys), 0);
+  let fitLine = "";
+  let fitText = "";
+  if (n > 2 && sxx > 0 && syy > 0) {
+    const b = sxy / sxx;
+    const a = mys - b * mxs;
+    const r = sxy / Math.sqrt(sxx * syy);
+    const px = (v) => M.l + ((v - x0) / (x1 - x0)) * (W - M.l - M.r);
+    const py = (v) => H - M.b - ((v - y0) / (y1 - y0)) * (H - M.t - M.b);
+    const ya = Math.max(y0, Math.min(y1, a + b * x0));
+    const yb = Math.max(y0, Math.min(y1, a + b * x1));
+    const xa = b ? (ya - a) / b : x0;
+    const xb = b ? (yb - a) / b : x1;
+    fitLine = `<line x1="${px(xa).toFixed(1)}" y1="${py(ya).toFixed(1)}" x2="${px(xb).toFixed(1)}" y2="${py(yb).toFixed(1)}" class="sc-fit"/>`;
+    const sl = `${b < -0.0049 ? "−" : ""}${Math.abs(b).toFixed(Math.abs(b) >= 100 ? 0 : 2)}`;
+    fitText = `<text x="${W - M.r}" y="${M.t + 10}" text-anchor="end" class="sc-t">r ${r < 0 ? "−" : ""}${Math.abs(r).toFixed(2)} · slope ${sl}${logX ? " per ×10" : ""}</text>`;
+  }
   const taken = [];
   const labels = rows.filter((d) => named.has(d.code)).map((d) => {
     const lx = X(d.x) + 9;
     const ly = Y(d.y) + 3.5;
     if (d.code !== picked && taken.some(([a, b]) => Math.abs(a - lx) < 70 && Math.abs(b - ly) < 12)) return "";
     taken.push([lx, ly]);
-    return `<text x="${Math.min(lx, W - M.r - 70)}" y="${ly}" class="sc-n${d.code === picked ? " on" : ""}">${esc(d.name)}</text>`;
+    const flip = lx > W - M.r - 90;
+    return `<text x="${flip ? lx - 18 : lx}" y="${ly}" text-anchor="${flip ? "end" : "start"}" class="sc-n${d.code === picked ? " on" : ""}">${esc(d.name)}</text>`;
   }).join("");
   body.innerHTML = `<svg class="mac-scatter" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-    ${gx}${gy}<line x1="${X(mx)}" x2="${X(mx)}" y1="${M.t}" y2="${H - M.b}" class="sc-m"/><line y1="${Y(my)}" y2="${Y(my)}" x1="${M.l}" x2="${W - M.r}" class="sc-m"/>
-    <text x="${W - M.r - 4}" y="${Y(my) - 6}" text-anchor="end" class="sc-t">median ${show(my, UNIT[cmp.y] === "US$" ? "US$" : "%")}</text>
-    <text x="${(M.l + W - M.r) / 2}" y="${H - 4}" text-anchor="middle" class="sc-ax">${esc(LONG[cmp.x])}${logX ? " (log scale)" : ""}</text>
-    <text transform="translate(12 ${(M.t + H - M.b) / 2}) rotate(-90)" text-anchor="middle" class="sc-ax">${esc(LONG[cmp.y])}${logY ? " (log scale)" : ""}</text>
-    ${dots}${labels}</svg>`;
+    ${gx}${gy}${fitLine}
+    <text x="${(M.l + W - M.r) / 2}" y="${H - 4}" text-anchor="middle" class="sc-ax">${esc(LONG[cmp.x])}${logX ? " · log" : ""}</text>
+    <text transform="translate(12 ${(M.t + H - M.b) / 2}) rotate(-90)" text-anchor="middle" class="sc-ax">${esc(LONG[cmp.y])}${logY ? " · log" : ""}</text>
+    ${dots}${labels}${fitText}</svg>`;
   const note = host.querySelector(".mac-cnote");
   if (note) note.textContent = `${rows.length} countries`;
   body.querySelectorAll(".sc-d").forEach((g) => (g.onclick = () => pick(g.dataset.code)));
@@ -523,7 +543,6 @@ function paintHeat(body, r, picked, pick, again) {
   const nat = r.nations.filter((n) => cols.filter((g) => getSeries(n, g)).length >= 4);
   const spreads = Object.fromEntries(cols.map((g) => [g, spreadOf(r, g)]));
   const val = (n, g) => last(getSeries(n, g))?.value ?? null;
-  const dir = { jobs: 1, debt: 1, inflation: 1 };
   const sorted = nat.slice().sort((a, b) => {
     const A = val(a, cmp.sort);
     const B = val(b, cmp.sort);
@@ -533,10 +552,23 @@ function paintHeat(body, r, picked, pick, again) {
   body.innerHTML = `<div class="mac-heat">${head}${sorted.map((n) => `<div class="mac-hrow${n.code === picked ? " on" : ""}" data-code="${n.code}"><span class="mac-name">${flag(n.code)}${esc(n.name)}</span>${cols.map((g) => {
     const v = val(n, g);
     if (v == null) return `<span class="mac-hc empty">–</span>`;
-    const c = tone(g, v, spreads[g]);
-    return `<span class="mac-hc num" style="background:${hexA(c, 0.34)};color:${c}">${show(v, UNIT[g] === "US$" ? "US$" : "%")}</span>`;
-  }).join("")}</div>`).join("")}</div>`;
-  void dir;
+    // One diverging scale for every column, by rank so one outlier doesn't wash out the rest.
+    const rk = spreads[g].filter((w) => w < v).length / Math.max(1, spreads[g].length - 1);
+    const bad = g === "jobs" || g === "debt";
+    const c = g === "inflation" ? mix3(GOOD, MID, BAD, Math.max(0, Math.min(1, Math.abs(v - 2) / 8))) : mix3(BAD, MID, GOOD, bad ? 1 - rk : rk);
+    return `<span class="mac-hc num" style="background:${c}" data-tip="${esc(`${n.name} · ${LONG[g]} · ${show(v, UNIT[g] === "US$" ? "US$" : "%")}`)}">${show(v, UNIT[g] === "US$" ? "US$" : "%")}</span>`;
+  }).join("")}</div>`).join("")}</div><div class="mac-htip"></div>`;
+  const tip = body.querySelector(".mac-htip");
+  body.querySelectorAll(".mac-hc[data-tip]").forEach((c) => {
+    c.onmousemove = (e) => {
+      const b = body.getBoundingClientRect();
+      tip.textContent = c.dataset.tip;
+      tip.style.display = "block";
+      tip.style.left = Math.min(e.clientX - b.left + 12, b.width - 300) + "px";
+      tip.style.top = e.clientY - b.top + 14 + "px";
+    };
+    c.onmouseleave = () => (tip.style.display = "none");
+  });
   body.querySelectorAll(".mac-hh").forEach((b) => (b.onclick = () => { cmp.sort = b.dataset.g; saveCmp(); again(); }));
   body.querySelectorAll(".mac-hrow[data-code]").forEach((row) => (row.onclick = () => pick(row.dataset.code)));
 }
@@ -563,7 +595,7 @@ function paintArmenia(host, r, picked, pick) {
     if (!n) return "";
     const cells = GAUGES.map((g) => {
       const v = latest(r, g, code);
-      return v == null ? `<span class="num dim">–</span>` : `<span class="num" style="color:${tone(g, v, spreadOf(r, g))}">${show(v, UNIT[g] === "US$" ? "US$" : "%")}</span>`;
+      return v == null ? `<span class="num dim">–</span>` : `<span class="num">${show(v, UNIT[g] === "US$" ? "US$" : "%")}</span>`;
     }).join("");
     return `<div class="mac-trow${code === picked ? " on" : ""}" data-code="${code}"><span class="mac-name">${flag(code)}${esc(n.name)}</span>${cells}</div>`;
   }).join("");

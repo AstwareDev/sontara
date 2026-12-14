@@ -16,6 +16,7 @@ import { call } from "./api.js";
 import { KEEP_DAYS, extraNow, extraTrades, merge } from "./congress-extra.js";
 import * as fmt from "./format.js";
 import { openView, sub, toast } from "./store.js";
+import { avatar, loadPeople } from "./people.js";
 import { el, empty, frame } from "./ui.js";
 import { treemap } from "./whales-viz.js";
 
@@ -338,7 +339,7 @@ export function congress(opts) {
     const all = r.trump || [];
     const reports = new Set(all.map((t) => t.url).filter(Boolean)).size;
     const days = l.map((t) => t.traded).filter(Boolean).sort();
-    head.innerHTML = `<span class="cg-n">${l.length} trades by President Trump</span>
+    head.innerHTML = `${AVATAR(TRUMP, "R", "President", "US", true)}<span class="cg-n">${l.length} trades by President Trump</span>
       <span class="num" style="color:${GOOD}">bought ${money(sumOf(l, "buy"))}</span>
       <span class="num" style="color:${BAD}">sold ${money(sumOf(l, "sell"))}</span>
       <span class="dim">traded ${esc(days[0] || "")} to ${esc(days[days.length - 1] || "")} · ${reports} 278-T report${reports === 1 ? "" : "s"}</span>
@@ -365,7 +366,7 @@ export function congress(opts) {
       const t = byId.get(id);
       return `<div class="cg-row cg-trade${id === chosen[page] ? " on" : ""}" data-k="${esc(id)}">
         <span class="num dim">${esc(md(t.filed))}</span>
-        <span class="cg-who">${esc(t.name)} ${party(t.party)}<span class="dim">·${t.chamber === "Senate" ? "S" : "H"}</span></span>
+        <span class="cg-who">${AVATAR(t.name, t.party, t.chamber, t.state, true)}${esc(t.name)} ${party(t.party)}<span class="dim">·${t.chamber === "Senate" ? "S" : "H"}</span></span>
         <b style="color:${TONE[t.kind]}">${WORD[t.kind]}</b>
         <b class="cg-sym">${esc(t.ticker || "–")}</b>
         <span class="cg-asset dim">${esc(t.asset)}</span>
@@ -412,7 +413,7 @@ export function congress(opts) {
     const all = people(r);
     const max = Math.max(1, all[0]?.volume || 1);
     list.innerHTML = all.map((x, i) => `<div class="cg-row cg-ppl${x.name === chosen[page] ? " on" : ""}" data-k="${esc(x.name)}">
-        <span class="num dim">${i + 1}</span><span class="cg-who">${esc(x.name)}</span>
+        <span class="num dim">${i + 1}</span><span class="cg-who">${AVATAR(x.name, x.party, x.chamber, x.state, true)}${esc(x.name)}</span>
         <span>${party(x.party)} <span class="dim">${esc(x.state)} · ${esc(x.chamber)}</span></span>
         <span class="cg-bar"><i style="width:${(x.volume / max) * 100}%"></i></span>
         <span class="num">${money(x.volume)}</span>
@@ -445,10 +446,10 @@ export function congress(opts) {
       const tops = top.length ? `<h4>Trump's biggest stocks, last ${KEEP_DAYS} days</h4>${top.map((x) => `<div class="cg-mini cg-top" data-t="${esc(x.ticker)}">
           <b class="cg-sym">${esc(x.ticker)}</b><span class="num dim">${x.buys}/${x.sells}</span><span>${esc(x.asset)}</span><span class="num">${money(x.volume)}</span></div>`).join("")}` : "";
       if (!t) {
-        side.innerHTML = `<h3>Donald J. Trump</h3><div style="color:${PARTY.R}">President · OGE Form 278-T</div>${tops}`;
+        side.innerHTML = `<h3 class="cg-h3">${AVATAR(TRUMP, "R", "President", "US")}Donald J. Trump</h3><div style="color:${PARTY.R}">President · OGE Form 278-T</div>${tops}`;
       } else {
         const others = t.ticker ? r.trades.filter((x) => x.ticker === t.ticker) : [];
-        side.innerHTML = `<h3>Donald J. Trump</h3>
+        side.innerHTML = `<h3 class="cg-h3">${AVATAR(TRUMP, "R", "President", "US")}Donald J. Trump</h3>
           <div style="color:${PARTY.R}">President · OGE Form ${esc(t.form || "278-T")}</div>
           <p class="cg-what"><b style="color:${TONE[t.kind]}">${WORD[t.kind]}</b> <b class="cg-sym">${esc(t.ticker || "no ticker")}</b><br>${esc(t.asset)}</p>
           <div>${esc(range(t))} <span class="dim">(a disclosed range; the true size is unknown)</span></div>
@@ -467,7 +468,7 @@ export function congress(opts) {
     } else if (page === "trades") {
       const t = r.trades.find((x) => x.id === k);
       if (!t) return (side.innerHTML = "");
-      side.innerHTML = `<h3>${esc(t.name)}</h3>
+      side.innerHTML = `<h3 class="cg-h3">${AVATAR(t.name, t.party, t.chamber, t.state)}${esc(t.name)}</h3>
         <div style="color:${PARTY[t.party] || PARTY.I}">${PARTY_NAME[t.party] || "Independent"} · ${esc(t.chamber)} · ${esc(t.state)}</div>
         <p><a href="#" class="cg-link cg-prof" data-n="${esc(t.name)}">Open ${esc(t.name)}'s portfolio and history →</a></p>
         <p class="cg-what"><b style="color:${TONE[t.kind]}">${WORD[t.kind]}</b> <b class="cg-sym">${esc(t.ticker || "no ticker")}</b><br>${esc(t.asset)}</p>
@@ -496,7 +497,7 @@ export function congress(opts) {
     } else {
       const x = people(r).find((y) => y.name === k);
       if (!x) return (side.innerHTML = "");
-      side.innerHTML = `<h3>${esc(x.name)}</h3>
+      side.innerHTML = `<h3 class="cg-h3">${AVATAR(x.name, x.party, x.chamber, x.state)}${esc(x.name)}</h3>
         <div style="color:${PARTY[x.party] || PARTY.I}">${esc(x.party)} · ${esc(x.chamber)} · ${esc(x.state)}</div>
         <div>${x.buys} buys, ${x.sells} sells, about ${money(x.volume)} traded</div>
         ${x.late ? `<div style="color:${LATE}">${x.late} filings came after the ${LIMIT}-day limit</div>` : ""}
@@ -509,7 +510,7 @@ export function congress(opts) {
 
   // ------------------------------------------------------------ profile
 
-  const AVATAR = (n, p) => `<span class="mp-av" style="--c:${PARTY[p] || PARTY.I}">${esc(n.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join(""))}</span>`;
+  const AVATAR = (n, p, ch, st, small) => avatar(n, PARTY[p] || PARTY.I, ch, st, small);
 
   function paintMember(r) {
     const all = everyone(r);
@@ -523,7 +524,7 @@ export function congress(opts) {
       const q = inp.value.trim().toLowerCase();
       const hits = q ? all.filter((x) => x.name.toLowerCase().includes(q)).slice(0, 8) : [];
       sug.hidden = !hits.length;
-      sug.innerHTML = hits.map((x) => `<div class="mp-opt" data-n="${esc(x.name)}">${AVATAR(x.name, x.party)}<b>${esc(x.name)}</b><span class="dim">${esc(x.party)} · ${esc(x.chamber)} · ${esc(x.state)}</span></div>`).join("");
+      sug.innerHTML = hits.map((x) => `<div class="mp-opt" data-n="${esc(x.name)}">${AVATAR(x.name, x.party, x.chamber, x.state)}<b>${esc(x.name)}</b><span class="dim">${esc(x.party)} · ${esc(x.chamber)} · ${esc(x.state)}</span></div>`).join("");
       sug.querySelectorAll(".mp-opt").forEach((o) => (o.onmousedown = (e) => { e.preventDefault(); openMember(o.dataset.n); }));
     };
     inp.addEventListener("input", suggest);
@@ -561,7 +562,7 @@ export function congress(opts) {
     const open = hold.filter((h) => h.net > 0);
     list.innerHTML = `<div class="mp">
       <section class="mp-hero" style="--c:${PARTY[who.party] || PARTY.I}">
-        ${AVATAR(who.name, who.party)}
+        ${AVATAR(who.name, who.party, who.chamber, who.state)}
         <div><h2>${esc(who.name)}</h2><div class="dim">${esc(PARTY_NAME[who.party] || "Independent")} · ${esc(who.chamber)}${who.state && who.state !== "US" ? " · " + esc(who.state) : ""}</div></div>
         <div class="mp-kpis">
           <div><span>Trades</span><b class="num">${trades.length}</b></div>
@@ -579,7 +580,7 @@ export function congress(opts) {
       <section class="mp-card">
         <h4>Positions they have been adding</h4>
         ${open.length ? open.slice(0, 10).map((h) => `<div class="mp-hold" data-k="${esc(h.key)}"><b class="cg-sym">${esc(h.ticker || "–")}</b><span class="cg-asset dim">${esc(h.asset)}</span><span class="num" style="color:${GOOD}">+${money(h.net)}</span><span class="num dim">${h.buys}b ${h.sells}s</span></div>`).join("") : '<div class="dim">No net buying.</div>'}
-        <h4 style="margin-top:14px">Positions they have been cutting</h4>
+        <h4 style="margin-top:32px">Positions they have been cutting</h4>
         ${hold.filter((h) => h.net < 0).slice(0, 8).map((h) => `<div class="mp-hold" data-k="${esc(h.key)}"><b class="cg-sym">${esc(h.ticker || "–")}</b><span class="cg-asset dim">${esc(h.asset)}</span><span class="num" style="color:${BAD}">−${money(-h.net)}</span><span class="num dim">${h.buys}b ${h.sells}s</span></div>`).join("") || '<div class="dim">No net selling.</div>'}
       </section>
       <section class="mp-card">
@@ -600,6 +601,7 @@ export function congress(opts) {
     list.querySelectorAll(".mp-row[data-k]").forEach((row) => (row.ondblclick = () => row.dataset.k && openView("chart", row.dataset.k)));
   }
 
+  loadPeople();
   paint();
   return f.root;
 }

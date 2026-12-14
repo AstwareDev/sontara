@@ -19,30 +19,33 @@ import { icon } from "./icons.js";
 import { Drawings } from "./draw.js";
 
 const C = {
-  grid: "#14171d",
+  grid: "#15181e",
   axis: "#80858f",
   text: "#a6aab2",
   up: "#3acf85",
   down: "#ff6b6b",
-  volUp: "rgba(58, 207, 133, 0.28)",
-  volDown: "rgba(255, 107, 107, 0.28)",
+  volUp: "rgba(47, 138, 95, 0.45)",
+  volDown: "rgba(166, 74, 74, 0.45)",
   signal: "#5a6dff",
-  boxFill: "rgba(90, 109, 255, 0.07)",
+  boxFill: "rgba(90, 109, 255, 0.06)",
   boxLine: "rgba(90, 109, 255, 0.55)",
-  maFast: "#6f86ff",
-  maSlow: "#e57a35",
+  maFast: "#8b97ff",
+  maSlow: "#8a8f99",
   band: "rgba(140, 146, 160, 0.45)",
   bandFill: "rgba(110, 120, 150, 0.06)",
   cross: "rgba(238, 236, 231, 0.35)",
   label: "#161920",
   graham: "#5a6dff",
   grahamFill: "rgba(90, 109, 255, 0.06)",
-  fib: "#e2b660",
+  fib: "#c8893a",
   channel: "#c4c6ce",
-  cone: "#8692be",
+  cone: "#8a8f99",
   future: "rgba(128, 133, 143, 0.06)",
-  ema: "#e8b04a",
-  vwap: "#e879a8",
+  ema: "#c8893a",
+  vwap: "#8b97ff",
+  rsi: "#5a6dff",
+  upFill: "#2f8a5f",
+  downFill: "#a64a4a",
 };
 
 /** A theory mark's colour. */
@@ -672,15 +675,12 @@ export class Chart {
 
     // Price.
     if (this.opts.style === "line") {
-      const grad = g.createLinearGradient(0, top, 0, priceBottom);
-      grad.addColorStop(0, "rgba(90, 109, 255, 0.22)");
-      grad.addColorStop(1, "rgba(90, 109, 255, 0)");
       g.beginPath();
       for (let i = i0; i < i1; i++) (i === i0 ? g.moveTo : g.lineTo).call(g, xOf(i), yOf(cs[i].c));
       g.lineTo(xOf(i1 - 1), priceBottom);
       g.lineTo(xOf(i0), priceBottom);
       g.closePath();
-      g.fillStyle = grad;
+      g.fillStyle = "rgba(90, 109, 255, 0.08)";
       g.fill();
       g.beginPath();
       for (let i = i0; i < i1; i++) (i === i0 ? g.moveTo : g.lineTo).call(g, xOf(i), yOf(cs[i].c));
@@ -693,7 +693,7 @@ export class Chart {
       for (let i = i0; i < i1; i++) {
         const c = cs[i];
         const up = c.c >= c.o;
-        const col = up ? C.up : C.down;
+        const col = up ? C.upFill : C.downFill;
         const x = Math.round(xOf(i)) + 0.5;
         g.strokeStyle = col;
         g.lineWidth = 1;
@@ -775,7 +775,7 @@ export class Chart {
         for (const c of crosses) {
           if (c.at < i0 || c.at >= i1) continue;
           const x = xOf(c.at);
-          g.fillStyle = "#0b0d12";
+          g.fillStyle = "#0a0b0e";
           g.beginPath();
           g.arc(x, y, 5, 0, Math.PI * 2);
           g.fill();
@@ -818,7 +818,7 @@ export class Chart {
       g.stroke();
       g.setLineDash([]);
       g.globalAlpha = 1;
-      tag(g, pw, ly, fmt.price(last.c), lastUp ? C.up : C.down, "#060709");
+      tag(g, pw, ly, fmt.price(last.c), lastUp ? "#2f8a5f" : "#a64a4a", "#eeece7");
     }
 
     // Crosshair and the legend for the bar under it.
@@ -837,12 +837,12 @@ export class Chart {
       g.lineTo(pw, y);
       g.stroke();
       g.setLineDash([]);
-      if (hv.y <= priceBottom) tag(g, pw, y, fmt.price(pOf(hv.y)), "#2a2f3b", "#eeece7");
+      if (hv.y <= priceBottom) tag(g, pw, y, fmt.price(pOf(hv.y)), "#252932", "#eeece7");
       const tl = stamp(cs[hi_].t, d.range, true);
       g.font = MONO;
       const tw = g.measureText(tl).width + 12;
       const tx = Math.min(pw - tw, Math.max(0, x - tw / 2));
-      g.fillStyle = "#2a2f3b";
+      g.fillStyle = "#252932";
       g.fillRect(tx, H - TIME_H + 2, tw, TIME_H - 4);
       g.fillStyle = "#eeece7";
       g.textBaseline = "middle";
@@ -880,7 +880,7 @@ export class Chart {
     g.beginPath();
     g.rect(0, y0 - 2, pw + this.axisW, h + 4);
     g.clip();
-    g.fillStyle = "rgba(90, 109, 255, 0.05)";
+    g.fillStyle = "rgba(90, 109, 255, 0.04)";
     g.fillRect(0, y(70), pw, y(30) - y(70));
     g.strokeStyle = C.grid;
     g.lineWidth = 1;
@@ -901,7 +901,7 @@ export class Chart {
       on ? g.lineTo(xOf(i), y(rsi[i])) : g.moveTo(xOf(i), y(rsi[i]));
       on = true;
     }
-    g.strokeStyle = C.signal;
+    g.strokeStyle = C.rsi;
     g.lineWidth = 1.4;
     g.stroke();
     g.font = MONO;
@@ -911,10 +911,16 @@ export class Chart {
     const hv = this.hover;
     const last = hv && hv.x < pw ? Math.max(i0, Math.min(i1 - 1, Math.round(this.view[0] + hv.x / ((this.view[1] - this.view[0]) ? pw / (this.view[1] - this.view[0]) : 1) - 0.5))) : i1 - 1;
     const v = rsi[last];
-    g.font = '600 11px "Instrument Sans", system-ui, sans-serif';
-    g.fillStyle = C.text;
+    g.font = '500 11px "Instrument Sans", system-ui, sans-serif';
+    g.fillStyle = C.axis;
     g.textBaseline = "top";
-    g.fillText(`RSI 14${v != null ? "  " + v.toFixed(1) : ""}`, 8, y0 + 4);
+    g.fillText("RSI 14", 8, y0 + 4);
+    if (v != null) {
+      const lw = g.measureText("RSI 14").width;
+      g.font = MONO;
+      g.fillStyle = C.text;
+      g.fillText(v.toFixed(1), 16 + lw, y0 + 4);
+    }
     g.restore();
   }
 
